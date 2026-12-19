@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MD云阅读 隐私政策</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --text: #182431;
+      --muted: #5c6675;
+      --border: #e5e9f0;
+      --accent: #0a59f7;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115;
+        --card: #181b22;
+        --text: #e6e8ec;
+        --muted: #9aa1b0;
+        --border: #2a2f3a;
+        --accent: #4d8dff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "HarmonyOS Sans SC", "HarmonyOS Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.75;
+      font-size: 15px;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px 24px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      line-height: 1.3;
+    }
+    .meta {
+      margin: 0 0 24px;
+      color: var(--muted);
+      font-size: 13px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    h2 {
+      margin: 24px 0 10px;
+      font-size: 17px;
+      color: var(--accent);
+    }
+    p { margin: 0 0 12px; }
+    ul { margin: 0 0 14px; padding-left: 20px; }
+    li { margin: 6px 0; }
+    code {
+      background: var(--bg);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 0.9em;
+    }
+    .notice {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--bg);
+      border-left: 4px solid var(--accent);
+      margin: 14px 0;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>MD云阅读 隐私政策</h1>
+    <p class="meta">
+      更新日期：2026 年 12 月 17 日 &nbsp;|&nbsp; 生效日期：2026 年 12 月 17 日<br />
+      应用名称：MD云阅读 &nbsp;|&nbsp; 应用包名：<code>com.ztt.CloudRead</code>
+    </p>
+
+    <p>感谢您使用 <strong>MD云阅读</strong>（以下简称“本应用”）。我们高度重视您的隐私与数据安全。本隐私政策旨在清晰说明本应用如何处理您的本地文档、网络请求及系统权限。</p>
+
+    <h2>一、我们收集和存储的信息</h2>
+    <div class="notice">
+      <strong>本应用不设任何开发者自建后端服务器，不收集、不追踪、不上传、不出售您的任何个人身份信息、设备标识符、位置信息或文档内容。</strong>
+    </div>
+    <p>您在使用过程中产生或管理的数据均仅保存在您设备本地的应用沙箱目录中：</p>
+    <ul>
+      <li><strong>文档与图片数据</strong>：您通过系统文件选择器导入的 <code>.md</code> / <code>.markdown</code> / <code>.zip</code> 文件、在应用内新建或编辑的文档，以及从您配置的 GitHub 仓库拉取的文档，均仅保存在本地沙箱目录内。</li>
+      <li><strong>阅读记录与偏好设置</strong>：阅读进度、收藏状态、字号/行距/边距、浅色/深色/护眼纸感主题、保持屏幕常亮设置与仓库配置，均仅保存在系统本地首选项（<code>Preferences</code>）及沙箱备份文件内。</li>
+      <li><strong>GitHub 访问令牌（PAT，可选）</strong>：如您为私有仓库填写了 Personal Access Token，该令牌由 HarmonyOS 系统级安全资产存储服务（<code>AssetStoreKit</code>）加密保管，不会打印至日志，也不会发送至除您配置的 GitHub 服务之外的任何第三方。</li>
+    </ul>
+
+    <h2>二、网络访问与第三方服务说明</h2>
+    <ul>
+      <li><strong>纯离线可用</strong>：Markdown 排版渲染（含代码高亮、KaTeX 公式、Mermaid 图表）、本地导入导出、全文检索与文档编辑均在设备本地离线运行。</li>
+      <li><strong>GitHub 仓库同步</strong>：仅在您主动添加仓库并触发同步（或启用自动检测更新）时，由您的设备直连 GitHub 官方接口（<code>api.github.com</code> / <code>codeload.github.com</code>）或您主动填写的加速镜像地址，不经过开发者任何中转服务器。</li>
+    </ul>
+
+    <h2>三、系统权限与系统能力调用说明</h2>
+    <p>本应用不申请定位、相机、麦克风、通讯录、相册写权限或电话等敏感个人权限，仅申请以下必要权限与系统能力：</p>
+    <ul>
+      <li><code>ohos.permission.INTERNET</code>：仅用于用户主动拉取所配置的 GitHub 仓库文档。</li>
+      <li><code>ohos.permission.GET_NETWORK_INFO</code>：仅用于在开启「仅 Wi-Fi 自动同步」时识别当前网络是否为 Wi-Fi。</li>
+      <li><strong>系统文件选择器与系统分享</strong>：仅在您主动导入文档、导出 PDF 或系统分享时在您授权的范围内访问或写入对应文件。</li>
+      <li><strong>系统离线语音合成</strong>：仅在您点击阅读页「朗读」按钮时在设备端调用 HarmonyOS 系统内置 <code>CoreSpeechKit</code> 完成文本朗读。</li>
+    </ul>
+
+    <h2>四、您的数据控制权与删除方式</h2>
+    <ul>
+      <li>在「书架」或「GitHub」列表左滑即可删除单篇文档或已配置仓库（同时清除本地缓存与对应的加密令牌）。</li>
+      <li>可在「设置」中点击「清理临时解压缓存」释放临时目录空间。</li>
+      <li>卸载本应用即可由系统彻底清除应用沙箱目录与全部本地存储数据。</li>
+    </ul>
+
+    <h2>五、联系我们</h2>
+    <p>如您对本隐私政策或数据安全有任何疑问，请联系开发者：<br />
+    联系邮箱：<code>[请替换为开发者联系邮箱]</code></p>
+  </main>
+</body>
+</html>

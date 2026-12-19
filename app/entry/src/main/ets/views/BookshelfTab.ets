@@ -1,0 +1,584 @@
+import { common } from '@kit.AbilityKit';
+import { DocItem, FullTextSearchHit, ReaderNavParam } from '../models/Models';
+import { ImportService } from '../services/ImportService';
+import { StorageService } from '../services/StorageService';
+import { formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
+
+type FilterKind = 'all' | 'recent' | 'favorite';
+
+type NewDocTemplate = 'blank' | 'todo' | 'tech';
+
+@Component
+export struct BookshelfTab {
+  navPathStack: NavPathStack = new NavPathStack();
+  scroller: Scroller = new Scroller();
+  private lastHandledNewDocSeq: number = 0;
+
+  @StorageProp('dataRevision') @Watch('reloadDocs') dataRevision: number = 0;
+  @StorageProp('topAvoidVp') topAvoidVp: number = 36;
+  @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
+  @StorageProp('openNewDocSeq') @Watch('onExternalNewDocTrigger') openNewDocSeq: number = 0;
+
+  @State docs: Array<DocItem> = [];
+  @State fullTextHits: Array<FullTextSearchHit> = [];
+  @State filterKind: FilterKind = 'all';
+  @State searchScope: 'title' | 'fulltext' = 'title';
+  @State searchKeyword: string = '';
+  @State importing: boolean = false;
+  @State showNewDocSheet: boolean = false;
+  @State newDocTitle: string = '';
+  @State newDocTemplate: NewDocTemplate = 'blank';
+
+  aboutToAppear(): void {
+    this.lastHandledNewDocSeq = this.openNewDocSeq;
+    this.reloadDocs();
+  }
+
+  onExternalNewDocTrigger(): void {
+    if (this.openNewDocSeq > this.lastHandledNewDocSeq) {
+      this.lastHandledNewDocSeq = this.openNewDocSeq;
+      this.openNewDocSheet();
+    }
+  }
+
+  openNewDocSheet(): void {
+    this.newDocTitle = '';
+    this.newDocTemplate = 'blank';
+    this.showNewDocSheet = true;
+  }
+
+  private buildTemplateContent(title: string, tpl: NewDocTemplate): string {
+    const now: Date = new Date();
+    const y: number = now.getFullYear();
+    const m: string = String(now.getMonth() + 1).padStart(2, '0');
+    const d: string = String(now.getDate()).padStart(2, '0');
+    const today: string = `${y}-${m}-${d}`;
+    if (tpl === 'todo') {
+      return `---\ndate: ${today}\ntags: [待办]\n---\n\n# ${title}\n\n## 今日清单\n\n- [ ] 待办事项 1\n- [ ] 待办事项 2\n\n## 备忘记录\n\n`;
+    }
+    if (tpl === 'tech') {
+      return `---\ndate: ${today}\ntags: [笔记, 技术]\n---\n\n# ${title}\n\n> [!NOTE]\n> 在此填写背景摘要或核心结论。\n\n## 1. 背景与目标\n\n\n## 2. 实现方案\n\n\`\`\`typescript\n// 代码示例\n\`\`\`\n\n## 3. 验证清单\n\n- [ ] 验证项\n`;
+    }
+    return `# ${title}\n\n`;
+  }
+
+  private confirmCreateNewDoc(): void {
+    const trimmed: string = this.newDocTitle.trim();
+    const finalTitle: string = trimmed.length > 0 ? trimmed : '未命名文档';
+    const initialBody: string = this.buildTemplateContent(finalTitle, this.newDocTemplate);
+    const created: DocItem = StorageService.getInstance().createLocalDoc(finalTitle, initialBody);
+    this.showNewDocSheet = false;
+    this.openReader(created, undefined, true);
+  }
+
+  reloadDocs(): void {
+    const storage: StorageService = StorageService.getInstance();
+    const trimmedKw: string = this.searchKeyword.trim();
+    if (trimmedKw.length > 0 && this.searchScope === 'fulltext') {
+      this.fullTextHits = storage.searchFullText(trimmedKw);
+    } else {
+      this.fullTextHits = [];
+    }
+
+    let list: Array<DocItem> = [];
+    if (this.filterKind === 'recent') {
+      list = storage.getRecentDocs();
+    } else if (this.filterKind === 'favorite') {
+      list = storage.getFavoriteDocs();
+    } else {
+      list = storage.getLocalDocs();
+    }
+    const kw: string = trimmedKw.toLowerCase();
+    if (kw.length > 0) {
+      list = list.filter((d: DocItem) =>
+        d.title.toLowerCase().includes(kw) || d.relativePath.toLowerCase().includes(kw)
+      );
+    }
+    this.docs = list;
+  }
+
+  async importMarkdown(): Promise<void> {
+    if (this.importing) {
+      return;
+    }
+    this.importing = true;
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const added: Array<DocItem> = await ImportService.importMarkdownFiles(ctx);
+      if (added.length > 0) {
+        showToastMsg(this.getUIContext(), `已导入 ${added.length} 篇 Markdown 文档`);
+      }
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : '导入失败';
+      showToastMsg(this.getUIContext(), msg);
+    } finally {
+      this.importing = false;
+    }
+  }
+
+  async importZip(): Promise<void> {
+    if (this.importing) {
+      return;
+    }
+    this.importing = true;
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const added: Array<DocItem> = await ImportService.importZipPackage(ctx);
+      if (added.length > 0) {
+        showToastMsg(this.getUIContext(), `已解压并导入 ${added.length} 篇文档`);
+      } else {
+        showToastMsg(this.getUIContext(), 'ZIP 包中未发现 Markdown 文档');
+      }
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : 'ZIP 导入失败';
+      showToastMsg(this.getUIContext(), msg);
+    } finally {
+      this.importing = false;
+    }
+  }
+
+  private openReader(doc: DocItem, initialSearchKeyword?: string, openInEditMode: boolean = false): void {
+    const param: ReaderNavParam = {
+      docId: doc.id,
+      initialSearchKeyword: initialSearchKeyword,
+      openInEditMode: openInEditMode
+    };
+    this.navPathStack.pushPathByName('ReaderPage', param);
+  }
+
+  private sourceLabel(doc: DocItem): string {
+    if (doc.sourceType === 'builtin') {
+      return '内置示例';
+    }
+    if (doc.sourceType === 'github') {
+      return 'GitHub';
+    }
+    return '本地';
+  }
+
+  @Builder
+  private filterChip(label: string, kind: FilterKind) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.filterKind === kind ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.filterKind === kind ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.filterKind === kind ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+      .borderRadius(16)
+      .onClick(() => {
+        this.filterKind = kind;
+        this.reloadDocs();
+      })
+  }
+
+  @Builder
+  private searchScopeChip(label: string, scope: 'title' | 'fulltext') {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.searchScope === scope ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.searchScope === scope ? $r('sys.color.font_emphasize') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.searchScope === scope ? $r('sys.color.comp_background_list_card') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+      .borderRadius(14)
+      .border({
+        width: 1,
+        color: this.searchScope === scope ? $r('sys.color.brand') : Color.Transparent
+      })
+      .onClick(() => {
+        this.searchScope = scope;
+        this.reloadDocs();
+      })
+  }
+
+  @Builder
+  private templateChip(label: string, kind: NewDocTemplate) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.newDocTemplate === kind ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.newDocTemplate === kind ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.newDocTemplate === kind ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+      .borderRadius(14)
+      .onClick(() => {
+        this.newDocTemplate = kind;
+      })
+  }
+
+  @Builder
+  private newDocSheetBuilder() {
+    Column({ space: 16 }) {
+      Text('新建本地 Markdown 文档')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('sys.color.font_primary'))
+        .width('100%')
+
+      Column({ space: 8 }) {
+        Text('文档标题')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_secondary'))
+        TextInput({ placeholder: '输入文档标题，如 会议纪要 / 学习笔记', text: this.newDocTitle })
+          .height(42)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(12)
+          .onChange((val: string) => {
+            this.newDocTitle = val;
+          })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+
+      Column({ space: 8 }) {
+        Text('初始模板')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_secondary'))
+        Row({ space: 8 }) {
+          this.templateChip('空白笔记', 'blank')
+          this.templateChip('待办清单', 'todo')
+          this.templateChip('技术文档', 'tech')
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+
+      Row({ space: 10 }) {
+        Button('取消')
+          .layoutWeight(1)
+          .height(42)
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
+          .fontColor($r('sys.color.font_primary'))
+          .onClick(() => {
+            this.showNewDocSheet = false;
+          })
+        Button('创建并开始编辑')
+          .layoutWeight(2)
+          .height(42)
+          .backgroundColor($r('sys.color.brand'))
+          .fontColor($r('sys.color.font_on_primary'))
+          .onClick(() => {
+            this.confirmCreateNewDoc();
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 18, right: 18, top: 18, bottom: 28 })
+    .backgroundColor($r('sys.color.background_secondary'))
+  }
+
+  @Builder
+  private swipeDeleteAction(doc: DocItem) {
+    if (doc.sourceType !== 'github') {
+      Button() {
+        SymbolGlyph($r('sys.symbol.trash'))
+          .fontSize(20)
+          .fontColor([$r('sys.color.icon_on_primary')])
+      }
+      .width(64)
+      .height('100%')
+      .backgroundColor($r('sys.color.alert'))
+      .borderRadius(18)
+      .margin({ left: 8 })
+      .onClick(() => {
+        StorageService.getInstance().deleteLocalDoc(doc.id);
+        showToastMsg(this.getUIContext(), '已移除文档');
+      })
+    }
+  }
+
+  build() {
+    Column() {
+      List({ scroller: this.scroller, space: 10 }) {
+      ListItem() {
+        Column({ space: 12 }) {
+          Search({ value: this.searchKeyword, placeholder: '搜索标题，或切换全文检索...' })
+            .height(40)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .onChange((val: string) => {
+              this.searchKeyword = val;
+              this.reloadDocs();
+            })
+
+          if (this.searchKeyword.trim().length > 0) {
+            Row({ space: 8 }) {
+              this.searchScopeChip('按标题', 'title')
+              this.searchScopeChip('搜全文 (本地+GitHub)', 'fulltext')
+              if (this.searchScope === 'fulltext') {
+                Blank()
+                Text(`${this.fullTextHits.length} 篇命中`)
+                  .fontSize(12)
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
+            }
+            .width('100%')
+          }
+
+          Row({ space: 8 }) {
+            this.filterChip('全部本地', 'all')
+            this.filterChip('最近阅读', 'recent')
+            this.filterChip('我的收藏', 'favorite')
+          }
+          .width('100%')
+
+          Row({ space: 8 }) {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 5 }) {
+                SymbolGlyph($r('sys.symbol.plus_square'))
+                  .fontSize(15)
+                  .fontColor([$r('sys.color.icon_on_primary')])
+                Text('新建 .md')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_on_primary'))
+              }
+              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            }
+            .backgroundColor($r('sys.color.brand'))
+            .borderRadius(16)
+            .layoutWeight(1)
+            .onClick(() => {
+              this.openNewDocSheet();
+            })
+
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 5 }) {
+                SymbolGlyph($r('sys.symbol.doc_text'))
+                  .fontSize(15)
+                  .fontColor([$r('sys.color.icon_emphasize')])
+                Text('导入 .md')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_emphasize'))
+              }
+              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            }
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(16)
+            .layoutWeight(1)
+            .enabled(!this.importing)
+            .onClick(() => {
+              this.importMarkdown();
+            })
+
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 5 }) {
+                SymbolGlyph($r('sys.symbol.doc_zipper'))
+                  .fontSize(15)
+                  .fontColor([$r('sys.color.icon_emphasize')])
+                Text('导入 .zip')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_emphasize'))
+              }
+              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            }
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(16)
+            .layoutWeight(1)
+            .enabled(!this.importing)
+            .onClick(() => {
+              this.importZip();
+            })
+          }
+          .width('100%')
+        }
+        .padding({ top: HDS_TITLE_BAR_HEIGHT_VP + this.topAvoidVp + 6, bottom: 4 })
+      }
+
+      if (this.searchKeyword.trim().length > 0 && this.searchScope === 'fulltext') {
+        if (this.fullTextHits.length === 0) {
+          ListItem() {
+            Column({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                .fontSize(44)
+                .fontColor([$r('sys.color.icon_secondary')])
+              Text('未在文档正文或标题中找到匹配')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+              Text('已扫描所有本地文档与已同步的 GitHub 仓库文档')
+                .fontSize(13)
+                .fontColor($r('sys.color.font_tertiary'))
+                .textAlign(TextAlign.Center)
+            }
+            .width('100%')
+            .padding({ top: 56, bottom: 56, left: 24, right: 24 })
+            .alignItems(HorizontalAlign.Center)
+          }
+        } else {
+          ForEach(this.fullTextHits, (hit: FullTextSearchHit) => {
+            ListItem() {
+              Column({ space: 8 }) {
+                Row({ space: 10 }) {
+                  SymbolGlyph(hit.doc.sourceType === 'github' ? $r('sys.symbol.cloud') : $r('sys.symbol.doc_plaintext'))
+                    .fontSize(20)
+                    .fontColor([$r('sys.color.icon_emphasize')])
+                  Text(hit.doc.title)
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.font_primary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  Text(this.sourceLabel(hit.doc))
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_emphasize'))
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .borderRadius(6)
+                }
+                .width('100%')
+
+                Row({ space: 8 }) {
+                  Text(hit.doc.relativePath)
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_tertiary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  Text(hit.matchCount > 0 ? `命中 ${hit.matchCount} 处` : '标题匹配')
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.brand'))
+                }
+                .width('100%')
+
+                if (hit.snippet.length > 0) {
+                  Text(hit.snippet)
+                    .fontSize(13)
+                    .fontColor($r('sys.color.font_secondary'))
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                    .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .borderRadius(10)
+                }
+              }
+              .width('100%')
+              .padding(14)
+              .backgroundColor($r('sys.color.comp_background_list_card'))
+              .borderRadius(20)
+              .onClick(() => {
+                this.openReader(hit.doc, this.searchKeyword.trim());
+              })
+            }
+          }, (hit: FullTextSearchHit) => `${hit.doc.id}_${hit.matchCount}_${hit.snippet.length}`)
+        }
+      } else if (this.docs.length === 0) {
+        ListItem() {
+          Column({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.book_pages'))
+              .fontSize(48)
+              .fontColor([$r('sys.color.icon_secondary')])
+            Text(this.searchKeyword ? '未找到匹配的文档' : '暂无文档')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+            Text('点击上方按钮导入 .md 或含配图的 .zip 文档包，或前往「GitHub」拉取仓库')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_tertiary'))
+              .textAlign(TextAlign.Center)
+          }
+          .width('100%')
+          .padding({ top: 56, bottom: 56, left: 24, right: 24 })
+          .alignItems(HorizontalAlign.Center)
+        }
+      } else {
+        ForEach(this.docs, (doc: DocItem) => {
+          ListItem() {
+            Row({ space: 12 }) {
+              Stack() {
+                SymbolGlyph(doc.sourceType === 'github' ? $r('sys.symbol.cloud') : $r('sys.symbol.doc_plaintext'))
+                  .fontSize(22)
+                  .fontColor([$r('sys.color.icon_emphasize')])
+              }
+              .width(42)
+              .height(42)
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
+              .borderRadius(12)
+
+              Column({ space: 4 }) {
+                Text(doc.title)
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                Row({ space: 8 }) {
+                  Text(this.sourceLabel(doc))
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_emphasize'))
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .borderRadius(6)
+
+                  Text(formatBytes(doc.fileSize))
+                    .fontSize(12)
+                    .fontColor($r('sys.color.font_tertiary'))
+
+                  if (doc.scrollProgress > 0.01) {
+                    Text(`已读 ${Math.round(doc.scrollProgress * 100)}%`)
+                      .fontSize(12)
+                      .fontColor($r('sys.color.font_secondary'))
+                  } else if (doc.lastReadAt > 0) {
+                    Text(formatRelativeTime(doc.lastReadAt))
+                      .fontSize(12)
+                      .fontColor($r('sys.color.font_tertiary'))
+                  }
+                }
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph(doc.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
+                  .fontSize(18)
+                  .fontColor([doc.isFavorite ? $r('sys.color.warning') : $r('sys.color.icon_secondary')])
+              }
+              .width(34)
+              .height(34)
+              .backgroundColor(Color.Transparent)
+              .onClick(() => {
+                StorageService.getInstance().toggleFavorite(doc.id);
+              })
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(20)
+            .onClick(() => {
+              this.openReader(doc);
+            })
+          }
+          .swipeAction({ end: { builder: () => { this.swipeDeleteAction(doc); } } })
+        }, (doc: DocItem) => `${doc.id}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
+      }
+
+      ListItem() {
+        Row().height(HDS_TAB_BAR_HEIGHT_VP + this.bottomAvoidVp + 36)
+      }
+    }
+    .layoutWeight(1)
+    .width('100%')
+    .padding({ left: 16, right: 16 })
+    .backgroundColor($r('sys.color.background_secondary'))
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('sys.color.background_secondary'))
+    .bindSheet($$this.showNewDocSheet, this.newDocSheetBuilder(), {
+      height: SheetSize.FIT_CONTENT,
+      dragBar: true,
+      showClose: true,
+      backgroundColor: $r('sys.color.background_secondary'),
+      onDisappear: () => {
+        this.showNewDocSheet = false;
+      }
+    })
+  }
+}

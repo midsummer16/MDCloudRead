@@ -1,0 +1,19 @@
+{
+  "ets.sdkPath": "/home/ztt/AI/huawei/.toolchain/command-line-tools/sdk/default/openharmony",
+  "typescript.tsserver.maxTsServerMemory": 512,
+  "files.watcherExclude": {
+    "**/.git/objects/**": true,
+    "**/.toolchain/**": true,
+    "**/downloads/**": true,
+    "**/oh_modules/**": true,
+    "**/.hvigor/**": true,
+    "**/build/**": true
+  },
+  "search.exclude": {
+    "**/.toolchain": true,
+    "**/downloads": true,
+    "**/oh_modules": true,
+    "**/.hvigor": true,
+    "**/build": true
+  }
+}

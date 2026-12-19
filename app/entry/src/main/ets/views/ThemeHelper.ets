@@ -1,0 +1,110 @@
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { window } from '@kit.ArkUI';
+import { ThemeModeSetting } from '../models/Models';
+
+export const HDS_TITLE_BAR_HEIGHT_VP: number = 56;
+export const HDS_TAB_BAR_HEIGHT_VP: number = 56;
+
+let mainWindowRef: window.Window | undefined = undefined;
+
+export function registerMainWindow(win: window.Window): void {
+  mainWindowRef = win;
+}
+
+export function setKeepScreenOn(enabled: boolean): void {
+  if (!mainWindowRef) {
+    return;
+  }
+  try {
+    mainWindowRef.setWindowKeepScreenOn(enabled).catch(() => {
+      // ignore keep screen on error
+    });
+  } catch {
+    // ignore keep screen on error
+  }
+}
+
+export function syncSystemBarAppearance(isDark: boolean): void {
+  if (!mainWindowRef) {
+    return;
+  }
+  try {
+    mainWindowRef.setWindowSystemBarProperties({
+      statusBarColor: '#00000000',
+      statusBarContentColor: isDark ? '#FFFFFF' : '#182431',
+      isStatusBarLightIcon: isDark,
+      navigationBarColor: '#00000000',
+      navigationBarContentColor: isDark ? '#FFFFFF' : '#182431'
+    }).catch(() => {
+      // ignore system bar style error
+    });
+  } catch {
+    // ignore system bar style error
+  }
+}
+
+export function applyAppColorMode(context: common.UIAbilityContext, mode: ThemeModeSetting): void {
+  try {
+    const appCtx = context.getApplicationContext();
+    let isDark: boolean = false;
+    if (mode === 'light') {
+      appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+      isDark = false;
+    } else if (mode === 'dark') {
+      appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+      isDark = true;
+    } else {
+      appCtx.setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
+      const sysMode: number | undefined = context.config?.colorMode;
+      isDark = sysMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    }
+    AppStorage.setOrCreate('isDarkMode', isDark);
+    syncSystemBarAppearance(isDark);
+  } catch {
+    // ignore color mode failures on unsupported contexts
+  }
+}
+
+export function showToastMsg(uiContext: UIContext, message: string): void {
+  try {
+    uiContext.getPromptAction().showToast({
+      message: message,
+      duration: 2000
+    });
+  } catch {
+    // ignore toast failure
+  }
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes <= 0) {
+    return '0 B';
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatRelativeTime(ts: number): string {
+  if (ts <= 0) {
+    return '尚未同步';
+  }
+  const diffSec: number = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) {
+    return '刚刚';
+  }
+  const diffMin: number = Math.floor(diffSec / 60);
+  if (diffMin < 60) {
+    return `${diffMin} 分钟前`;
+  }
+  const diffHour: number = Math.floor(diffMin / 60);
+  if (diffHour < 24) {
+    return `${diffHour} 小时前`;
+  }
+  const diffDay: number = Math.floor(diffHour / 24);
+  return `${diffDay} 天前`;
+}

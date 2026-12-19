@@ -1,0 +1,35 @@
+# Toolchain and downloaded archives
+.toolchain/
+downloads/*.zip
+downloads/*.tar.gz
+
+# Signing credentials and generated certificates/profiles
+.signing/
+.signing*.env
+*.p12
+*.cer
+*.p7b
+*.csr
+*.pem
+*.jks
+*.keystore
+*.key
+
+# HarmonyOS / Hvigor / OHPM build artifacts and caches
+.hvigor/
+oh_modules/
+node_modules/
+app/build/
+app/entry/build/
+app/.preview/
+app/.cxx/
+app/local.properties
+*.hap
+*.hsp
+*.app
+*.log
+
+# OS and IDE junk
+.DS_Store
+Thumbs.db
+.idea/

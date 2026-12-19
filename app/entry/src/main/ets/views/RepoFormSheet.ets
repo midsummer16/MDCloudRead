@@ -1,0 +1,311 @@
+import { ParsedGitHubRepo, RepoConfig } from '../models/Models';
+import { GitHubSyncService } from '../services/GitHubSyncService';
+import { StorageService } from '../services/StorageService';
+import { TokenVaultService } from '../services/TokenVaultService';
+import { showToastMsg } from './ThemeHelper';
+
+@Component
+export struct RepoFormSheet {
+  editRepo?: RepoConfig;
+  onSaved: (repo: RepoConfig, isNew: boolean) => void = () => {};
+  onCancel: () => void = () => {};
+
+  @State repoUrlInput: string = '';
+  @State branchInput: string = 'main';
+  @State subPathInput: string = '';
+  @State displayNameInput: string = '';
+  @State isPrivate: boolean = false;
+  @State patInput: string = '';
+  @State mirrorInput: string = '';
+  @State autoSync: boolean = true;
+  @State intervalMinutes: number = 120;
+  @State wifiOnly: boolean = true;
+  @State saving: boolean = false;
+
+  aboutToAppear(): void {
+    if (this.editRepo) {
+      this.repoUrlInput = `${this.editRepo.owner}/${this.editRepo.repo}`;
+      this.branchInput = this.editRepo.branch;
+      this.subPathInput = this.editRepo.subPath;
+      this.displayNameInput = this.editRepo.name;
+      this.isPrivate = this.editRepo.isPrivate;
+      this.mirrorInput = this.editRepo.mirrorPrefix;
+      this.autoSync = this.editRepo.autoSync;
+      this.intervalMinutes = this.editRepo.syncIntervalMinutes;
+      this.wifiOnly = this.editRepo.wifiOnly;
+    } else {
+      this.mirrorInput = StorageService.getInstance().getSettings().defaultMirrorPrefix;
+    }
+  }
+
+  private async handleSave(): Promise<void> {
+    const parsed: ParsedGitHubRepo | null = GitHubSyncService.parseRepoInput(this.repoUrlInput);
+    if (!parsed) {
+      showToastMsg(this.getUIContext(), '请输入有效的 GitHub 地址或 owner/repo');
+      return;
+    }
+    this.saving = true;
+    try {
+      const isNew: boolean = this.editRepo === undefined;
+      const repoId: string = this.editRepo ? this.editRepo.id : `repo_${Date.now()}`;
+      const cleanName: string = this.displayNameInput.trim().length > 0
+        ? this.displayNameInput.trim()
+        : `${parsed.owner}/${parsed.repo}`;
+
+      const nextRepo: RepoConfig = {
+        id: repoId,
+        name: cleanName,
+        owner: parsed.owner,
+        repo: parsed.repo,
+        branch: this.branchInput.trim() || 'main',
+        subPath: this.subPathInput.trim().replace(/^\/+/, '').replace(/\/+$/, ''),
+        isPrivate: this.isPrivate,
+        mirrorPrefix: this.mirrorInput.trim(),
+        autoSync: this.autoSync,
+        syncIntervalMinutes: this.intervalMinutes,
+        wifiOnly: this.wifiOnly,
+        lastCommitSha: this.editRepo ? this.editRepo.lastCommitSha : '',
+        lastEtag: this.editRepo ? this.editRepo.lastEtag : '',
+        lastSyncAt: this.editRepo ? this.editRepo.lastSyncAt : 0,
+        docCount: this.editRepo ? this.editRepo.docCount : 0,
+        hasUnreadUpdate: this.editRepo ? this.editRepo.hasUnreadUpdate : false,
+        lastError: ''
+      };
+
+      if (this.isPrivate) {
+        if (this.patInput.trim().length > 0) {
+          await TokenVaultService.saveToken(repoId, this.patInput.trim());
+        } else if (isNew) {
+          showToastMsg(this.getUIContext(), '私有仓库请填写 GitHub PAT 令牌');
+          this.saving = false;
+          return;
+        }
+      } else {
+        await TokenVaultService.removeToken(repoId);
+      }
+
+      StorageService.getInstance().saveRepo(nextRepo);
+      this.onSaved(nextRepo, isNew);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : '保存失败';
+      showToastMsg(this.getUIContext(), msg);
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  @Builder
+  private intervalChip(label: string, mins: number) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.intervalMinutes === mins ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.intervalMinutes === mins ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.intervalMinutes === mins ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .borderRadius(14)
+      .onClick(() => {
+        this.intervalMinutes = mins;
+      })
+  }
+
+  @Builder
+  private mirrorPresetChip(label: string, prefix: string) {
+    Text(label)
+      .fontSize(12)
+      .fontColor(this.mirrorInput === prefix ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.mirrorInput === prefix ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .borderRadius(12)
+      .onClick(() => {
+        this.mirrorInput = prefix;
+      })
+  }
+
+  build() {
+    Column() {
+      Row() {
+        Button('取消')
+          .buttonStyle(ButtonStyleMode.TEXTUAL)
+          .fontColor($r('sys.color.font_secondary'))
+          .onClick(() => {
+            this.onCancel();
+          })
+        Text(this.editRepo ? '编辑 GitHub 仓库' : '添加 GitHub 仓库')
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('sys.color.font_primary'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.Center)
+        Button(this.saving ? '保存中' : '保存')
+          .buttonStyle(ButtonStyleMode.TEXTUAL)
+          .fontColor($r('sys.color.font_emphasize'))
+          .enabled(!this.saving)
+          .onClick(() => {
+            this.handleSave();
+          })
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+
+      Scroll() {
+        Column({ space: 14 }) {
+          Column({ space: 8 }) {
+            Text('仓库地址或 owner/repo *')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+            TextInput({ placeholder: '例如: https://github.com/owner/repo 或 owner/repo', text: this.repoUrlInput })
+              .onChange((val: string) => {
+                this.repoUrlInput = val;
+              })
+
+            Row({ space: 10 }) {
+              Column({ space: 6 }) {
+                Text('分支')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_secondary'))
+                TextInput({ placeholder: 'main', text: this.branchInput })
+                  .onChange((val: string) => {
+                    this.branchInput = val;
+                  })
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Column({ space: 6 }) {
+                Text('子目录 (可选)')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_secondary'))
+                TextInput({ placeholder: '如 docs', text: this.subPathInput })
+                  .onChange((val: string) => {
+                    this.subPathInput = val;
+                  })
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+            }
+
+            Text('展示名称 (可选)')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+            TextInput({ placeholder: '默认使用 owner/repo', text: this.displayNameInput })
+              .onChange((val: string) => {
+                this.displayNameInput = val;
+              })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(20)
+
+          Column({ space: 10 }) {
+            Row() {
+              Column({ space: 2 }) {
+                Text('私有仓库鉴权 (AssetStore 加密)')
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_primary'))
+                Text('PAT 令牌仅存于鸿蒙系统密钥库，不写入配置文件')
+                  .fontSize(12)
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+              Toggle({ type: ToggleType.Switch, isOn: this.isPrivate })
+                .onChange((val: boolean) => {
+                  this.isPrivate = val;
+                })
+            }
+            .width('100%')
+
+            if (this.isPrivate) {
+              TextInput({
+                placeholder: this.editRepo?.isPrivate ? '已安全托管，留空则保持原 Token' : '输入 github_pat_... 或 ghp_...',
+                text: this.patInput
+              })
+                .type(InputType.Password)
+                .onChange((val: string) => {
+                  this.patInput = val;
+                })
+            }
+
+            Divider().color($r('sys.color.comp_divider'))
+
+            Text('下载加速镜像前缀 (仅公开库生效)')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+            TextInput({ placeholder: '留空直连 GitHub，例如 https://ghfast.top/', text: this.mirrorInput })
+              .onChange((val: string) => {
+                this.mirrorInput = val;
+              })
+            Row({ space: 8 }) {
+              this.mirrorPresetChip('直连 GitHub', '')
+              this.mirrorPresetChip('ghfast.top', 'https://ghfast.top/')
+              this.mirrorPresetChip('gh-proxy.com', 'https://gh-proxy.com/')
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(20)
+
+          Column({ space: 10 }) {
+            Row() {
+              Column({ space: 2 }) {
+                Text('自动拉取更新')
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_primary'))
+                Text('打开或切回应用时按冷却间隔检测新提交')
+                  .fontSize(12)
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+              Toggle({ type: ToggleType.Switch, isOn: this.autoSync })
+                .onChange((val: boolean) => {
+                  this.autoSync = val;
+                })
+            }
+            .width('100%')
+
+            if (this.autoSync) {
+              Text('检测间隔')
+                .fontSize(13)
+                .fontColor($r('sys.color.font_secondary'))
+              Row({ space: 8 }) {
+                this.intervalChip('30分钟', 30)
+                this.intervalChip('2小时', 120)
+                this.intervalChip('6小时', 360)
+                this.intervalChip('24小时', 1440)
+              }
+
+              Row() {
+                Text('仅在 Wi-Fi 下自动同步')
+                  .fontSize(14)
+                  .fontColor($r('sys.color.font_primary'))
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.wifiOnly })
+                  .onChange((val: boolean) => {
+                    this.wifiOnly = val;
+                  })
+              }
+              .width('100%')
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(20)
+        }
+        .padding({ left: 16, right: 16, bottom: 28 })
+      }
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('sys.color.background_secondary'))
+  }
+}

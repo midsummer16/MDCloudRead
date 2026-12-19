@@ -1,0 +1,39 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "HarmonyOS: Check Environment",
+      "type": "shell",
+      "command": "make check",
+      "problemMatcher": []
+    },
+    {
+      "label": "HarmonyOS: Build (Low RAM)",
+      "type": "shell",
+      "command": "make build",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "HarmonyOS: CodeLinter",
+      "type": "shell",
+      "command": "make lint",
+      "problemMatcher": []
+    },
+    {
+      "label": "HarmonyOS: Sign HAP",
+      "type": "shell",
+      "command": "make sign",
+      "problemMatcher": []
+    },
+    {
+      "label": "HarmonyOS: Deploy & Run",
+      "type": "shell",
+      "command": "make run",
+      "problemMatcher": []
+    }
+  ]
+}

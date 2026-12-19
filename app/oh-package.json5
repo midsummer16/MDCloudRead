@@ -1,0 +1,6 @@
+{
+  "modelVersion": "26.0.1",
+  "description": "Minimal native HarmonyOS 5/6 Stage demo tailored for 4GB RAM Linux CLI workflow.",
+  "dependencies": {},
+  "devDependencies": {}
+}

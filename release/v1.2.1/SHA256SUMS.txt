@@ -1,0 +1,5 @@
+1f68286f123ce821de645d73c01f78ca61dc23e50a42a582393342c8d2b3a033  ./MDCloudRead-1.2.1-release-debugsigned.hap
+75cae475664a6c958371bedb1c2d516a912d36d7c20b87e054ba075d91621407  ./MDCloudRead-1.2.1-release-signed.hap
+c056b8da5821e6e07a89cd46d6ca589f95db3fddd76b786cf4e4d289ab73535a  ./MDCloudRead-1.2.1-release-unsigned.hap
+ef64ab6e01d93837e26abc5452d6d6b1cf3053ef64b6fdc2005234fae1abb061  ./MDCloudRead-1.2.1-release-signed.app
+893b30fe1123865508a82ed656ca09d022de5441991db60f0c1f89afb0ea1f91  ./MDCloudRead-1.2.1-release-unsigned.app

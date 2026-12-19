@@ -1,0 +1,20 @@
+{
+  "modelVersion": "26.0.1",
+  "dependencies": {},
+  "execution": {
+    "daemon": false,
+    "incremental": true,
+    "parallel": false,
+    "typeCheck": true
+  },
+  "nodeOptions": {
+    "maxOldSpaceSize": 1536,
+    "exposeGC": true
+  },
+  "properties": {
+    "hvigor.pool.maxSize": 2,
+    "ohos.arkCompile.maxSize": 1,
+    "hvigor.enableMemoryCache": false,
+    "hvigor.pool.cache.capacity": 0
+  }
+}
