@@ -1,6 +1,6 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { ThemeModeSetting } from '../models/Models';
+import { OrientationModeSetting, ThemeModeSetting } from '../models/Models';
 
 export const HDS_TITLE_BAR_HEIGHT_VP: number = 56;
 export const HDS_TAB_BAR_HEIGHT_VP: number = 56;
@@ -21,6 +21,25 @@ export function setKeepScreenOn(enabled: boolean): void {
     });
   } catch {
     // ignore keep screen on error
+  }
+}
+
+export function applyPreferredOrientation(mode: OrientationModeSetting): void {
+  if (!mainWindowRef) {
+    return;
+  }
+  let target: window.Orientation = window.Orientation.AUTO_ROTATION;
+  if (mode === 'portrait') {
+    target = window.Orientation.PORTRAIT;
+  } else if (mode === 'system') {
+    target = window.Orientation.AUTO_ROTATION_UNSPECIFIED;
+  }
+  try {
+    mainWindowRef.setPreferredOrientation(target).catch(() => {
+      // ignore preferred orientation error
+    });
+  } catch {
+    // ignore preferred orientation error
   }
 }
 

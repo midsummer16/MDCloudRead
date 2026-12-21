@@ -3,6 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocItem, FullTextSearchHit, ReaderSettings, RepoConfig, StorageStats } from '../models/Models';
+import { detectFileFormat, extractDocTitle, resolveDocFormat } from './FileFormatUtil';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadStorage';
@@ -111,7 +112,8 @@ export function createDefaultSettings(): ReaderSettings {
     marginX: 18,
     globalWifiOnly: false,
     defaultMirrorPrefix: '',
-    keepScreenOn: false
+    keepScreenOn: false,
+    orientationMode: 'sensor'
   };
 }
 
@@ -237,7 +239,8 @@ export class StorageService {
       updatedAt: raw.updatedAt ?? Date.now(),
       lastReadAt: raw.lastReadAt ?? 0,
       scrollProgress: raw.scrollProgress ?? 0,
-      isFavorite: raw.isFavorite ?? false
+      isFavorite: raw.isFavorite ?? false,
+      fileFormat: raw.fileFormat ?? detectFileFormat(fileName) ?? 'md'
     };
   }
 
@@ -261,7 +264,8 @@ export class StorageService {
       lastSyncAt: raw.lastSyncAt ?? 0,
       docCount: raw.docCount ?? 0,
       hasUnreadUpdate: raw.hasUnreadUpdate ?? false,
-      lastError: raw.lastError ?? ''
+      lastError: raw.lastError ?? '',
+      indexMode: raw.indexMode ?? 'docs'
     };
   }
 
@@ -275,7 +279,8 @@ export class StorageService {
       marginX: raw.marginX ?? defaults.marginX,
       globalWifiOnly: raw.globalWifiOnly ?? defaults.globalWifiOnly,
       defaultMirrorPrefix: raw.defaultMirrorPrefix ?? defaults.defaultMirrorPrefix,
-      keepScreenOn: raw.keepScreenOn ?? defaults.keepScreenOn
+      keepScreenOn: raw.keepScreenOn ?? defaults.keepScreenOn,
+      orientationMode: raw.orientationMode ?? defaults.orientationMode
     };
   }
 
@@ -364,7 +369,8 @@ export class StorageService {
       updatedAt: now,
       lastReadAt: now,
       scrollProgress: 0,
-      isFavorite: true
+      isFavorite: true,
+      fileFormat: 'md'
     };
     const docs: Array<DocItem> = this.getAllDocs();
     docs.unshift(welcomeDoc);
@@ -398,14 +404,14 @@ export class StorageService {
       return false;
     }
     const target: DocItem = docs[idx];
-    if (target.sourceType === 'github') {
+    if (target.sourceType === 'github' || resolveDocFormat(target) === 'pdf') {
       return false;
     }
     this.writeTextFile(target.filePath, content);
     const stat: fileIo.Stat = fileIo.statSync(target.filePath);
     target.fileSize = stat.size;
     target.updatedAt = Date.now();
-    target.title = this.extractMarkdownTitle(content, target.fileName);
+    target.title = extractDocTitle(resolveDocFormat(target), target.fileName, content);
     docs[idx] = target;
     this.saveDocsInternal(docs);
     this.bumpDataRevision();
@@ -472,7 +478,9 @@ export class StorageService {
       let firstPos: number = -1;
       let content: string = '';
 
-      if (doc.fileSize <= 2 * 1024 * 1024) {
+      const fmt = resolveDocFormat(doc);
+      const maxScanBytes: number = fmt === 'svg' ? 1024 * 1024 : 2 * 1024 * 1024;
+      if (fmt !== 'pdf' && doc.fileSize <= maxScanBytes) {
         try {
           content = fileIo.readTextSync(doc.filePath);
           const lowerContent: string = content.toLowerCase();
@@ -581,7 +589,8 @@ export class StorageService {
       updatedAt: ts,
       lastReadAt: ts,
       scrollProgress: 0,
-      isFavorite: false
+      isFavorite: false,
+      fileFormat: 'md'
     };
     this.addLocalDocs([doc]);
     return doc;

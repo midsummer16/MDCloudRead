@@ -13,6 +13,9 @@ export struct GitHubTab {
   @StorageProp('dataRevision') @Watch('reloadRepos') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
+  @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
+  @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
+  @StorageProp('isLandscape') isLandscape: boolean = false;
 
   @State repos: Array<RepoConfig> = [];
   @State syncingIds: Array<string> = [];
@@ -135,6 +138,7 @@ export struct GitHubTab {
             }
           }
           .width('100%')
+          .constraintSize({ maxWidth: 760 })
           .padding({ top: HDS_TITLE_BAR_HEIGHT_VP + this.topAvoidVp + 6, bottom: 4 })
         }
 
@@ -154,6 +158,7 @@ export struct GitHubTab {
                 .textAlign(TextAlign.Center)
             }
             .width('100%')
+            .constraintSize({ maxWidth: 760 })
             .padding({ top: 56, bottom: 56, left: 24, right: 24 })
             .alignItems(HorizontalAlign.Center)
           }
@@ -272,6 +277,7 @@ export struct GitHubTab {
                 }
               }
               .width('100%')
+              .constraintSize({ maxWidth: 760 })
               .padding(14)
               .backgroundColor($r('sys.color.comp_background_list_card'))
               .borderRadius(20)
@@ -289,7 +295,11 @@ export struct GitHubTab {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 16, right: 16 })
+      .alignListItem(ListItemAlign.Center)
+      .padding({
+        left: Math.max(16, this.leftAvoidVp + 12),
+        right: Math.max(16, this.rightAvoidVp + 12)
+      })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
     }

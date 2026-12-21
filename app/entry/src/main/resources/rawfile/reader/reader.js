@@ -6,11 +6,52 @@
   var activeHitIndex = -1;
   var lastScrollReport = 0;
   var suppressScrollReport = false;
+  var lastStableRatio = 0;
+  var lastViewportWidth = window.innerWidth || 0;
+  var resizeTimer = null;
   var tocList = [];
   var slugMap = {};
   var currentStats = { charCount: 0, wordCount: 0, readMinutes: 1, headingCount: 0 };
   var mermaidCount = 0;
   var currentDocRelPath = 'index.md';
+  var currentFormat = 'md';
+  var currentFileName = 'index.md';
+  var currentRawText = '';
+  var svgState = {
+    sanitizedMarkup: '',
+    bg: 'checker',
+    viewMode: 'preview',
+    scale: 1,
+    tx: 0,
+    ty: 0,
+    natW: 0,
+    natH: 0,
+    elCount: 0
+  };
+  var codeState = {
+    wrap: false,
+    viewMode: 'code',
+    lang: 'plaintext',
+    isJson: false,
+    parsedJson: null,
+    jsonValid: false
+  };
+  var txtState = {
+    mode: 'prose'
+  };
+  var htmlState = {
+    mode: 'reader',
+    rawHtml: ''
+  };
+  var csvState = {
+    headers: [],
+    rows: [],
+    filteredIndices: [],
+    sortCol: -1,
+    sortDir: 0,
+    filterText: '',
+    visibleLimit: 500
+  };
 
   function bridge() {
     return window.cloudReadBridge || null;
@@ -90,7 +131,13 @@
     }
     if (style.fontSize) root.style.setProperty('--cr-font-size', style.fontSize + 'px');
     if (style.lineHeight) root.style.setProperty('--cr-line-height', String(style.lineHeight));
-    if (style.marginX !== undefined) root.style.setProperty('--cr-margin-x', style.marginX + 'px');
+    if (style.marginX !== undefined) {
+      root.style.setProperty('--cr-margin-x', style.marginX + 'px');
+      if (style.leftPad === undefined) root.style.setProperty('--cr-pad-left', style.marginX + 'px');
+      if (style.rightPad === undefined) root.style.setProperty('--cr-pad-right', style.marginX + 'px');
+    }
+    if (style.leftPad !== undefined) root.style.setProperty('--cr-pad-left', style.leftPad + 'px');
+    if (style.rightPad !== undefined) root.style.setProperty('--cr-pad-right', style.rightPad + 'px');
     if (style.topPad !== undefined) root.style.setProperty('--cr-top-pad', style.topPad + 'px');
     if (style.bottomPad !== undefined) root.style.setProperty('--cr-bottom-pad', style.bottomPad + 'px');
   }
@@ -616,7 +663,7 @@
           }
           return;
         }
-        if (/\.(md|markdown)(#.*)?$/i.test(href)) {
+        if (/\.(md|markdown|svg|pdf|csv|tsv|html|htm|txt|log|json|xml|yaml|yml)(#.*)?$/i.test(href)) {
           var relDoc = extractRelativePkgPath(href.split('#')[0]);
           if (relDoc && bridge() && typeof bridge().openRelativeDoc === 'function') {
             bridge().openRelativeDoc(relDoc);
@@ -668,7 +715,7 @@
         if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
         var p = node.parentElement;
         if (!p) return NodeFilter.FILTER_REJECT;
-        if (p.closest('.code-header, .katex-mathml, .mermaid-wrap, script, style')) {
+        if (p.closest('.code-header, .katex-mathml, .mermaid-wrap, .fmt-toolbar, .cr-gutter, script, style')) {
           return NodeFilter.FILTER_REJECT;
         }
         return NodeFilter.FILTER_ACCEPT;
@@ -723,7 +770,7 @@
       var style = typeof styleJson === 'string' ? JSON.parse(styleJson) : styleJson;
       var oldTheme = currentTheme;
       applyStyleInternal(style);
-      if (style && style.theme && style.theme !== oldTheme) {
+      if (currentFormat === 'md' && style && style.theme && style.theme !== oldTheme) {
         renderMermaidBlocks();
       }
     } catch (e) {
@@ -756,7 +803,7 @@
       return '[]';
     }
     var clone = container.cloneNode(true);
-    var skipNodes = clone.querySelectorAll('.frontmatter-card, .code-header, pre, .katex-mathml, .mermaid-wrap, script, style, .cr-fn-back');
+    var skipNodes = clone.querySelectorAll('.frontmatter-card, .code-header, pre, .katex-mathml, .mermaid-wrap, script, style, .cr-fn-back, .fmt-toolbar, .svg-viewer-wrap, .csv-toolbar');
     for (var i = 0; i < skipNodes.length; i++) {
       if (skipNodes[i].parentNode) {
         skipNodes[i].parentNode.removeChild(skipNodes[i]);
@@ -791,14 +838,963 @@
   };
 
   window.crScrollToRatio = function (ratio) {
+    var clamped = Math.max(0, Math.min(1, ratio));
+    lastStableRatio = clamped;
     var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
     if (maxScroll <= 0) return;
     suppressScrollReport = true;
-    window.scrollTo({ top: Math.round(maxScroll * Math.max(0, Math.min(1, ratio))), behavior: 'auto' });
+    window.scrollTo({ top: Math.round(maxScroll * clamped), behavior: 'auto' });
     setTimeout(function () {
       suppressScrollReport = false;
     }, 250);
   };
+
+  function setBodyFormatMode(fmt) {
+    var classes = ['mode-md', 'mode-svg', 'mode-code', 'mode-txt', 'mode-csv', 'mode-html', 'mode-wide'];
+    for (var i = 0; i < classes.length; i++) {
+      document.body.classList.remove(classes[i]);
+    }
+    document.body.classList.add('mode-' + fmt);
+    if (fmt === 'svg' || fmt === 'csv' || fmt === 'code') {
+      document.body.classList.add('mode-wide');
+    }
+  }
+
+  function formatByteCount(len) {
+    if (len < 1024) return len + ' B';
+    if (len < 1024 * 1024) return (len / 1024).toFixed(1) + ' KB';
+    return (len / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function notifyMetaReady() {
+    if (bridge() && typeof bridge().onTocReady === 'function') {
+      bridge().onTocReady(JSON.stringify(tocList));
+    }
+    if (bridge() && typeof bridge().onDocStats === 'function') {
+      bridge().onDocStats(JSON.stringify(currentStats));
+    }
+  }
+
+  function buildNumberedCodeHtml(codeText, langName) {
+    var highlighted = '';
+    if (window.hljs) {
+      try {
+        if (langName && window.hljs.getLanguage(langName)) {
+          highlighted = window.hljs.highlight(codeText, { language: langName, ignoreIllegals: true }).value;
+        } else {
+          highlighted = window.hljs.highlightAuto(codeText).value;
+        }
+      } catch (e) {
+        highlighted = escapeHtml(codeText);
+      }
+    } else {
+      highlighted = escapeHtml(codeText);
+    }
+    var rawLines = codeText.replace(/\r\n/g, '\n').split('\n');
+    if (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') {
+      rawLines.pop();
+    }
+    var hlLines = highlighted.replace(/\r\n/g, '\n').split('\n');
+    if (hlLines.length > 1 && hlLines[hlLines.length - 1] === '') {
+      hlLines.pop();
+    }
+    var numHtml = '';
+    var codeHtml = '';
+    var count = Math.max(rawLines.length, hlLines.length);
+    for (var i = 0; i < count; i++) {
+      numHtml += '<span class="ln" id="cr-ln-' + (i + 1) + '">' + (i + 1) + '</span>';
+      codeHtml += '<span class="cl">' + (hlLines[i] !== undefined ? hlLines[i] : '') + '</span>';
+    }
+    return '<div class="cr-code-grid">' +
+      '<div class="cr-gutter" aria-hidden="true">' + numHtml + '</div>' +
+      '<pre class="cr-code-pre"><code class="hljs">' + codeHtml + '</code></pre>' +
+      '</div>';
+  }
+
+  function sanitizeUrlAttr(val) {
+    var trimmed = (val || '').trim();
+    if (!trimmed) return '';
+    if (/^(javascript|vbscript|file):/i.test(trimmed)) return '';
+    if (/^data:/i.test(trimmed) && !/^data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml);/i.test(trimmed)) return '';
+    return trimmed;
+  }
+
+  function isUnsafeExternalSvgHref(val) {
+    return /^https?:\/\//i.test(val) || /^\/\//.test(val);
+  }
+
+  function sanitizeSvgElementTree(el) {
+    var forbidden = ['script', 'iframe', 'object', 'embed', 'link', 'audio', 'video', 'form', 'input', 'button', 'meta'];
+    var children = el.children ? Array.prototype.slice.call(el.children) : [];
+    for (var i = 0; i < children.length; i++) {
+      var child = children[i];
+      var tag = (child.localName || child.tagName || '').toLowerCase();
+      if (forbidden.indexOf(tag) >= 0) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        continue;
+      }
+      sanitizeSvgElementTree(child);
+    }
+    if (el.attributes) {
+      var attrs = Array.prototype.slice.call(el.attributes);
+      for (var j = 0; j < attrs.length; j++) {
+        var attr = attrs[j];
+        var name = attr.name.toLowerCase();
+        var value = attr.value || '';
+        if (name.indexOf('on') === 0) {
+          el.removeAttribute(attr.name);
+        } else if (name === 'href' || name === 'xlink:href' || name === 'src') {
+          var cleanUrl = sanitizeUrlAttr(value);
+          if (!cleanUrl || isUnsafeExternalSvgHref(cleanUrl)) {
+            el.removeAttribute(attr.name);
+          }
+        } else if (name === 'style' && /url\s*\(\s*['"]?https?:/i.test(value)) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+  }
+
+  function sanitizeSvgMarkup(rawSvg) {
+    var parser = new DOMParser();
+    var doc = parser.parseFromString(rawSvg || '', 'image/svg+xml');
+    var parseErr = doc.querySelector('parsererror');
+    var svgEl = doc.documentElement;
+    if (parseErr || !svgEl || (svgEl.localName || svgEl.tagName || '').toLowerCase() !== 'svg') {
+      return { ok: false, markup: '', natW: 0, natH: 0, elCount: 0, error: parseErr ? (parseErr.textContent || 'XML 解析失败').slice(0, 160) : '非有效 SVG 根节点' };
+    }
+    sanitizeSvgElementTree(svgEl);
+    var styleTags = svgEl.querySelectorAll('style');
+    for (var i = 0; i < styleTags.length; i++) {
+      var stText = styleTags[i].textContent || '';
+      styleTags[i].textContent = stText.replace(/@import[^;]*;?/gi, '').replace(/url\s*\(\s*['"]?https?:[^)]*\)/gi, 'none');
+    }
+    var vb = svgEl.getAttribute('viewBox');
+    var wAttr = parseFloat(svgEl.getAttribute('width') || '');
+    var hAttr = parseFloat(svgEl.getAttribute('height') || '');
+    var natW = (!isNaN(wAttr) && wAttr > 0) ? wAttr : 0;
+    var natH = (!isNaN(hAttr) && hAttr > 0) ? hAttr : 0;
+    if (vb) {
+      var parts = vb.trim().split(/[\s,]+/);
+      if (parts.length === 4) {
+        var vw = parseFloat(parts[2]);
+        var vh = parseFloat(parts[3]);
+        if (!natW && vw > 0) natW = vw;
+        if (!natH && vh > 0) natH = vh;
+      }
+    } else if (natW > 0 && natH > 0) {
+      svgEl.setAttribute('viewBox', '0 0 ' + natW + ' ' + natH);
+    }
+    if (!svgEl.getAttribute('xmlns')) {
+      svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    }
+    var elCount = svgEl.querySelectorAll('*').length + 1;
+    var serialized = new XMLSerializer().serializeToString(svgEl);
+    return {
+      ok: true,
+      markup: serialized,
+      natW: Math.round(natW),
+      natH: Math.round(natH),
+      elCount: elCount,
+      error: ''
+    };
+  }
+
+  function applySvgTransform() {
+    var inner = document.getElementById('cr-svg-inner');
+    var pctEl = document.getElementById('cr-svg-zoom-pct');
+    if (inner) {
+      inner.style.transform = 'translate(' + svgState.tx.toFixed(1) + 'px,' + svgState.ty.toFixed(1) + 'px) scale(' + svgState.scale.toFixed(3) + ')';
+    }
+    if (pctEl) {
+      pctEl.textContent = Math.round(svgState.scale * 100) + '%';
+    }
+  }
+
+  function renderSvgView(container) {
+    var info = sanitizeSvgMarkup(currentRawText);
+    svgState.sanitizedMarkup = info.markup;
+    svgState.natW = info.natW;
+    svgState.natH = info.natH;
+    svgState.elCount = info.elCount;
+
+    var sizeText = (info.natW > 0 && info.natH > 0) ? (info.natW + ' × ' + info.natH) : '自适应尺寸';
+    var byteText = formatByteCount(new TextEncoder().encode(currentRawText).length);
+
+    var toolbarHtml = '<div class="fmt-toolbar svg-toolbar">' +
+      '<div class="fmt-seg">' +
+      '<button type="button" class="fmt-chip' + (svgState.viewMode === 'preview' ? ' active' : '') + '" data-svg-mode="preview">图形预览</button>' +
+      '<button type="button" class="fmt-chip' + (svgState.viewMode === 'source' ? ' active' : '') + '" data-svg-mode="source">SVG 源码</button>' +
+      '</div>' +
+      (svgState.viewMode === 'preview'
+        ? '<div class="fmt-seg">' +
+          '<button type="button" class="svg-bg-dot bg-checker' + (svgState.bg === 'checker' ? ' active' : '') + '" data-svg-bg="checker" title="棋盘格"></button>' +
+          '<button type="button" class="svg-bg-dot bg-light' + (svgState.bg === 'light' ? ' active' : '') + '" data-svg-bg="light" title="纯白"></button>' +
+          '<button type="button" class="svg-bg-dot bg-slate' + (svgState.bg === 'slate' ? ' active' : '') + '" data-svg-bg="slate" title="深灰"></button>' +
+          '<button type="button" class="svg-bg-dot bg-dark' + (svgState.bg === 'dark' ? ' active' : '') + '" data-svg-bg="dark" title="纯黑"></button>' +
+          '</div>' +
+          '<div class="fmt-seg">' +
+          '<button type="button" class="fmt-btn" id="cr-svg-out">−</button>' +
+          '<span class="fmt-meta" id="cr-svg-zoom-pct">' + Math.round(svgState.scale * 100) + '%</span>' +
+          '<button type="button" class="fmt-btn" id="cr-svg-in">+</button>' +
+          '<button type="button" class="fmt-btn" id="cr-svg-fit">适应</button>' +
+          '</div>'
+        : '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">复制源码</button>') +
+      '<span class="fmt-meta">' + escapeHtml(sizeText) + (info.ok ? (' · ' + info.elCount + ' 元素') : '') + ' · ' + escapeHtml(byteText) + '</span>' +
+      '</div>';
+
+    if (svgState.viewMode === 'source') {
+      container.innerHTML = toolbarHtml +
+        '<div class="code-viewer-card">' + buildNumberedCodeHtml(currentRawText, 'xml') + '</div>';
+      var copyBtn = document.getElementById('cr-copy-raw-btn');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+          if (bridge() && typeof bridge().copyCode === 'function') bridge().copyCode(currentRawText);
+        });
+      }
+    } else if (!info.ok) {
+      container.innerHTML = toolbarHtml +
+        '<div class="fmt-error-box">SVG 解析失败：' + escapeHtml(info.error) + '</div>' +
+        '<div class="code-viewer-card">' + buildNumberedCodeHtml(currentRawText, 'xml') + '</div>';
+    } else {
+      container.innerHTML = toolbarHtml +
+        '<div class="svg-stage bg-' + svgState.bg + '" id="cr-svg-stage">' +
+        '<div class="svg-inner" id="cr-svg-inner">' + info.markup + '</div>' +
+        '</div>' +
+        '<div class="svg-hint">双指无损缩放 · 单指拖动平移 · 双击放大 / 复位</div>';
+      applySvgTransform();
+      bindSvgStageGestures();
+    }
+
+    var modeBtns = container.querySelectorAll('[data-svg-mode]');
+    for (var i = 0; i < modeBtns.length; i++) {
+      modeBtns[i].addEventListener('click', function () {
+        svgState.viewMode = this.getAttribute('data-svg-mode') || 'preview';
+        renderSvgView(container);
+      });
+    }
+    var bgBtns = container.querySelectorAll('[data-svg-bg]');
+    for (var j = 0; j < bgBtns.length; j++) {
+      bgBtns[j].addEventListener('click', function () {
+        svgState.bg = this.getAttribute('data-svg-bg') || 'checker';
+        var stage = document.getElementById('cr-svg-stage');
+        if (stage) {
+          stage.className = 'svg-stage bg-' + svgState.bg;
+        }
+        var all = container.querySelectorAll('[data-svg-bg]');
+        for (var k = 0; k < all.length; k++) {
+          all[k].classList.toggle('active', all[k].getAttribute('data-svg-bg') === svgState.bg);
+        }
+      });
+    }
+    var zoomInBtn = document.getElementById('cr-svg-in');
+    var zoomOutBtn = document.getElementById('cr-svg-out');
+    var fitBtn = document.getElementById('cr-svg-fit');
+    if (zoomInBtn) {
+      zoomInBtn.addEventListener('click', function () {
+        svgState.scale = Math.min(12, svgState.scale * 1.25);
+        applySvgTransform();
+      });
+    }
+    if (zoomOutBtn) {
+      zoomOutBtn.addEventListener('click', function () {
+        svgState.scale = Math.max(0.2, svgState.scale / 1.25);
+        applySvgTransform();
+      });
+    }
+    if (fitBtn) {
+      fitBtn.addEventListener('click', function () {
+        svgState.scale = 1;
+        svgState.tx = 0;
+        svgState.ty = 0;
+        applySvgTransform();
+      });
+    }
+
+    tocList = [];
+    currentStats = { charCount: currentRawText.length, wordCount: info.elCount, readMinutes: 1, headingCount: 0 };
+    notifyMetaReady();
+  }
+
+  function bindSvgStageGestures() {
+    var stage = document.getElementById('cr-svg-stage');
+    if (!stage) return;
+    var activePointers = {};
+    var lastTapTime = 0;
+    var startPinchDist = 0;
+    var startPinchScale = 1;
+    var lastPanX = 0;
+    var lastPanY = 0;
+
+    function getPointers() {
+      var keys = Object.keys(activePointers);
+      var out = [];
+      for (var i = 0; i < keys.length; i++) out.push(activePointers[keys[i]]);
+      return out;
+    }
+
+    stage.addEventListener('pointerdown', function (ev) {
+      try {
+        stage.setPointerCapture(ev.pointerId);
+      } catch (e) {
+        // ignore
+      }
+      activePointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      var pts = getPointers();
+      if (pts.length === 1) {
+        lastPanX = ev.clientX;
+        lastPanY = ev.clientY;
+        var now = Date.now();
+        if (now - lastTapTime < 280) {
+          if (svgState.scale > 1.2) {
+            svgState.scale = 1;
+            svgState.tx = 0;
+            svgState.ty = 0;
+          } else {
+            svgState.scale = 2.5;
+          }
+          applySvgTransform();
+          lastTapTime = 0;
+        } else {
+          lastTapTime = now;
+        }
+      } else if (pts.length === 2) {
+        var dx = pts[0].x - pts[1].x;
+        var dy = pts[0].y - pts[1].y;
+        startPinchDist = Math.max(10, Math.sqrt(dx * dx + dy * dy));
+        startPinchScale = svgState.scale;
+      }
+    });
+
+    stage.addEventListener('pointermove', function (ev) {
+      if (!Object.prototype.hasOwnProperty.call(activePointers, ev.pointerId)) return;
+      activePointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      var pts = getPointers();
+      if (pts.length === 1) {
+        svgState.tx += ev.clientX - lastPanX;
+        svgState.ty += ev.clientY - lastPanY;
+        lastPanX = ev.clientX;
+        lastPanY = ev.clientY;
+        applySvgTransform();
+      } else if (pts.length >= 2) {
+        var dx = pts[0].x - pts[1].x;
+        var dy = pts[0].y - pts[1].y;
+        var dist = Math.sqrt(dx * dx + dy * dy);
+        if (startPinchDist > 0) {
+          svgState.scale = Math.max(0.2, Math.min(12, startPinchScale * (dist / startPinchDist)));
+          applySvgTransform();
+        }
+      }
+    });
+
+    function endPointer(ev) {
+      delete activePointers[ev.pointerId];
+      var pts = getPointers();
+      if (pts.length === 1) {
+        lastPanX = pts[0].x;
+        lastPanY = pts[0].y;
+      }
+    }
+
+    stage.addEventListener('pointerup', endPointer);
+    stage.addEventListener('pointercancel', endPointer);
+  }
+
+  window.crRequestSvgPng = function (scale, mode) {
+    try {
+      var markup = svgState.sanitizedMarkup || sanitizeSvgMarkup(currentRawText).markup;
+      if (!markup) {
+        if (bridge() && typeof bridge().onSvgPngError === 'function') {
+          bridge().onSvgPngError('SVG 内容为空或解析失败');
+        }
+        return;
+      }
+      var baseW = svgState.natW > 0 ? svgState.natW : 800;
+      var baseH = svgState.natH > 0 ? svgState.natH : 600;
+      var reqScale = (typeof scale === 'number' && scale > 0) ? scale : 2;
+      var outW = Math.round(baseW * reqScale);
+      var outH = Math.round(baseH * reqScale);
+      var maxSide = 3072;
+      if (outW > maxSide || outH > maxSide) {
+        var ratio = maxSide / Math.max(outW, outH);
+        outW = Math.max(1, Math.round(outW * ratio));
+        outH = Math.max(1, Math.round(outH * ratio));
+      }
+
+      var b64Svg = encodeBase64Utf8(markup);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var canvas = document.createElement('canvas');
+          canvas.width = outW;
+          canvas.height = outH;
+          var ctx = canvas.getContext('2d');
+          if (svgState.bg === 'light') {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, outW, outH);
+          } else if (svgState.bg === 'slate') {
+            ctx.fillStyle = '#2d333b';
+            ctx.fillRect(0, 0, outW, outH);
+          } else if (svgState.bg === 'dark') {
+            ctx.fillStyle = '#0f1115';
+            ctx.fillRect(0, 0, outW, outH);
+          }
+          ctx.drawImage(img, 0, 0, outW, outH);
+          var dataUrl = canvas.toDataURL('image/png');
+          var prefix = 'data:image/png;base64,';
+          var pureB64 = dataUrl.indexOf(prefix) === 0 ? dataUrl.slice(prefix.length) : dataUrl;
+          if (bridge() && typeof bridge().onSvgPngReady === 'function') {
+            bridge().onSvgPngReady(pureB64, mode || 'save');
+          }
+        } catch (err) {
+          if (bridge() && typeof bridge().onSvgPngError === 'function') {
+            bridge().onSvgPngError('绘制 PNG 失败: ' + String(err));
+          }
+        }
+      };
+      img.onerror = function () {
+        if (bridge() && typeof bridge().onSvgPngError === 'function') {
+          bridge().onSvgPngError('SVG 转光栅图像失败');
+        }
+      };
+      img.src = 'data:image/svg+xml;base64,' + b64Svg;
+    } catch (e) {
+      if (bridge() && typeof bridge().onSvgPngError === 'function') {
+        bridge().onSvgPngError(String(e));
+      }
+    }
+  };
+
+  function detectHighlightLangFromName(fileName) {
+    var lower = (fileName || '').toLowerCase();
+    var dot = lower.lastIndexOf('.');
+    var ext = dot >= 0 ? lower.slice(dot) : '';
+    var map = {
+      '.ts': 'typescript', '.tsx': 'typescript', '.ets': 'typescript',
+      '.js': 'javascript', '.jsx': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript',
+      '.json': 'json', '.xml': 'xml', '.svg': 'xml', '.html': 'xml', '.htm': 'xml',
+      '.yaml': 'yaml', '.yml': 'yaml',
+      '.toml': 'ini', '.ini': 'ini', '.conf': 'ini', '.cfg': 'ini', '.env': 'ini', '.properties': 'ini',
+      '.py': 'python', '.java': 'java', '.kt': 'kotlin',
+      '.c': 'c', '.h': 'cpp', '.hpp': 'cpp', '.cc': 'cpp', '.cpp': 'cpp',
+      '.cs': 'csharp', '.go': 'go', '.rs': 'rust', '.swift': 'swift',
+      '.rb': 'ruby', '.php': 'php',
+      '.sh': 'bash', '.bash': 'bash', '.zsh': 'bash',
+      '.sql': 'sql', '.css': 'css', '.scss': 'scss', '.less': 'less',
+      '.diff': 'diff', '.patch': 'diff', '.lua': 'lua', '.r': 'r', '.graphql': 'graphql'
+    };
+    return map[ext] || 'plaintext';
+  }
+
+  function buildJsonTreeHtml(value, keyLabel, depth) {
+    var indent = '';
+    if (value !== null && typeof value === 'object') {
+      var isArr = Array.isArray(value);
+      var keys = isArr ? value : Object.keys(value);
+      var len = keys.length;
+      var openAttr = depth < 2 ? ' open' : '';
+      var labelPart = keyLabel !== null ? ('<span class="jt-key">' + escapeHtml(JSON.stringify(keyLabel)) + '</span><span class="jt-colon">: </span>') : '';
+      var summaryMeta = isArr ? ('Array[' + len + ']') : ('Object{' + len + '}');
+      if (len === 0) {
+        return '<div class="jt-leaf">' + labelPart + '<span class="jt-brace">' + (isArr ? '[]' : '{}') + '</span></div>';
+      }
+      var inner = '';
+      var maxChildren = Math.min(len, 200);
+      for (var i = 0; i < maxChildren; i++) {
+        if (isArr) {
+          inner += buildJsonTreeHtml(value[i], String(i), depth + 1);
+        } else {
+          var k = keys[i];
+          inner += buildJsonTreeHtml(value[k], k, depth + 1);
+        }
+      }
+      if (len > maxChildren) {
+        inner += '<div class="jt-more">... 其余 ' + (len - maxChildren) + ' 项已省略</div>';
+      }
+      return '<details class="jt-node"' + openAttr + '><summary>' + labelPart +
+        '<span class="jt-meta">' + escapeHtml(summaryMeta) + '</span></summary>' +
+        '<div class="jt-children">' + inner + '</div></details>';
+    }
+    var valHtml = '';
+    if (typeof value === 'string') {
+      valHtml = '<span class="jt-str">' + escapeHtml(JSON.stringify(value)) + '</span>';
+    } else if (typeof value === 'number') {
+      valHtml = '<span class="jt-num">' + escapeHtml(String(value)) + '</span>';
+    } else if (typeof value === 'boolean') {
+      valHtml = '<span class="jt-bool">' + (value ? 'true' : 'false') + '</span>';
+    } else {
+      valHtml = '<span class="jt-null">null</span>';
+    }
+    return '<div class="jt-leaf">' + indent +
+      (keyLabel !== null ? ('<span class="jt-key">' + escapeHtml(JSON.stringify(keyLabel)) + '</span><span class="jt-colon">: </span>') : '') +
+      valHtml + '</div>';
+  }
+
+  function extractCodeOutline(text, lang) {
+    tocList = [];
+    if (lang === 'json' && codeState.jsonValid && codeState.parsedJson && typeof codeState.parsedJson === 'object' && !Array.isArray(codeState.parsedJson)) {
+      var topKeys = Object.keys(codeState.parsedJson);
+      for (var k = 0; k < Math.min(topKeys.length, 80); k++) {
+        tocList.push({ id: 'cr-jkey-' + k, level: 1, text: topKeys[k] });
+      }
+      return;
+    }
+    var lines = text.replace(/\r\n/g, '\n').split('\n');
+    for (var i = 0; i < lines.length && tocList.length < 120; i++) {
+      var line = lines[i];
+      var m = null;
+      if (lang === 'yaml') {
+        m = line.match(/^([A-Za-z0-9_.-]+):\s*(?:$|\S)/);
+      } else {
+        m = line.match(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:class|interface|struct|enum|function|def|fn|func|type)\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+      }
+      if (m) {
+        tocList.push({ id: 'cr-ln-' + (i + 1), level: 1, text: (i + 1) + ': ' + m[1] });
+      }
+    }
+  }
+
+  function renderCodeView(container) {
+    var lang = codeState.lang;
+    var displayText = currentRawText;
+    if (codeState.isJson && codeState.jsonValid && codeState.viewMode === 'formatted') {
+      try {
+        displayText = JSON.stringify(codeState.parsedJson, null, 2);
+      } catch (e) {
+        displayText = currentRawText;
+      }
+    }
+    var linesCount = displayText.replace(/\r\n/g, '\n').split('\n').length;
+    var byteText = formatByteCount(new TextEncoder().encode(currentRawText).length);
+
+    var toolbar = '<div class="fmt-toolbar">' +
+      '<span class="fmt-badge">' + escapeHtml(lang.toUpperCase()) + '</span>' +
+      '<span class="fmt-meta">' + linesCount + ' 行 · ' + escapeHtml(byteText) + '</span>' +
+      '<div class="fmt-spacer"></div>' +
+      (codeState.isJson && codeState.jsonValid
+        ? '<div class="fmt-seg">' +
+          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'code' ? ' active' : '') + '" data-code-mode="code">原源码</button>' +
+          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'formatted' ? ' active' : '') + '" data-code-mode="formatted">格式化</button>' +
+          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'tree' ? ' active' : '') + '" data-code-mode="tree">折叠树</button>' +
+          '</div>'
+        : '') +
+      (codeState.viewMode !== 'tree'
+        ? '<button type="button" class="fmt-btn' + (codeState.wrap ? ' active' : '') + '" id="cr-code-wrap">' + (codeState.wrap ? '取消换行' : '自动换行') + '</button>'
+        : '<button type="button" class="fmt-btn" id="cr-jt-expand">全展开</button><button type="button" class="fmt-btn" id="cr-jt-collapse">全收起</button>') +
+      '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">复制</button>' +
+      '</div>';
+
+    var bodyHtml = '';
+    if (codeState.viewMode === 'tree' && codeState.jsonValid) {
+      bodyHtml = '<div class="json-tree-card">' + buildJsonTreeHtml(codeState.parsedJson, null, 0) + '</div>';
+    } else {
+      bodyHtml = '<div class="code-viewer-card' + (codeState.wrap ? ' wrap-lines' : '') + '">' +
+        buildNumberedCodeHtml(displayText, lang) + '</div>';
+    }
+    container.innerHTML = toolbar + bodyHtml;
+
+    if (codeState.viewMode === 'tree') {
+      var nodes = container.querySelectorAll('.json-tree-card > .jt-node > .jt-children > details, .json-tree-card > .jt-node > .jt-children > .jt-leaf');
+      for (var n = 0; n < Math.min(nodes.length, 80); n++) {
+        nodes[n].id = 'cr-jkey-' + n;
+      }
+    }
+
+    extractCodeOutline(displayText, lang);
+    currentStats = { charCount: currentRawText.length, wordCount: linesCount, readMinutes: Math.max(1, Math.ceil(linesCount / 180)), headingCount: tocList.length };
+    notifyMetaReady();
+
+    var copyBtn = document.getElementById('cr-copy-raw-btn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        if (bridge() && typeof bridge().copyCode === 'function') bridge().copyCode(displayText);
+      });
+    }
+    var wrapBtn = document.getElementById('cr-code-wrap');
+    if (wrapBtn) {
+      wrapBtn.addEventListener('click', function () {
+        codeState.wrap = !codeState.wrap;
+        renderCodeView(container);
+      });
+    }
+    var modeBtns = container.querySelectorAll('[data-code-mode]');
+    for (var i = 0; i < modeBtns.length; i++) {
+      modeBtns[i].addEventListener('click', function () {
+        codeState.viewMode = this.getAttribute('data-code-mode') || 'code';
+        renderCodeView(container);
+      });
+    }
+    var expBtn = document.getElementById('cr-jt-expand');
+    var colBtn = document.getElementById('cr-jt-collapse');
+    if (expBtn) {
+      expBtn.addEventListener('click', function () {
+        var all = container.querySelectorAll('.json-tree-card details.jt-node');
+        for (var j = 0; j < all.length; j++) all[j].open = true;
+      });
+    }
+    if (colBtn) {
+      colBtn.addEventListener('click', function () {
+        var all = container.querySelectorAll('.json-tree-card details.jt-node');
+        for (var j = 0; j < all.length; j++) all[j].open = (j === 0);
+      });
+    }
+  }
+
+  function renderTxtView(container) {
+    var lines = currentRawText.replace(/\r\n/g, '\n').split('\n');
+    tocList = [];
+    var byteText = formatByteCount(new TextEncoder().encode(currentRawText).length);
+
+    var toolbar = '<div class="fmt-toolbar">' +
+      '<div class="fmt-seg">' +
+      '<button type="button" class="fmt-chip' + (txtState.mode === 'prose' ? ' active' : '') + '" data-txt-mode="prose">长文排版</button>' +
+      '<button type="button" class="fmt-chip' + (txtState.mode === 'mono' ? ' active' : '') + '" data-txt-mode="mono">等宽行号</button>' +
+      '</div>' +
+      '<span class="fmt-meta">' + lines.length + ' 行 · ' + escapeHtml(byteText) + '</span>' +
+      '<div class="fmt-spacer"></div>' +
+      '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">复制全文</button>' +
+      '</div>';
+
+    if (txtState.mode === 'mono') {
+      container.innerHTML = toolbar + '<div class="code-viewer-card wrap-lines">' + buildNumberedCodeHtml(currentRawText, 'plaintext') + '</div>';
+      for (var m = 0; m < lines.length && tocList.length < 100; m++) {
+        var lm = lines[m].trim();
+        if (/^(第[零一二三四五六七八九十百千万0-9]+[章节回卷篇]|Chapter\s+\d+|Part\s+\d+|={3,}\s*\S+)/i.test(lm) && lm.length <= 60) {
+          tocList.push({ id: 'cr-ln-' + (m + 1), level: 1, text: lm });
+        }
+      }
+    } else {
+      var body = '';
+      for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (!line) continue;
+        if (/^(第[零一二三四五六七八九十百千万0-9]+[章节回卷篇]|Chapter\s+\d+|Part\s+\d+)/i.test(line) && line.length <= 60 && tocList.length < 150) {
+          var hid = 'cr-h-' + tocList.length;
+          tocList.push({ id: hid, level: 2, text: line });
+          body += '<h2 id="' + hid + '" class="txt-heading">' + escapeHtml(line) + '</h2>';
+        } else {
+          body += '<p class="txt-para">' + escapeHtml(line) + '</p>';
+        }
+      }
+      container.innerHTML = toolbar + '<div class="txt-prose">' + (body || '<div class="loading-tip">（空文本）</div>') + '</div>';
+    }
+
+    computeDocStats(container);
+    notifyMetaReady();
+
+    var modeBtns = container.querySelectorAll('[data-txt-mode]');
+    for (var j = 0; j < modeBtns.length; j++) {
+      modeBtns[j].addEventListener('click', function () {
+        txtState.mode = this.getAttribute('data-txt-mode') || 'prose';
+        renderTxtView(container);
+      });
+    }
+    var copyBtn = document.getElementById('cr-copy-raw-btn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        if (bridge() && typeof bridge().copyCode === 'function') bridge().copyCode(currentRawText);
+      });
+    }
+  }
+
+  function parseDelimitedText(text, delimiter) {
+    var src = (text || '').replace(/^\uFEFF/, '');
+    var rows = [];
+    var row = [];
+    var field = '';
+    var inQuotes = false;
+    var i = 0;
+    while (i < src.length) {
+      var ch = src.charAt(i);
+      if (inQuotes) {
+        if (ch === '"') {
+          if (i + 1 < src.length && src.charAt(i + 1) === '"') {
+            field += '"';
+            i += 2;
+          } else {
+            inQuotes = false;
+            i++;
+          }
+        } else {
+          field += ch;
+          i++;
+        }
+      } else {
+        if (ch === '"' && field.length === 0) {
+          inQuotes = true;
+          i++;
+        } else if (ch === delimiter) {
+          row.push(field);
+          field = '';
+          i++;
+        } else if (ch === '\r') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+          i += (i + 1 < src.length && src.charAt(i + 1) === '\n') ? 2 : 1;
+        } else if (ch === '\n') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+          i++;
+        } else {
+          field += ch;
+          i++;
+        }
+      }
+    }
+    if (field.length > 0 || row.length > 0) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows.filter(function (r) {
+      return r.length > 1 || (r.length === 1 && r[0].trim() !== '');
+    });
+  }
+
+  function rebuildCsvFilterAndSort() {
+    var kw = (csvState.filterText || '').trim().toLowerCase();
+    var indices = [];
+    for (var i = 0; i < csvState.rows.length; i++) {
+      if (!kw) {
+        indices.push(i);
+      } else {
+        var r = csvState.rows[i];
+        var matched = false;
+        for (var c = 0; c < r.length; c++) {
+          if (String(r[c] || '').toLowerCase().indexOf(kw) >= 0) {
+            matched = true;
+            break;
+          }
+        }
+        if (matched) indices.push(i);
+      }
+    }
+    if (csvState.sortCol >= 0 && csvState.sortDir !== 0) {
+      var col = csvState.sortCol;
+      var dir = csvState.sortDir;
+      indices.sort(function (ia, ib) {
+        var va = String((csvState.rows[ia] && csvState.rows[ia][col]) || '').trim();
+        var vb = String((csvState.rows[ib] && csvState.rows[ib][col]) || '').trim();
+        var na = Number(va.replace(/,/g, ''));
+        var nb = Number(vb.replace(/,/g, ''));
+        if (va !== '' && vb !== '' && !isNaN(na) && !isNaN(nb)) {
+          return (na - nb) * dir;
+        }
+        return va.localeCompare(vb, 'zh-Hans-CN') * dir;
+      });
+    }
+    csvState.filteredIndices = indices;
+  }
+
+  function updateCsvTableBody() {
+    var host = document.getElementById('cr-csv-table-host');
+    var statEl = document.getElementById('cr-csv-stat');
+    if (!host) return;
+    var headers = csvState.headers;
+    var totalCols = headers.length;
+    var indices = csvState.filteredIndices;
+    var showCount = Math.min(indices.length, csvState.visibleLimit);
+
+    if (statEl) {
+      statEl.textContent = indices.length + ' / ' + csvState.rows.length + ' 行 · ' + totalCols + ' 列';
+    }
+
+    var thead = '<thead><tr><th class="csv-idx-col">#</th>';
+    for (var c = 0; c < totalCols; c++) {
+      var indicator = '';
+      if (csvState.sortCol === c && csvState.sortDir === 1) indicator = ' ▲';
+      if (csvState.sortCol === c && csvState.sortDir === -1) indicator = ' ▼';
+      thead += '<th class="csv-sortable" data-csv-col="' + c + '">' + escapeHtml(headers[c] || ('列 ' + (c + 1))) + '<span class="csv-sort-ind">' + indicator + '</span></th>';
+    }
+    thead += '</tr></thead>';
+
+    var tbody = '<tbody>';
+    for (var i = 0; i < showCount; i++) {
+      var row = csvState.rows[indices[i]] || [];
+      tbody += '<tr><td class="csv-idx-col">' + (indices[i] + 1) + '</td>';
+      for (var k = 0; k < totalCols; k++) {
+        tbody += '<td>' + escapeHtml(row[k] !== undefined ? row[k] : '') + '</td>';
+      }
+      tbody += '</tr>';
+    }
+    tbody += '</tbody>';
+
+    var moreBtn = showCount < indices.length
+      ? '<div class="csv-more-wrap"><button type="button" class="fmt-btn primary" id="cr-csv-more">加载更多 (+500 行，剩余 ' + (indices.length - showCount) + ' 行)</button></div>'
+      : '';
+
+    host.innerHTML = '<div class="csv-scroll"><table class="csv-table">' + thead + tbody + '</table></div>' + moreBtn;
+
+    var ths = host.querySelectorAll('th.csv-sortable');
+    for (var t = 0; t < ths.length; t++) {
+      ths[t].addEventListener('click', function () {
+        var colIdx = Number(this.getAttribute('data-csv-col'));
+        if (csvState.sortCol === colIdx) {
+          csvState.sortDir = csvState.sortDir === 1 ? -1 : (csvState.sortDir === -1 ? 0 : 1);
+          if (csvState.sortDir === 0) csvState.sortCol = -1;
+        } else {
+          csvState.sortCol = colIdx;
+          csvState.sortDir = 1;
+        }
+        rebuildCsvFilterAndSort();
+        updateCsvTableBody();
+      });
+    }
+    var moreEl = document.getElementById('cr-csv-more');
+    if (moreEl) {
+      moreEl.addEventListener('click', function () {
+        csvState.visibleLimit += 500;
+        updateCsvTableBody();
+      });
+    }
+  }
+
+  function renderCsvView(container) {
+    var isTsv = /\.tsv$/i.test(currentFileName || '');
+    var parsed = parseDelimitedText(currentRawText, isTsv ? '\t' : ',');
+    if (parsed.length === 0) {
+      container.innerHTML = '<div class="loading-tip">（空表格）</div>';
+      tocList = [];
+      currentStats = { charCount: 0, wordCount: 0, readMinutes: 1, headingCount: 0 };
+      notifyMetaReady();
+      return;
+    }
+    var maxCols = 0;
+    for (var i = 0; i < parsed.length; i++) {
+      if (parsed[i].length > maxCols) maxCols = parsed[i].length;
+    }
+    var headers = [];
+    for (var c = 0; c < maxCols; c++) {
+      headers.push(parsed[0][c] !== undefined ? parsed[0][c] : ('列 ' + (c + 1)));
+    }
+    csvState.headers = headers;
+    csvState.rows = parsed.slice(1);
+    csvState.sortCol = -1;
+    csvState.sortDir = 0;
+    csvState.filterText = '';
+    csvState.visibleLimit = 500;
+    rebuildCsvFilterAndSort();
+
+    container.innerHTML = '<div class="fmt-toolbar csv-toolbar">' +
+      '<span class="fmt-badge">' + (isTsv ? 'TSV' : 'CSV') + '</span>' +
+      '<span class="fmt-meta" id="cr-csv-stat"></span>' +
+      '<input type="search" id="cr-csv-filter" class="csv-filter-input" placeholder="筛选表格行关键字..." />' +
+      '<button type="button" class="fmt-btn" id="cr-csv-reset">重置排序</button>' +
+      '</div>' +
+      '<div id="cr-csv-table-host"></div>';
+
+    updateCsvTableBody();
+
+    var filterEl = document.getElementById('cr-csv-filter');
+    if (filterEl) {
+      filterEl.addEventListener('input', function () {
+        csvState.filterText = this.value || '';
+        csvState.visibleLimit = 500;
+        rebuildCsvFilterAndSort();
+        updateCsvTableBody();
+      });
+    }
+    var resetBtn = document.getElementById('cr-csv-reset');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', function () {
+        csvState.sortCol = -1;
+        csvState.sortDir = 0;
+        csvState.filterText = '';
+        if (filterEl) filterEl.value = '';
+        rebuildCsvFilterAndSort();
+        updateCsvTableBody();
+      });
+    }
+
+    tocList = [];
+    currentStats = { charCount: currentRawText.length, wordCount: csvState.rows.length, readMinutes: 1, headingCount: 0 };
+    notifyMetaReady();
+  }
+
+  function sanitizeHtmlDocument(rawHtml, keepStyles) {
+    var parser = new DOMParser();
+    var doc = parser.parseFromString(rawHtml || '', 'text/html');
+    var removeTags = ['script', 'iframe', 'object', 'embed', 'base', 'form', 'input', 'button', 'noscript'];
+    for (var t = 0; t < removeTags.length; t++) {
+      var list = doc.querySelectorAll(removeTags[t]);
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].parentNode) list[i].parentNode.removeChild(list[i]);
+      }
+    }
+    var metas = doc.querySelectorAll('meta[http-equiv]');
+    for (var m = 0; m < metas.length; m++) {
+      if (metas[m].parentNode) metas[m].parentNode.removeChild(metas[m]);
+    }
+    var links = doc.querySelectorAll('link');
+    for (var l = 0; l < links.length; l++) {
+      if (links[l].parentNode) links[l].parentNode.removeChild(links[l]);
+    }
+    var extractedStyles = '';
+    var styles = doc.querySelectorAll('style');
+    for (var s = 0; s < styles.length; s++) {
+      if (keepStyles) {
+        var cleanedCss = (styles[s].textContent || '').replace(/@import[^;]*;?/gi, '').replace(/url\s*\(\s*['"]?https?:[^)]*\)/gi, 'none');
+        extractedStyles += cleanedCss + '\n';
+      }
+      if (styles[s].parentNode) styles[s].parentNode.removeChild(styles[s]);
+    }
+    var allEls = doc.body ? doc.body.querySelectorAll('*') : [];
+    for (var e = 0; e < allEls.length; e++) {
+      var el = allEls[e];
+      var attrs = Array.prototype.slice.call(el.attributes);
+      for (var a = 0; a < attrs.length; a++) {
+        var attrName = attrs[a].name.toLowerCase();
+        var attrVal = attrs[a].value || '';
+        if (attrName.indexOf('on') === 0) {
+          el.removeAttribute(attrs[a].name);
+        } else if (attrName === 'src' || attrName === 'href') {
+          var safe = sanitizeUrlAttr(attrVal);
+          if (!safe) {
+            el.removeAttribute(attrs[a].name);
+          } else if (attrName === 'src' && !/^(https?:|data:|blob:)/i.test(safe)) {
+            var resolved = resolveRelativeUrl(safe);
+            if (resolved) el.setAttribute('src', resolved);
+          }
+        } else if (!keepStyles && attrName === 'style') {
+          el.removeAttribute('style');
+        }
+      }
+    }
+    return {
+      bodyHtml: doc.body ? doc.body.innerHTML : '',
+      styleCss: extractedStyles
+    };
+  }
+
+  function renderHtmlView(container) {
+    var sanitized = sanitizeHtmlDocument(htmlState.rawHtml, htmlState.mode === 'styled');
+    var toolbar = '<div class="fmt-toolbar">' +
+      '<span class="fmt-badge">离线安全模式 · 已禁用脚本</span>' +
+      '<div class="fmt-spacer"></div>' +
+      '<div class="fmt-seg">' +
+      '<button type="button" class="fmt-chip' + (htmlState.mode === 'reader' ? ' active' : '') + '" data-html-mode="reader">阅读排版</button>' +
+      '<button type="button" class="fmt-chip' + (htmlState.mode === 'styled' ? ' active' : '') + '" data-html-mode="styled">保留原样式</button>' +
+      '</div>' +
+      '</div>';
+
+    var styleBlock = sanitized.styleCss ? ('<style class="cr-scoped-html-style">' + sanitized.styleCss + '</style>') : '';
+    container.innerHTML = toolbar + styleBlock + '<div class="html-sandbox-body">' + (sanitized.bodyHtml || '<div class="loading-tip">（空网页）</div>') + '</div>';
+    buildTocFromDom(container);
+    computeDocStats(container);
+    bindInteractions(container);
+    notifyMetaReady();
+
+    var modeBtns = container.querySelectorAll('[data-html-mode]');
+    for (var i = 0; i < modeBtns.length; i++) {
+      modeBtns[i].addEventListener('click', function () {
+        htmlState.mode = this.getAttribute('data-html-mode') || 'reader';
+        renderHtmlView(container);
+      });
+    }
+  }
 
   window.crRender = function (payloadBase64) {
     try {
@@ -806,53 +1802,85 @@
       var payload = JSON.parse(raw);
 
       currentDocRelPath = payload.docRelPath || 'index.md';
+      currentFileName = payload.fileName || currentDocRelPath || 'index.md';
+      currentFormat = payload.format || 'md';
+      currentRawText = payload.markdown || '';
+      setBodyFormatMode(currentFormat);
       applyStyleInternal(payload);
       tocList = [];
       slugMap = {};
       mermaidCount = 0;
       clearSearchHighlights();
 
-      var mdText = payload.markdown || '';
-      var fm = extractFrontmatter(mdText);
-      var codeCtx = protectCodeSegments(fm.body);
-      var detailsCtx = preprocessDetails(codeCtx.text, codeCtx.codeTokens);
-      var fnCtx = preprocessFootnotes(detailsCtx.text, codeCtx.codeTokens);
-      var restoredText = restoreCodeSegments(fnCtx.text, codeCtx.codeTokens);
-
-      var mathResult = renderMathInMarkdown(restoredText);
-      var md = createMarkdownEngine();
-      var html = md.render(mathResult.text);
-
-      html = html.replace(/@@CRMATH_(\d+)@@/g, function (_, n) {
-        return mathResult.tokens[Number(n)] || '';
-      });
-      html = restoreDetailsHtml(html, detailsCtx.tokens);
-      html = restoreFootnotesHtml(html, fnCtx, md, mathResult.tokens);
-
-      var fmHtml = renderFrontmatterCard(fm.entries);
       var container = document.getElementById('md-content');
-      container.innerHTML = (fmHtml + html) || '<p class="loading-tip">（空文档）</p>';
 
-      enhanceTaskLists(container);
-      enhanceAlerts(container);
-      buildTocFromDom(container);
-      computeDocStats(container);
-      bindInteractions(container);
-      renderMermaidBlocks();
+      if (currentFormat === 'svg') {
+        svgState.scale = 1;
+        svgState.tx = 0;
+        svgState.ty = 0;
+        svgState.viewMode = 'preview';
+        renderSvgView(container);
+      } else if (currentFormat === 'code') {
+        codeState.lang = detectHighlightLangFromName(currentFileName);
+        codeState.isJson = codeState.lang === 'json';
+        codeState.jsonValid = false;
+        codeState.parsedJson = null;
+        if (codeState.isJson) {
+          try {
+            codeState.parsedJson = JSON.parse(currentRawText);
+            codeState.jsonValid = true;
+            codeState.viewMode = 'formatted';
+          } catch (e) {
+            codeState.viewMode = 'code';
+          }
+        } else {
+          codeState.viewMode = 'code';
+        }
+        renderCodeView(container);
+      } else if (currentFormat === 'txt') {
+        txtState.mode = /\.log$/i.test(currentFileName) ? 'mono' : 'prose';
+        renderTxtView(container);
+      } else if (currentFormat === 'csv') {
+        renderCsvView(container);
+      } else if (currentFormat === 'html') {
+        htmlState.mode = 'reader';
+        htmlState.rawHtml = currentRawText;
+        renderHtmlView(container);
+      } else {
+        var fm = extractFrontmatter(currentRawText);
+        var codeCtx = protectCodeSegments(fm.body);
+        var detailsCtx = preprocessDetails(codeCtx.text, codeCtx.codeTokens);
+        var fnCtx = preprocessFootnotes(detailsCtx.text, codeCtx.codeTokens);
+        var restoredText = restoreCodeSegments(fnCtx.text, codeCtx.codeTokens);
 
-      if (bridge() && typeof bridge().onTocReady === 'function') {
-        bridge().onTocReady(JSON.stringify(tocList));
+        var mathResult = renderMathInMarkdown(restoredText);
+        var md = createMarkdownEngine();
+        var html = md.render(mathResult.text);
+
+        html = html.replace(/@@CRMATH_(\d+)@@/g, function (_, n) {
+          return mathResult.tokens[Number(n)] || '';
+        });
+        html = restoreDetailsHtml(html, detailsCtx.tokens);
+        html = restoreFootnotesHtml(html, fnCtx, md, mathResult.tokens);
+
+        var fmHtml = renderFrontmatterCard(fm.entries);
+        container.innerHTML = (fmHtml + html) || '<p class="loading-tip">（空文档）</p>';
+
+        enhanceTaskLists(container);
+        enhanceAlerts(container);
+        buildTocFromDom(container);
+        computeDocStats(container);
+        bindInteractions(container);
+        renderMermaidBlocks();
+        notifyMetaReady();
       }
-      if (bridge() && typeof bridge().onDocStats === 'function') {
-        bridge().onDocStats(JSON.stringify(currentStats));
-      }
 
-      if (payload.initialSearchKeyword && String(payload.initialSearchKeyword).trim().length > 0) {
+      if (payload.initialSearchKeyword && String(payload.initialSearchKeyword).trim().length > 0 && currentFormat !== 'svg' && currentFormat !== 'csv') {
         var kw = String(payload.initialSearchKeyword).trim();
         setTimeout(function () {
           window.crSearch(kw);
         }, 120);
-      } else if (typeof payload.initialScrollRatio === 'number' && payload.initialScrollRatio > 0.01) {
+      } else if (typeof payload.initialScrollRatio === 'number' && payload.initialScrollRatio > 0.01 && currentFormat !== 'svg') {
         setTimeout(function () {
           window.crScrollToRatio(payload.initialScrollRatio);
         }, 120);
@@ -872,8 +1900,32 @@
     lastScrollReport = now;
     var maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
     var ratio = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+    if (Math.abs((window.innerWidth || 0) - lastViewportWidth) <= 10) {
+      lastStableRatio = ratio;
+    }
     if (bridge() && typeof bridge().onScrollProgress === 'function') {
       bridge().onScrollProgress(ratio);
     }
   }, { passive: true });
+
+  window.addEventListener('resize', function () {
+    var curW = window.innerWidth || 0;
+    if (Math.abs(curW - lastViewportWidth) > 20) {
+      suppressScrollReport = true;
+      if (resizeTimer) {
+        clearTimeout(resizeTimer);
+      }
+      var targetRatio = lastStableRatio;
+      resizeTimer = setTimeout(function () {
+        lastViewportWidth = window.innerWidth || curW;
+        if (window.requestAnimationFrame) {
+          window.requestAnimationFrame(function () {
+            window.crScrollToRatio(targetRatio);
+          });
+        } else {
+          window.crScrollToRatio(targetRatio);
+        }
+      }, 90);
+    }
+  });
 })();

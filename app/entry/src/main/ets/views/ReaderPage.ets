@@ -4,11 +4,18 @@ import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
-import { DocItem, DocStats, ReaderNavParam, ReaderSettings, TocItem } from '../models/Models';
+import { DocFileFormat, DocItem, DocStats, OrientationModeSetting, ReaderNavParam, ReaderSettings, TocItem } from '../models/Models';
 import { ExportService } from '../services/ExportService';
+import {
+  getFileExtension,
+  getFormatBadgeLabel,
+  isEditableFormat,
+  isTtsSupportedFormat,
+  resolveDocFormat
+} from '../services/FileFormatUtil';
 import { StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
-import { setKeepScreenOn, showToastMsg } from './ThemeHelper';
+import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
 
 interface MdQuickAction {
   label: string;
@@ -32,10 +39,14 @@ const MD_QUICK_ACTIONS: Array<MdQuickAction> = [
 interface RenderPayload {
   markdown: string;
   docRelPath: string;
+  fileName: string;
+  format: DocFileFormat;
   theme: string;
   fontSize: number;
   lineHeight: number;
   marginX: number;
+  leftPad?: number;
+  rightPad?: number;
   topPad: number;
   bottomPad: number;
   initialScrollRatio: number;
@@ -47,6 +58,9 @@ interface StylePayload {
   fontSize: number;
   lineHeight: number;
   marginX: number;
+  leftPad?: number;
+  rightPad?: number;
+  bottomPad?: number;
 }
 
 interface TocStatePayload {
@@ -64,6 +78,8 @@ class CloudReadBridge {
   private onExternal: (url: string) => void;
   private onRelDoc: (relPath: string) => void;
   private onSearch: (current: number, total: number) => void;
+  private onSvgPng: (b64: string, mode: string) => void;
+  private onSvgErr: (msg: string) => void;
 
   constructor(
     onToc: (tocJson: string) => void,
@@ -73,7 +89,9 @@ class CloudReadBridge {
     onImage: (src: string, alt: string) => void,
     onExternal: (url: string) => void,
     onRelDoc: (relPath: string) => void,
-    onSearch: (current: number, total: number) => void
+    onSearch: (current: number, total: number) => void,
+    onSvgPng: (b64: string, mode: string) => void,
+    onSvgErr: (msg: string) => void
   ) {
     this.onToc = onToc;
     this.onStats = onStats;
@@ -83,6 +101,8 @@ class CloudReadBridge {
     this.onExternal = onExternal;
     this.onRelDoc = onRelDoc;
     this.onSearch = onSearch;
+    this.onSvgPng = onSvgPng;
+    this.onSvgErr = onSvgErr;
   }
 
   onTocReady(tocJson: string): void {
@@ -116,6 +136,14 @@ class CloudReadBridge {
   onSearchResult(current: number, total: number): void {
     this.onSearch(current, total);
   }
+
+  onSvgPngReady(b64: string, mode: string): void {
+    this.onSvgPng(b64, mode);
+  }
+
+  onSvgPngError(msg: string): void {
+    this.onSvgErr(msg);
+  }
 }
 
 function getMimeType(filePath: string): string {
@@ -144,6 +172,9 @@ export struct ReaderPage {
   @StorageProp('isDarkMode') @Watch('onSystemThemeChanged') isDarkMode: boolean = false;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
+  @StorageProp('leftAvoidVp') @Watch('onLayoutMetricsChanged') leftAvoidVp: number = 0;
+  @StorageProp('rightAvoidVp') @Watch('onLayoutMetricsChanged') rightAvoidVp: number = 0;
+  @StorageProp('isLandscape') @Watch('onLayoutMetricsChanged') isLandscape: boolean = false;
 
   @State doc: DocItem | undefined = undefined;
   @State settings: ReaderSettings = StorageService.getInstance().getSettings();
@@ -250,6 +281,11 @@ export struct ReaderPage {
         this.ttsService.stopAndRelease();
         this.showTtsBar = false;
         this.persistProgressNow();
+        if (resolveDocFormat(nextDoc) === 'pdf') {
+          const param: ReaderNavParam = { docId: nextDoc.id };
+          this.navPathStack.pushPathByName('PdfReaderPage', param);
+          return;
+        }
         this.doc = nextDoc;
         this.activeTocId = '';
         this.lastProgressRatio = nextDoc.scrollProgress;
@@ -263,6 +299,13 @@ export struct ReaderPage {
     (current: number, total: number) => {
       this.searchCurrent = current;
       this.searchTotal = total;
+    },
+    (b64: string, mode: string) => {
+      this.handleSvgPngResult(b64, mode);
+    },
+    (msg: string) => {
+      this.exporting = false;
+      showToastMsg(this.getUIContext(), `PNG 生成失败: ${msg}`);
     }
   );
 
@@ -298,6 +341,38 @@ export struct ReaderPage {
     this.pushStyleOnly();
   }
 
+  onLayoutMetricsChanged(): void {
+    this.pushStyleOnly(false);
+  }
+
+  private currentDocFormat(): DocFileFormat {
+    return this.doc ? resolveDocFormat(this.doc) : 'md';
+  }
+
+  private async handleSvgPngResult(b64: string, mode: string): Promise<void> {
+    if (!this.doc) {
+      this.exporting = false;
+      return;
+    }
+    const uiCtx: UIContext = this.getUIContext();
+    const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
+    try {
+      if (mode === 'share') {
+        await ExportService.shareBase64Png(hostCtx, b64, this.doc);
+      } else {
+        const saved: boolean = await ExportService.exportBase64PngWithPicker(hostCtx, b64, this.doc.title);
+        if (saved) {
+          showToastMsg(uiCtx, 'PNG 图片已保存');
+        }
+      }
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : '操作失败';
+      showToastMsg(uiCtx, `PNG 导出或分享失败: ${msg}`);
+    } finally {
+      this.exporting = false;
+    }
+  }
+
   private renderCurrentDoc(): void {
     if (!this.webReady || !this.doc) {
       return;
@@ -308,10 +383,14 @@ export struct ReaderPage {
     const payload: RenderPayload = {
       markdown: markdown,
       docRelPath: this.doc.relativePath,
+      fileName: this.doc.fileName,
+      format: resolveDocFormat(this.doc),
       theme: this.resolveEffectiveTheme(),
       fontSize: this.settings.fontSize,
       lineHeight: this.settings.lineHeight,
       marginX: this.settings.marginX,
+      leftPad: Math.max(this.settings.marginX, Math.round(this.leftAvoidVp + 12)),
+      rightPad: Math.max(this.settings.marginX, Math.round(this.rightAvoidVp + 12)),
       topPad: 14,
       bottomPad: Math.max(48, Math.round(this.bottomAvoidVp + 36)),
       initialScrollRatio: this.doc.scrollProgress,
@@ -324,8 +403,10 @@ export struct ReaderPage {
     });
   }
 
-  private pushStyleOnly(): void {
-    StorageService.getInstance().saveSettings(this.settings);
+  private pushStyleOnly(persist: boolean = true): void {
+    if (persist) {
+      StorageService.getInstance().saveSettings(this.settings);
+    }
     if (!this.webReady) {
       return;
     }
@@ -333,7 +414,10 @@ export struct ReaderPage {
       theme: this.resolveEffectiveTheme(),
       fontSize: this.settings.fontSize,
       lineHeight: this.settings.lineHeight,
-      marginX: this.settings.marginX
+      marginX: this.settings.marginX,
+      leftPad: Math.max(this.settings.marginX, Math.round(this.leftAvoidVp + 12)),
+      rightPad: Math.max(this.settings.marginX, Math.round(this.rightAvoidVp + 12)),
+      bottomPad: Math.max(48, Math.round(this.bottomAvoidVp + 36))
     };
     const jsonArg: string = JSON.stringify(JSON.stringify(style));
     this.webController.runJavaScript(`window.crApplyStyle(${jsonArg})`).catch(() => {
@@ -458,17 +542,32 @@ export struct ReaderPage {
       return;
     }
     const uiCtx: UIContext = this.getUIContext();
+    const fmt: DocFileFormat = resolveDocFormat(this.doc);
+    const extLabel: string = getFileExtension(this.doc.fileName) || `.${fmt}`;
     let chosenIndex: number = -1;
     try {
-      const res = await uiCtx.getPromptAction().showActionMenu({
-        title: '分享或导出文档',
-        buttons: [
-          { text: '导出为 PDF 文档', color: '#0A59F7' },
-          { text: '系统分享 PDF', color: '#0A59F7' },
-          { text: '系统分享原 Markdown (.md)', color: '#0A59F7' }
-        ]
-      });
-      chosenIndex = res.index;
+      if (fmt === 'svg') {
+        const res = await uiCtx.getPromptAction().showActionMenu({
+          title: '分享或导出 SVG 矢量图',
+          buttons: [
+            { text: '导出为高清 PNG 图片', color: '#0A59F7' },
+            { text: '导出为 PDF 文档', color: '#0A59F7' },
+            { text: '系统分享 PNG 图片', color: '#0A59F7' },
+            { text: '系统分享原 SVG 文件', color: '#0A59F7' }
+          ]
+        });
+        chosenIndex = res.index;
+      } else {
+        const res = await uiCtx.getPromptAction().showActionMenu({
+          title: '分享或导出文档',
+          buttons: [
+            { text: '导出为 PDF 文档', color: '#0A59F7' },
+            { text: '系统分享 PDF', color: '#0A59F7' },
+            { text: `系统分享原文件 (${extLabel})`, color: '#0A59F7' }
+          ]
+        });
+        chosenIndex = res.index;
+      }
     } catch {
       return;
     }
@@ -476,17 +575,44 @@ export struct ReaderPage {
     const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
     this.exporting = true;
     try {
-      if (chosenIndex === 0) {
-        showToastMsg(uiCtx, '正在生成 PDF...');
-        const saved: boolean = await ExportService.exportPdfWithPicker(hostCtx, this.webController, this.doc.title);
-        if (saved) {
-          showToastMsg(uiCtx, 'PDF 导出成功');
+      if (fmt === 'svg') {
+        if (chosenIndex === 0) {
+          showToastMsg(uiCtx, '正在渲染高清 PNG...');
+          this.webController.runJavaScript(`window.crRequestSvgPng(2, 'save')`).catch(() => {
+            this.exporting = false;
+            showToastMsg(uiCtx, 'PNG 生成失败');
+          });
+          return;
         }
-      } else if (chosenIndex === 1) {
-        showToastMsg(uiCtx, '正在准备 PDF 分享...');
-        await ExportService.sharePdfFile(hostCtx, this.webController, this.doc);
-      } else if (chosenIndex === 2) {
-        await ExportService.shareMarkdownFile(hostCtx, this.doc);
+        if (chosenIndex === 1) {
+          showToastMsg(uiCtx, '正在生成 PDF...');
+          const saved: boolean = await ExportService.exportPdfWithPicker(hostCtx, this.webController, this.doc.title);
+          if (saved) {
+            showToastMsg(uiCtx, 'PDF 导出成功');
+          }
+        } else if (chosenIndex === 2) {
+          showToastMsg(uiCtx, '正在准备 PNG 分享...');
+          this.webController.runJavaScript(`window.crRequestSvgPng(2, 'share')`).catch(() => {
+            this.exporting = false;
+            showToastMsg(uiCtx, 'PNG 生成失败');
+          });
+          return;
+        } else if (chosenIndex === 3) {
+          await ExportService.shareOriginalFile(hostCtx, this.doc);
+        }
+      } else {
+        if (chosenIndex === 0) {
+          showToastMsg(uiCtx, '正在生成 PDF...');
+          const saved: boolean = await ExportService.exportPdfWithPicker(hostCtx, this.webController, this.doc.title);
+          if (saved) {
+            showToastMsg(uiCtx, 'PDF 导出成功');
+          }
+        } else if (chosenIndex === 1) {
+          showToastMsg(uiCtx, '正在准备 PDF 分享...');
+          await ExportService.sharePdfFile(hostCtx, this.webController, this.doc);
+        } else if (chosenIndex === 2) {
+          await ExportService.shareOriginalFile(hostCtx, this.doc);
+        }
       }
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : '操作失败';
@@ -535,8 +661,10 @@ export struct ReaderPage {
   }
 
   private buildMenuItems(): Array<HdsNavigationMenuItemOptions> {
-    const items: Array<HdsNavigationMenuItemOptions> = [
-      {
+    const fmt: DocFileFormat = this.currentDocFormat();
+    const items: Array<HdsNavigationMenuItemOptions> = [];
+    if (fmt !== 'svg' && fmt !== 'csv') {
+      items.push({
         content: {
           icon: $r('sys.symbol.list_bullet'),
           label: '目录',
@@ -544,8 +672,10 @@ export struct ReaderPage {
             this.openTocSheet();
           }
         }
-      },
-      {
+      });
+    }
+    if (isTtsSupportedFormat(fmt)) {
+      items.push({
         content: {
           icon: $r('sys.symbol.speaker_wave_2'),
           label: '朗读',
@@ -553,8 +683,10 @@ export struct ReaderPage {
             this.toggleTtsReader();
           }
         }
-      },
-      {
+      });
+    }
+    if (fmt !== 'svg' && fmt !== 'csv') {
+      items.push({
         content: {
           icon: $r('sys.symbol.magnifyingglass'),
           label: '搜索',
@@ -568,7 +700,9 @@ export struct ReaderPage {
             }
           }
         }
-      },
+      });
+    }
+    items.push(
       {
         content: {
           icon: $r('sys.symbol.slider_horizontal_2'),
@@ -603,9 +737,9 @@ export struct ReaderPage {
           }
         }
       }
-    ];
+    );
 
-    if (this.doc && this.doc.sourceType !== 'github') {
+    if (this.doc && this.doc.sourceType !== 'github' && isEditableFormat(fmt)) {
       items.push({
         content: {
           icon: $r('sys.symbol.square_and_pencil'),
@@ -630,223 +764,291 @@ export struct ReaderPage {
   }
 
   @Builder
+  private orientationChip(label: string, mode: OrientationModeSetting) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.settings.orientationMode === mode ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.settings.orientationMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.settings.orientationMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+      .borderRadius(12)
+      .layoutWeight(1)
+      .textAlign(TextAlign.Center)
+      .onClick(() => {
+        this.settings = {
+          themeMode: this.settings.themeMode,
+          readerTheme: this.settings.readerTheme,
+          fontSize: this.settings.fontSize,
+          lineHeight: this.settings.lineHeight,
+          marginX: this.settings.marginX,
+          globalWifiOnly: this.settings.globalWifiOnly,
+          defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
+          keepScreenOn: this.settings.keepScreenOn,
+          orientationMode: mode
+        };
+        applyPreferredOrientation(mode);
+        this.pushStyleOnly(true);
+      })
+  }
+
+  @Builder
   private tocSheetBuilder() {
     Column() {
-      Column({ space: 4 }) {
-        Row() {
-          Text('文档目录')
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('sys.color.font_primary'))
-            .layoutWeight(1)
-          Text(`${this.tocItems.length} 节`)
-            .fontSize(13)
-            .fontColor($r('sys.color.font_tertiary'))
+      Column() {
+        Column({ space: 4 }) {
+          Row() {
+            Text('文档目录')
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.font_primary'))
+              .layoutWeight(1)
+            Text(`${this.tocItems.length} 节`)
+              .fontSize(13)
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          .width('100%')
+
+          if (this.docStats.wordCount > 0) {
+            Text(`约 ${this.docStats.wordCount} 字 · ${this.docStats.charCount} 字符 · 预计阅读 ${this.docStats.readMinutes} 分钟`)
+              .fontSize(12)
+              .fontColor($r('sys.color.font_secondary'))
+              .width('100%')
+          }
         }
         .width('100%')
+        .padding({ left: 20, right: 20, top: 16, bottom: 12 })
 
-        if (this.docStats.wordCount > 0) {
-          Text(`约 ${this.docStats.wordCount} 字 · ${this.docStats.charCount} 字符 · 预计阅读 ${this.docStats.readMinutes} 分钟`)
-            .fontSize(12)
-            .fontColor($r('sys.color.font_secondary'))
-            .width('100%')
+        if (this.tocItems.length === 0) {
+          Column({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.list_bullet'))
+              .fontSize(36)
+              .fontColor([$r('sys.color.icon_secondary')])
+            Text('当前文档无标题层级')
+              .fontSize(14)
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+          .width('100%')
+          .padding({ top: 48 })
+        } else {
+          List({ space: 4 }) {
+            ForEach(this.tocItems, (item: TocItem) => {
+              ListItem() {
+                Row({ space: 8 }) {
+                  if (item.id === this.activeTocId) {
+                    Row()
+                      .width(3)
+                      .height(16)
+                      .borderRadius(2)
+                      .backgroundColor($r('sys.color.brand'))
+                  }
+                  Text(item.text)
+                    .fontSize(item.level <= 2 ? 15 : 14)
+                    .fontWeight(item.id === this.activeTocId || item.level === 1 ? FontWeight.Medium : FontWeight.Normal)
+                    .fontColor(item.id === this.activeTocId
+                      ? $r('sys.color.font_emphasize')
+                      : (item.level <= 2 ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                }
+                .width('100%')
+                .backgroundColor(item.id === this.activeTocId ? $r('sys.color.comp_background_tertiary') : Color.Transparent)
+                .padding({ left: 14 + Math.max(0, item.level - 1) * 14, right: 14, top: 11, bottom: 11 })
+                .borderRadius(12)
+                .onClick(() => {
+                  this.activeTocId = item.id;
+                  this.showTocSheet = false;
+                  this.webController.runJavaScript(`window.crScrollToHeading(${JSON.stringify(item.id)})`).catch(() => {
+                    // ignore scroll script error
+                  });
+                })
+              }
+            }, (item: TocItem) => `${this.doc ? this.doc.id : ''}_${item.id}_${item.text}`)
+          }
+          .layoutWeight(1)
+          .padding({ left: 8, right: 8, bottom: 20 })
         }
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 16, bottom: 12 })
-
-      if (this.tocItems.length === 0) {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.list_bullet'))
-            .fontSize(36)
-            .fontColor([$r('sys.color.icon_secondary')])
-          Text('当前文档无标题层级')
-            .fontSize(14)
-            .fontColor($r('sys.color.font_tertiary'))
-        }
-        .width('100%')
-        .padding({ top: 48 })
-      } else {
-        List({ space: 4 }) {
-          ForEach(this.tocItems, (item: TocItem) => {
-            ListItem() {
-              Row({ space: 8 }) {
-                if (item.id === this.activeTocId) {
-                  Row()
-                    .width(3)
-                    .height(16)
-                    .borderRadius(2)
-                    .backgroundColor($r('sys.color.brand'))
-                }
-                Text(item.text)
-                  .fontSize(item.level <= 2 ? 15 : 14)
-                  .fontWeight(item.id === this.activeTocId || item.level === 1 ? FontWeight.Medium : FontWeight.Normal)
-                  .fontColor(item.id === this.activeTocId
-                    ? $r('sys.color.font_emphasize')
-                    : (item.level <= 2 ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-              }
-              .width('100%')
-              .backgroundColor(item.id === this.activeTocId ? $r('sys.color.comp_background_tertiary') : Color.Transparent)
-              .padding({ left: 14 + Math.max(0, item.level - 1) * 14, right: 14, top: 11, bottom: 11 })
-              .borderRadius(12)
-              .onClick(() => {
-                this.activeTocId = item.id;
-                this.showTocSheet = false;
-                this.webController.runJavaScript(`window.crScrollToHeading(${JSON.stringify(item.id)})`).catch(() => {
-                  // ignore scroll script error
-                });
-              })
-            }
-          }, (item: TocItem) => `${this.doc ? this.doc.id : ''}_${item.id}_${item.text}`)
-        }
-        .layoutWeight(1)
-        .padding({ left: 8, right: 8, bottom: 20 })
-      }
+      .height('100%')
+      .constraintSize({ maxWidth: 640 })
     }
     .width('100%')
     .height('100%')
+    .alignItems(HorizontalAlign.Center)
+    .padding({ left: Math.max(0, this.leftAvoidVp), right: Math.max(0, this.rightAvoidVp) })
     .backgroundColor($r('sys.color.background_secondary'))
   }
 
   @Builder
   private styleSheetBuilder() {
-    Column({ space: 16 }) {
-      Text('阅读排版与护眼主题')
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('sys.color.font_primary'))
-        .width('100%')
+    Scroll() {
+      Column() {
+        Column({ space: 14 }) {
+          Text('阅读排版与护眼主题')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('sys.color.font_primary'))
+            .width('100%')
 
-      Column({ space: 12 }) {
-        Text('阅读配色')
-          .fontSize(13)
-          .fontColor($r('sys.color.font_secondary'))
-        Row({ space: 10 }) {
-          Button('跟随系统浅/深色')
-            .layoutWeight(1)
-            .height(38)
-            .fontSize(13)
-            .backgroundColor(this.settings.readerTheme === 'auto' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
-            .fontColor(this.settings.readerTheme === 'auto' ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
-            .onClick(() => {
-              this.settings = {
-                themeMode: this.settings.themeMode,
-                readerTheme: 'auto',
-                fontSize: this.settings.fontSize,
-                lineHeight: this.settings.lineHeight,
-                marginX: this.settings.marginX,
-                globalWifiOnly: this.settings.globalWifiOnly,
-                defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                keepScreenOn: this.settings.keepScreenOn
-              };
-              this.pushStyleOnly();
-            })
+          Column({ space: 12 }) {
+            Text('阅读配色')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+            Row({ space: 10 }) {
+              Button('跟随系统浅/深色')
+                .layoutWeight(1)
+                .height(38)
+                .fontSize(13)
+                .backgroundColor(this.settings.readerTheme === 'auto' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                .fontColor(this.settings.readerTheme === 'auto' ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
+                .onClick(() => {
+                  this.settings = {
+                    themeMode: this.settings.themeMode,
+                    readerTheme: 'auto',
+                    fontSize: this.settings.fontSize,
+                    lineHeight: this.settings.lineHeight,
+                    marginX: this.settings.marginX,
+                    globalWifiOnly: this.settings.globalWifiOnly,
+                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
+                    keepScreenOn: this.settings.keepScreenOn,
+                    orientationMode: this.settings.orientationMode
+                  };
+                  this.pushStyleOnly();
+                })
 
-          Button('护眼纸感')
-            .layoutWeight(1)
-            .height(38)
-            .fontSize(13)
-            .backgroundColor(this.settings.readerTheme === 'paper' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
-            .fontColor(this.settings.readerTheme === 'paper' ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
-            .onClick(() => {
-              this.settings = {
-                themeMode: this.settings.themeMode,
-                readerTheme: 'paper',
-                fontSize: this.settings.fontSize,
-                lineHeight: this.settings.lineHeight,
-                marginX: this.settings.marginX,
-                globalWifiOnly: this.settings.globalWifiOnly,
-                defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                keepScreenOn: this.settings.keepScreenOn
-              };
-              this.pushStyleOnly();
-            })
-        }
+              Button('护眼纸感')
+                .layoutWeight(1)
+                .height(38)
+                .fontSize(13)
+                .backgroundColor(this.settings.readerTheme === 'paper' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                .fontColor(this.settings.readerTheme === 'paper' ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
+                .onClick(() => {
+                  this.settings = {
+                    themeMode: this.settings.themeMode,
+                    readerTheme: 'paper',
+                    fontSize: this.settings.fontSize,
+                    lineHeight: this.settings.lineHeight,
+                    marginX: this.settings.marginX,
+                    globalWifiOnly: this.settings.globalWifiOnly,
+                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
+                    keepScreenOn: this.settings.keepScreenOn,
+                    orientationMode: this.settings.orientationMode
+                  };
+                  this.pushStyleOnly();
+                })
+            }
 
-        Divider().color($r('sys.color.comp_divider'))
+            Divider().color($r('sys.color.comp_divider'))
 
-        Row() {
-          Column({ space: 2 }) {
-            Text('阅读时保持屏幕常亮')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_primary'))
-            Text('长文档精读时防止自动熄屏')
-              .fontSize(12)
-              .fontColor($r('sys.color.font_tertiary'))
+            Column({ space: 8 }) {
+              Text('屏幕旋转')
+                .fontSize(13)
+                .fontColor($r('sys.color.font_secondary'))
+              Row({ space: 8 }) {
+                this.orientationChip('陀螺仪自动', 'sensor')
+                this.orientationChip('跟随系统', 'system')
+                this.orientationChip('锁定竖屏', 'portrait')
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+
+            Divider().color($r('sys.color.comp_divider'))
+
+            Row() {
+              Column({ space: 2 }) {
+                Text('阅读时保持屏幕常亮')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_primary'))
+                Text('长文档精读时防止自动熄屏')
+                  .fontSize(12)
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Toggle({ type: ToggleType.Switch, isOn: this.settings.keepScreenOn })
+                .onChange((val: boolean) => {
+                  this.settings = {
+                    themeMode: this.settings.themeMode,
+                    readerTheme: this.settings.readerTheme,
+                    fontSize: this.settings.fontSize,
+                    lineHeight: this.settings.lineHeight,
+                    marginX: this.settings.marginX,
+                    globalWifiOnly: this.settings.globalWifiOnly,
+                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
+                    keepScreenOn: val,
+                    orientationMode: this.settings.orientationMode
+                  };
+                  setKeepScreenOn(val);
+                  this.pushStyleOnly();
+                })
+            }
+            .width('100%')
           }
-          .layoutWeight(1)
+          .padding(14)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(18)
           .alignItems(HorizontalAlign.Start)
 
-          Toggle({ type: ToggleType.Switch, isOn: this.settings.keepScreenOn })
-            .onChange((val: boolean) => {
-              this.settings = {
-                themeMode: this.settings.themeMode,
-                readerTheme: this.settings.readerTheme,
-                fontSize: this.settings.fontSize,
-                lineHeight: this.settings.lineHeight,
-                marginX: this.settings.marginX,
-                globalWifiOnly: this.settings.globalWifiOnly,
-                defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                keepScreenOn: val
-              };
-              setKeepScreenOn(val);
-              this.pushStyleOnly();
-            })
+          Column({ space: 12 }) {
+            Row() {
+              Text(`字号大小: ${this.settings.fontSize} px`)
+                .fontSize(14)
+                .fontColor($r('sys.color.font_primary'))
+              Blank()
+            }.width('100%')
+            Slider({ value: this.settings.fontSize, min: 13, max: 24, step: 1 })
+              .onChange((val: number) => {
+                this.settings.fontSize = Math.round(val);
+                this.pushStyleOnly();
+              })
+
+            Row() {
+              Text(`行距倍数: ${this.settings.lineHeight.toFixed(1)}`)
+                .fontSize(14)
+                .fontColor($r('sys.color.font_primary'))
+              Blank()
+            }.width('100%')
+            Slider({ value: this.settings.lineHeight * 10, min: 14, max: 21, step: 1 })
+              .onChange((val: number) => {
+                this.settings.lineHeight = Math.round(val) / 10;
+                this.pushStyleOnly();
+              })
+
+            Row() {
+              Text(`左右边距: ${this.settings.marginX} px`)
+                .fontSize(14)
+                .fontColor($r('sys.color.font_primary'))
+              Blank()
+            }.width('100%')
+            Slider({ value: this.settings.marginX, min: 10, max: 32, step: 2 })
+              .onChange((val: number) => {
+                this.settings.marginX = Math.round(val);
+                this.pushStyleOnly();
+              })
+          }
+          .padding(14)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(18)
         }
         .width('100%')
+        .constraintSize({ maxWidth: 640 })
+        .padding({
+          left: Math.max(16, this.leftAvoidVp + 12),
+          right: Math.max(16, this.rightAvoidVp + 12),
+          top: 18,
+          bottom: 28
+        })
       }
-      .padding(14)
-      .backgroundColor($r('sys.color.comp_background_list_card'))
-      .borderRadius(18)
-      .alignItems(HorizontalAlign.Start)
-
-      Column({ space: 12 }) {
-        Row() {
-          Text(`字号大小: ${this.settings.fontSize} px`)
-            .fontSize(14)
-            .fontColor($r('sys.color.font_primary'))
-          Blank()
-        }.width('100%')
-        Slider({ value: this.settings.fontSize, min: 13, max: 24, step: 1 })
-          .onChange((val: number) => {
-            this.settings.fontSize = Math.round(val);
-            this.pushStyleOnly();
-          })
-
-        Row() {
-          Text(`行距倍数: ${this.settings.lineHeight.toFixed(1)}`)
-            .fontSize(14)
-            .fontColor($r('sys.color.font_primary'))
-          Blank()
-        }.width('100%')
-        Slider({ value: this.settings.lineHeight * 10, min: 14, max: 21, step: 1 })
-          .onChange((val: number) => {
-            this.settings.lineHeight = Math.round(val) / 10;
-            this.pushStyleOnly();
-          })
-
-        Row() {
-          Text(`左右边距: ${this.settings.marginX} px`)
-            .fontSize(14)
-            .fontColor($r('sys.color.font_primary'))
-          Blank()
-        }.width('100%')
-        Slider({ value: this.settings.marginX, min: 10, max: 32, step: 2 })
-          .onChange((val: number) => {
-            this.settings.marginX = Math.round(val);
-            this.pushStyleOnly();
-          })
-      }
-      .padding(14)
-      .backgroundColor($r('sys.color.comp_background_list_card'))
-      .borderRadius(18)
+      .width('100%')
+      .alignItems(HorizontalAlign.Center)
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 18, bottom: 28 })
+    .scrollBar(BarState.Off)
     .backgroundColor($r('sys.color.background_secondary'))
   }
 
@@ -911,7 +1113,12 @@ export struct ReaderPage {
               })
             }
             .width('100%')
-            .padding({ left: 14, right: 10, top: 6, bottom: 8 })
+            .padding({
+              left: Math.max(14, this.leftAvoidVp + 10),
+              right: Math.max(10, this.rightAvoidVp + 8),
+              top: 6,
+              bottom: 8
+            })
             .backgroundColor($r('sys.color.background_secondary'))
           }
 
@@ -938,7 +1145,9 @@ export struct ReaderPage {
                   'openImage',
                   'openExternalUrl',
                   'openRelativeDoc',
-                  'onSearchResult'
+                  'onSearchResult',
+                  'onSvgPngReady',
+                  'onSvgPngError'
                 ],
                 controller: this.webController
               })
@@ -954,9 +1163,9 @@ export struct ReaderPage {
               })
 
             if (this.isEditing) {
-              Column({ space: 10 }) {
+              Column({ space: this.isLandscape ? 6 : 10 }) {
                 Row({ space: 10 }) {
-                  Text('轻量编辑模式 (本地文档)')
+                  Text(`轻量编辑模式 (${getFormatBadgeLabel(this.currentDocFormat(), this.doc?.fileName)})`)
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_secondary'))
@@ -985,10 +1194,23 @@ export struct ReaderPage {
                 }
                 .width('100%')
 
-                Scroll() {
-                  Row({ space: 6 }) {
-                    ForEach(MD_QUICK_ACTIONS, (act: MdQuickAction) => {
-                      Button(act.label)
+                if (this.currentDocFormat() === 'md') {
+                  Scroll() {
+                    Row({ space: 6 }) {
+                      ForEach(MD_QUICK_ACTIONS, (act: MdQuickAction) => {
+                        Button(act.label)
+                          .height(28)
+                          .fontSize(12)
+                          .padding({ left: 10, right: 10 })
+                          .backgroundColor($r('sys.color.comp_background_list_card'))
+                          .fontColor($r('sys.color.font_emphasize'))
+                          .borderRadius(10)
+                          .onClick(() => {
+                            this.insertMdSnippet(act.snippet, act.blockLine);
+                          })
+                      }, (act: MdQuickAction) => act.label)
+
+                      Button('日期')
                         .height(28)
                         .fontSize(12)
                         .padding({ left: 10, right: 10 })
@@ -996,25 +1218,14 @@ export struct ReaderPage {
                         .fontColor($r('sys.color.font_emphasize'))
                         .borderRadius(10)
                         .onClick(() => {
-                          this.insertMdSnippet(act.snippet, act.blockLine);
+                          this.insertTodayDate();
                         })
-                    }, (act: MdQuickAction) => act.label)
-
-                    Button('日期')
-                      .height(28)
-                      .fontSize(12)
-                      .padding({ left: 10, right: 10 })
-                      .backgroundColor($r('sys.color.comp_background_list_card'))
-                      .fontColor($r('sys.color.font_emphasize'))
-                      .borderRadius(10)
-                      .onClick(() => {
-                        this.insertTodayDate();
-                      })
+                    }
                   }
+                  .scrollable(ScrollDirection.Horizontal)
+                  .scrollBar(BarState.Off)
+                  .width('100%')
                 }
-                .scrollable(ScrollDirection.Horizontal)
-                .scrollBar(BarState.Off)
-                .width('100%')
 
                 TextArea({ text: this.editText })
                   .layoutWeight(1)
@@ -1030,7 +1241,12 @@ export struct ReaderPage {
               .width('100%')
               .height('100%')
               .backgroundColor($r('sys.color.background_secondary'))
-              .padding({ left: 14, right: 14, top: 6, bottom: this.bottomAvoidVp + 14 })
+              .padding({
+                left: Math.max(14, this.leftAvoidVp + 10),
+                right: Math.max(14, this.rightAvoidVp + 10),
+                top: 6,
+                bottom: Math.max(10, this.bottomAvoidVp + 8)
+              })
             }
           }
           .layoutWeight(1)
@@ -1039,7 +1255,7 @@ export struct ReaderPage {
         .width('100%')
         .height('100%')
         .bindSheet($$this.showStyleSheet, this.styleSheetBuilder(), {
-          height: SheetSize.FIT_CONTENT,
+          height: this.isLandscape ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
           dragBar: true,
           showClose: true,
           backgroundColor: $r('sys.color.background_secondary'),
@@ -1048,7 +1264,7 @@ export struct ReaderPage {
           }
         })
 
-        if (!this.isEditing && this.previewImageSrc.length === 0 && this.scrollProgressPct >= 10) {
+        if (!this.isEditing && this.previewImageSrc.length === 0 && this.currentDocFormat() !== 'svg' && this.scrollProgressPct >= 10) {
           Row({ space: 5 }) {
             Text(`${this.scrollProgressPct}%`)
               .fontSize(12)
@@ -1064,7 +1280,7 @@ export struct ReaderPage {
           .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
           .shadow({ radius: 12, color: '#24000000', offsetX: 0, offsetY: 4 })
           .margin({
-            right: 16,
+            right: Math.max(16, this.rightAvoidVp + 12),
             bottom: this.showTtsBar ? Math.max(84, this.bottomAvoidVp + 76) : Math.max(18, this.bottomAvoidVp + 12)
           })
           .onClick(() => {
@@ -1148,6 +1364,7 @@ export struct ReaderPage {
               })
             }
             .width('100%')
+            .constraintSize({ maxWidth: 460 })
             .padding({ left: 12, right: 10, top: 8, bottom: 8 })
             .borderRadius(26)
             .backgroundColor($r('sys.color.comp_background_list_card'))
@@ -1155,7 +1372,12 @@ export struct ReaderPage {
             .shadow({ radius: 14, color: '#26000000', offsetX: 0, offsetY: 4 })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: Math.max(18, this.bottomAvoidVp + 10) })
+          .justifyContent(FlexAlign.Center)
+          .padding({
+            left: Math.max(16, this.leftAvoidVp + 12),
+            right: Math.max(16, this.rightAvoidVp + 12),
+            bottom: Math.max(18, this.bottomAvoidVp + 10)
+          })
           .hitTestBehavior(HitTestMode.Transparent)
         }
 
@@ -1220,7 +1442,7 @@ export struct ReaderPage {
       .height('100%')
       .backgroundColor($r('sys.color.background_primary'))
       .bindSheet($$this.showTocSheet, this.tocSheetBuilder(), {
-        height: SheetSize.MEDIUM,
+        height: this.isLandscape ? SheetSize.LARGE : SheetSize.MEDIUM,
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         dragBar: true,
         showClose: true,

@@ -1,8 +1,14 @@
 export type DocSourceType = 'builtin' | 'local' | 'github';
 
+export type DocFileFormat = 'md' | 'svg' | 'pdf' | 'code' | 'txt' | 'csv' | 'html';
+
+export type RepoIndexMode = 'docs' | 'all';
+
 export type ThemeModeSetting = 'system' | 'light' | 'dark';
 
 export type ReaderThemeMode = 'auto' | 'paper';
+
+export type OrientationModeSetting = 'sensor' | 'system' | 'portrait';
 
 export interface DocItem {
   id: string;
@@ -18,6 +24,7 @@ export interface DocItem {
   lastReadAt: number;
   scrollProgress: number;
   isFavorite: boolean;
+  fileFormat?: DocFileFormat;
 }
 
 export interface RepoConfig {
@@ -38,6 +45,7 @@ export interface RepoConfig {
   docCount: number;
   hasUnreadUpdate: boolean;
   lastError: string;
+  indexMode?: RepoIndexMode;
 }
 
 export interface ReaderSettings {
@@ -49,12 +57,19 @@ export interface ReaderSettings {
   globalWifiOnly: boolean;
   defaultMirrorPrefix: string;
   keepScreenOn: boolean;
+  orientationMode: OrientationModeSetting;
 }
 
 export interface TocItem {
   id: string;
   level: number;
   text: string;
+}
+
+export interface PdfBookmarkItem {
+  title: string;
+  pageIndex: number;
+  level: number;
 }
 
 export interface RepoTreeNode {

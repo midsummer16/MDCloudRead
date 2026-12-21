@@ -2,7 +2,14 @@ import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DocItem } from '../models/Models';
+import { DocFileFormat, DocItem, RepoIndexMode } from '../models/Models';
+import {
+  ALL_SUPPORTED_SUFFIX_FILTER,
+  detectFileFormat,
+  extractDocTitle,
+  inferExtensionFromMime,
+  isIndexableForRepoMode
+} from './FileFormatUtil';
 import { StorageService } from './StorageService';
 
 const DOMAIN: number = 0x0000;
@@ -44,7 +51,8 @@ export function scanAndPrunePackageDir(
   relPrefix: string,
   sourceType: 'local' | 'github',
   repoId: string,
-  outDocs: Array<DocItem>
+  outDocs: Array<DocItem>,
+  indexMode: RepoIndexMode = 'all'
 ): void {
   const storage: StorageService = StorageService.getInstance();
   let entries: Array<string> = [];
@@ -74,10 +82,18 @@ export function scanAndPrunePackageDir(
     try {
       const st: fileIo.Stat = fileIo.statSync(fullPath);
       if (st.isDirectory()) {
-        scanAndPrunePackageDir(fullPath, rootDir, relPath, sourceType, repoId, outDocs);
-      } else if (isMarkdownFileName(name)) {
-        const content: string = fileIo.readTextSync(fullPath);
-        const title: string = storage.extractMarkdownTitle(content, name);
+        scanAndPrunePackageDir(fullPath, rootDir, relPath, sourceType, repoId, outDocs, indexMode);
+      } else if (isIndexableForRepoMode(name, indexMode)) {
+        const fmt: DocFileFormat = detectFileFormat(name) ?? 'md';
+        let content: string | undefined = undefined;
+        if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && st.size <= 512 * 1024) {
+          try {
+            content = fileIo.readTextSync(fullPath);
+          } catch {
+            content = undefined;
+          }
+        }
+        const title: string = extractDocTitle(fmt, name, content);
         const docId: string = sourceType === 'github'
           ? `gh_${repoId}_${relPath.replace(/[^a-zA-Z0-9_]/g, '_')}`
           : `zip_${Date.now()}_${outDocs.length}_${name.replace(/[^a-zA-Z0-9_]/g, '_')}`;
@@ -94,7 +110,8 @@ export function scanAndPrunePackageDir(
           updatedAt: Date.now(),
           lastReadAt: 0,
           scrollProgress: 0,
-          isFavorite: false
+          isFavorite: false,
+          fileFormat: fmt
         });
       } else if (!isAllowedAssetFileName(name)) {
         fileIo.unlinkSync(fullPath);
@@ -127,12 +144,18 @@ export class ImportService {
     return totalBytes;
   }
 
-  static async importMarkdownFiles(context: common.UIAbilityContext): Promise<Array<DocItem>> {
+  static async importSupportedFiles(context: common.UIAbilityContext): Promise<Array<DocItem>> {
     const storage: StorageService = StorageService.getInstance();
     const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
     const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 20;
-    options.fileSuffixFilters = ['Markdown (.md, .markdown)|.md,.markdown'];
+    options.fileSuffixFilters = [
+      ALL_SUPPORTED_SUFFIX_FILTER,
+      'SVG 矢量图 (.svg)|.svg',
+      'PDF 文档 (.pdf)|.pdf',
+      'Markdown (.md, .markdown)|.md,.markdown',
+      '表格与网页 (.csv, .tsv, .html)|.csv,.tsv,.html,.htm'
+    ];
 
     const uris: Array<string> = await docPicker.select(options);
     if (!uris || uris.length === 0) {
@@ -144,13 +167,22 @@ export class ImportService {
     for (let i = 0; i < uris.length; i++) {
       const uri: string = uris[i];
       const fileName: string = decodeUriFileName(uri, `doc_${i + 1}.md`);
-      const finalName: string = isMarkdownFileName(fileName) ? fileName : `${fileName}.md`;
-      const docDir: string = `${storage.getLocalDocsDir()}/md_${ts}_${i}`;
+      const detected: DocFileFormat | undefined = detectFileFormat(fileName);
+      const finalName: string = detected !== undefined ? fileName : `${fileName}.txt`;
+      const fmt: DocFileFormat = detected ?? 'txt';
+      const docDir: string = `${storage.getLocalDocsDir()}/${fmt}_${ts}_${i}`;
       storage.ensureDir(docDir);
       const destPath: string = `${docDir}/${finalName}`;
       const size: number = ImportService.copyUriToSandbox(uri, destPath);
-      const content: string = fileIo.readTextSync(destPath);
-      const title: string = storage.extractMarkdownTitle(content, finalName);
+      let content: string | undefined = undefined;
+      if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
+        try {
+          content = fileIo.readTextSync(destPath);
+        } catch {
+          content = undefined;
+        }
+      }
+      const title: string = extractDocTitle(fmt, finalName, content);
       imported.push({
         id: `local_${ts}_${i}`,
         title: title,
@@ -164,11 +196,16 @@ export class ImportService {
         updatedAt: ts,
         lastReadAt: 0,
         scrollProgress: 0,
-        isFavorite: false
+        isFavorite: false,
+        fileFormat: fmt
       });
     }
     storage.addLocalDocs(imported);
     return imported;
+  }
+
+  static async importMarkdownFiles(context: common.UIAbilityContext): Promise<Array<DocItem>> {
+    return await ImportService.importSupportedFiles(context);
   }
 
   static async importZipPackage(context: common.UIAbilityContext): Promise<Array<DocItem>> {
@@ -193,7 +230,7 @@ export class ImportService {
       ImportService.copyUriToSandbox(uris[0], tmpZip);
       await zlib.decompressFile(tmpZip, extractDir, {});
       const imported: Array<DocItem> = [];
-      scanAndPrunePackageDir(extractDir, extractDir, '', 'local', '', imported);
+      scanAndPrunePackageDir(extractDir, extractDir, '', 'local', '', imported, 'all');
       if (imported.length > 0) {
         storage.addLocalDocs(imported);
       } else {
@@ -211,21 +248,35 @@ export class ImportService {
     }
   }
 
-  static importExternalUri(uri: string): DocItem | undefined {
+  static importExternalUri(uri: string, mimeType?: string): DocItem | undefined {
     if (!uri || uri.trim().length === 0) {
       return undefined;
     }
     const storage: StorageService = StorageService.getInstance();
     try {
-      const fileName: string = decodeUriFileName(uri, 'external_doc.md');
-      const finalName: string = isMarkdownFileName(fileName) ? fileName : `${fileName}.md`;
+      const rawName: string = decodeUriFileName(uri, 'external_doc');
+      let detected: DocFileFormat | undefined = detectFileFormat(rawName);
+      let finalName: string = rawName;
+      if (detected === undefined) {
+        const inferredExt: string = inferExtensionFromMime(mimeType ?? '');
+        finalName = `${rawName}${inferredExt}`;
+        detected = detectFileFormat(finalName) ?? 'md';
+      }
+      const fmt: DocFileFormat = detected;
       const ts: number = Date.now();
       const docDir: string = `${storage.getLocalDocsDir()}/ext_${ts}`;
       storage.ensureDir(docDir);
       const destPath: string = `${docDir}/${finalName}`;
       const size: number = ImportService.copyUriToSandbox(uri, destPath);
-      const content: string = fileIo.readTextSync(destPath);
-      const title: string = storage.extractMarkdownTitle(content, finalName);
+      let content: string | undefined = undefined;
+      if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
+        try {
+          content = fileIo.readTextSync(destPath);
+        } catch {
+          content = undefined;
+        }
+      }
+      const title: string = extractDocTitle(fmt, finalName, content);
       const doc: DocItem = {
         id: `ext_${ts}`,
         title: title,
@@ -239,7 +290,8 @@ export class ImportService {
         updatedAt: ts,
         lastReadAt: ts,
         scrollProgress: 0,
-        isFavorite: false
+        isFavorite: false,
+        fileFormat: fmt
       };
       storage.addLocalDocs([doc]);
       return doc;

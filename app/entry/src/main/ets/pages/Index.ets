@@ -10,11 +10,13 @@ import {
   ScrollEffectType
 } from '@kit.UIDesignKit';
 import { DocItem, ReaderNavParam, RepoConfig } from '../models/Models';
+import { resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { BookshelfTab } from '../views/BookshelfTab';
 import { GitHubTab } from '../views/GitHubTab';
+import { PdfReaderPage } from '../views/PdfReaderPage';
 import { ReaderPage } from '../views/ReaderPage';
 import { RepoDetailPage } from '../views/RepoDetailPage';
 import { RepoFormSheet } from '../views/RepoFormSheet';
@@ -32,6 +34,7 @@ struct Index {
 
   @StorageProp('dataRevision') @Watch('syncBadges') dataRevision: number = 0;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
+  @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('pendingOpenDocSeq') @Watch('consumePendingOpenDoc') pendingOpenDocSeq: number = 0;
 
   @State currentTab: number = 0;
@@ -52,8 +55,10 @@ struct Index {
     const docId: string = AppStorage.get<string>('pendingOpenDocId') ?? '';
     if (docId.length > 0) {
       AppStorage.setOrCreate('pendingOpenDocId', '');
+      const doc: DocItem | undefined = StorageService.getInstance().getDocById(docId);
       const param: ReaderNavParam = { docId: docId };
-      this.navPathStack.pushPathByName('ReaderPage', param);
+      const targetPage: string = (doc && resolveDocFormat(doc) === 'pdf') ? 'PdfReaderPage' : 'ReaderPage';
+      this.navPathStack.pushPathByName(targetPage, param);
     }
   }
 
@@ -98,11 +103,11 @@ struct Index {
     try {
       const uiCtx = this.getUIContext();
       const res = await uiCtx.getPromptAction().showActionMenu({
-        title: '新建或导入 Markdown 文档',
+        title: '新建或导入文档',
         buttons: [
           { text: '新建本地 Markdown 文档', color: '#0A59F7' },
-          { text: '导入 .md / .markdown 文件', color: '#0A59F7' },
-          { text: '导入 .zip 整包（含相对配图）', color: '#0A59F7' }
+          { text: '导入文档 (.md/.svg/.pdf/.txt/.csv/.html/代码)', color: '#0A59F7' },
+          { text: '导入 .zip 整包（含多格式与配图）', color: '#0A59F7' }
         ]
       });
       if (res.index === 0) {
@@ -113,16 +118,16 @@ struct Index {
       }
       const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
       if (res.index === 1) {
-        const added: Array<DocItem> = await ImportService.importMarkdownFiles(hostCtx);
+        const added: Array<DocItem> = await ImportService.importSupportedFiles(hostCtx);
         if (added.length > 0) {
-          showToastMsg(uiCtx, `已导入 ${added.length} 篇文档`);
+          showToastMsg(uiCtx, `已导入 ${added.length} 份文档`);
         }
       } else if (res.index === 2) {
         const added: Array<DocItem> = await ImportService.importZipPackage(hostCtx);
         if (added.length > 0) {
-          showToastMsg(uiCtx, `已解压导入 ${added.length} 篇文档`);
+          showToastMsg(uiCtx, `已解压导入 ${added.length} 份文档`);
         } else {
-          showToastMsg(uiCtx, 'ZIP 包中未发现 Markdown 文档');
+          showToastMsg(uiCtx, 'ZIP 包中未发现支持的文档');
         }
       }
     } catch {
@@ -175,6 +180,8 @@ struct Index {
   private pageMap(name: string) {
     if (name === 'ReaderPage') {
       ReaderPage({ navPathStack: this.navPathStack })
+    } else if (name === 'PdfReaderPage') {
+      PdfReaderPage({ navPathStack: this.navPathStack })
     } else if (name === 'RepoDetailPage') {
       RepoDetailPage({ navPathStack: this.navPathStack })
     }
@@ -246,7 +253,7 @@ struct Index {
           mediumWidth: 320,
           largeWidth: 360
         },
-        barBottomMargin: Math.max(12, this.bottomAvoidVp + 6),
+        barBottomMargin: this.isLandscape ? Math.max(8, this.bottomAvoidVp + 4) : Math.max(12, this.bottomAvoidVp + 6),
         systemMaterialEffect: {
           materialType: hdsMaterial.MaterialType.IMMERSIVE,
           materialLevel: hdsMaterial.MaterialLevel.EXQUISITE

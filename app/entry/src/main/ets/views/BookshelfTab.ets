@@ -1,10 +1,13 @@
 import { common } from '@kit.AbilityKit';
-import { DocItem, FullTextSearchHit, ReaderNavParam } from '../models/Models';
+import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam } from '../models/Models';
+import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
 
 type FilterKind = 'all' | 'recent' | 'favorite';
+
+type FormatFilterKind = 'all' | 'md' | 'svg' | 'pdf' | 'codetext' | 'tableweb';
 
 type NewDocTemplate = 'blank' | 'todo' | 'tech';
 
@@ -17,11 +20,16 @@ export struct BookshelfTab {
   @StorageProp('dataRevision') @Watch('reloadDocs') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
+  @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
+  @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
+  @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('openNewDocSeq') @Watch('onExternalNewDocTrigger') openNewDocSeq: number = 0;
 
   @State docs: Array<DocItem> = [];
   @State fullTextHits: Array<FullTextSearchHit> = [];
   @State filterKind: FilterKind = 'all';
+  @State formatFilter: FormatFilterKind = 'all';
+  @State showFormatFilterBar: boolean = false;
   @State searchScope: 'title' | 'fulltext' = 'title';
   @State searchKeyword: string = '';
   @State importing: boolean = false;
@@ -88,6 +96,25 @@ export struct BookshelfTab {
     } else {
       list = storage.getLocalDocs();
     }
+    const fmtSet: Set<DocFileFormat> = new Set<DocFileFormat>();
+    for (let i = 0; i < list.length; i++) {
+      fmtSet.add(resolveDocFormat(list[i]));
+    }
+    this.showFormatFilterBar = fmtSet.size >= 2;
+    if (!this.showFormatFilterBar && this.formatFilter !== 'all') {
+      this.formatFilter = 'all';
+    }
+    if (this.formatFilter !== 'all') {
+      list = list.filter((d: DocItem) => {
+        const f: DocFileFormat = resolveDocFormat(d);
+        if (this.formatFilter === 'md') return f === 'md';
+        if (this.formatFilter === 'svg') return f === 'svg';
+        if (this.formatFilter === 'pdf') return f === 'pdf';
+        if (this.formatFilter === 'codetext') return f === 'code' || f === 'txt';
+        if (this.formatFilter === 'tableweb') return f === 'csv' || f === 'html';
+        return true;
+      });
+    }
     const kw: string = trimmedKw.toLowerCase();
     if (kw.length > 0) {
       list = list.filter((d: DocItem) =>
@@ -104,9 +131,9 @@ export struct BookshelfTab {
     this.importing = true;
     try {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const added: Array<DocItem> = await ImportService.importMarkdownFiles(ctx);
+      const added: Array<DocItem> = await ImportService.importSupportedFiles(ctx);
       if (added.length > 0) {
-        showToastMsg(this.getUIContext(), `已导入 ${added.length} 篇 Markdown 文档`);
+        showToastMsg(this.getUIContext(), `已导入 ${added.length} 份文档`);
       }
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : '导入失败';
@@ -125,9 +152,9 @@ export struct BookshelfTab {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const added: Array<DocItem> = await ImportService.importZipPackage(ctx);
       if (added.length > 0) {
-        showToastMsg(this.getUIContext(), `已解压并导入 ${added.length} 篇文档`);
+        showToastMsg(this.getUIContext(), `已解压并导入 ${added.length} 份文档`);
       } else {
-        showToastMsg(this.getUIContext(), 'ZIP 包中未发现 Markdown 文档');
+        showToastMsg(this.getUIContext(), 'ZIP 包中未发现支持的文档');
       }
     } catch (err) {
       const msg: string = err instanceof Error ? err.message : 'ZIP 导入失败';
@@ -143,7 +170,8 @@ export struct BookshelfTab {
       initialSearchKeyword: initialSearchKeyword,
       openInEditMode: openInEditMode
     };
-    this.navPathStack.pushPathByName('ReaderPage', param);
+    const targetPage: string = resolveDocFormat(doc) === 'pdf' ? 'PdfReaderPage' : 'ReaderPage';
+    this.navPathStack.pushPathByName(targetPage, param);
   }
 
   private sourceLabel(doc: DocItem): string {
@@ -167,6 +195,25 @@ export struct BookshelfTab {
       .borderRadius(16)
       .onClick(() => {
         this.filterKind = kind;
+        this.reloadDocs();
+      })
+  }
+
+  @Builder
+  private formatFilterChip(label: string, kind: FormatFilterKind) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.formatFilter === kind ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.formatFilter === kind ? $r('sys.color.font_emphasize') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.formatFilter === kind ? $r('sys.color.comp_background_list_card') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .borderRadius(12)
+      .border({
+        width: 1,
+        color: this.formatFilter === kind ? $r('sys.color.brand') : Color.Transparent
+      })
+      .onClick(() => {
+        this.formatFilter = kind;
         this.reloadDocs();
       })
   }
@@ -205,65 +252,144 @@ export struct BookshelfTab {
   }
 
   @Builder
-  private newDocSheetBuilder() {
-    Column({ space: 16 }) {
-      Text('新建本地 Markdown 文档')
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('sys.color.font_primary'))
-        .width('100%')
-
-      Column({ space: 8 }) {
-        Text('文档标题')
-          .fontSize(13)
-          .fontColor($r('sys.color.font_secondary'))
-        TextInput({ placeholder: '输入文档标题，如 会议纪要 / 学习笔记', text: this.newDocTitle })
-          .height(42)
-          .backgroundColor($r('sys.color.comp_background_list_card'))
-          .borderRadius(12)
-          .onChange((val: string) => {
-            this.newDocTitle = val;
-          })
+  private actionButtonsRow(compact: boolean) {
+    Row({ space: compact ? 6 : 8 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.plus_square'))
+            .fontSize(15)
+            .fontColor([$r('sys.color.icon_on_primary')])
+          Text('新建 .md')
+            .fontSize(compact ? 12 : 13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_on_primary'))
+        }
+        .padding({ left: compact ? 10 : 10, right: compact ? 10 : 10, top: 8, bottom: 8 })
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
+      .backgroundColor($r('sys.color.brand'))
+      .borderRadius(16)
+      .layoutWeight(compact ? 0 : 1)
+      .onClick(() => {
+        this.openNewDocSheet();
+      })
 
-      Column({ space: 8 }) {
-        Text('初始模板')
-          .fontSize(13)
-          .fontColor($r('sys.color.font_secondary'))
-        Row({ space: 8 }) {
-          this.templateChip('空白笔记', 'blank')
-          this.templateChip('待办清单', 'todo')
-          this.templateChip('技术文档', 'tech')
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.doc_text'))
+            .fontSize(15)
+            .fontColor([$r('sys.color.icon_emphasize')])
+          Text('导入文档')
+            .fontSize(compact ? 12 : 13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_emphasize'))
+        }
+        .padding({ left: compact ? 10 : 10, right: compact ? 10 : 10, top: 8, bottom: 8 })
+      }
+      .backgroundColor($r('sys.color.comp_background_list_card'))
+      .borderRadius(16)
+      .layoutWeight(compact ? 0 : 1)
+      .enabled(!this.importing)
+      .onClick(() => {
+        this.importMarkdown();
+      })
+
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.doc_zipper'))
+            .fontSize(15)
+            .fontColor([$r('sys.color.icon_emphasize')])
+          Text('导入 .zip')
+            .fontSize(compact ? 12 : 13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_emphasize'))
+        }
+        .padding({ left: compact ? 10 : 10, right: compact ? 10 : 10, top: 8, bottom: 8 })
+      }
+      .backgroundColor($r('sys.color.comp_background_list_card'))
+      .borderRadius(16)
+      .layoutWeight(compact ? 0 : 1)
+      .enabled(!this.importing)
+      .onClick(() => {
+        this.importZip();
+      })
+    }
+    .width(compact ? 'auto' : '100%')
+  }
+
+  @Builder
+  private newDocSheetBuilder() {
+    Scroll() {
+      Column() {
+        Column({ space: 14 }) {
+          Text('新建本地 Markdown 文档')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('sys.color.font_primary'))
+            .width('100%')
+
+          Column({ space: 8 }) {
+            Text('文档标题')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+            TextInput({ placeholder: '输入文档标题，如 会议纪要 / 学习笔记', text: this.newDocTitle })
+              .height(42)
+              .backgroundColor($r('sys.color.comp_background_list_card'))
+              .borderRadius(12)
+              .onChange((val: string) => {
+                this.newDocTitle = val;
+              })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          Column({ space: 8 }) {
+            Text('初始模板')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+            Row({ space: 8 }) {
+              this.templateChip('空白笔记', 'blank')
+              this.templateChip('待办清单', 'todo')
+              this.templateChip('技术文档', 'tech')
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          Row({ space: 10 }) {
+            Button('取消')
+              .layoutWeight(1)
+              .height(42)
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
+              .fontColor($r('sys.color.font_primary'))
+              .onClick(() => {
+                this.showNewDocSheet = false;
+              })
+            Button('创建并开始编辑')
+              .layoutWeight(2)
+              .height(42)
+              .backgroundColor($r('sys.color.brand'))
+              .fontColor($r('sys.color.font_on_primary'))
+              .onClick(() => {
+                this.confirmCreateNewDoc();
+              })
+          }
+          .width('100%')
         }
         .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .padding({
+          left: Math.max(18, this.leftAvoidVp + 12),
+          right: Math.max(18, this.rightAvoidVp + 12),
+          top: 18,
+          bottom: 28
+        })
       }
       .width('100%')
-      .alignItems(HorizontalAlign.Start)
-
-      Row({ space: 10 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .height(42)
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .fontColor($r('sys.color.font_primary'))
-          .onClick(() => {
-            this.showNewDocSheet = false;
-          })
-        Button('创建并开始编辑')
-          .layoutWeight(2)
-          .height(42)
-          .backgroundColor($r('sys.color.brand'))
-          .fontColor($r('sys.color.font_on_primary'))
-          .onClick(() => {
-            this.confirmCreateNewDoc();
-          })
-      }
-      .width('100%')
+      .alignItems(HorizontalAlign.Center)
     }
     .width('100%')
-    .padding({ left: 18, right: 18, top: 18, bottom: 28 })
+    .scrollBar(BarState.Off)
     .backgroundColor($r('sys.color.background_secondary'))
   }
 
@@ -291,14 +417,29 @@ export struct BookshelfTab {
     Column() {
       List({ scroller: this.scroller, space: 10 }) {
       ListItem() {
-        Column({ space: 12 }) {
-          Search({ value: this.searchKeyword, placeholder: '搜索标题，或切换全文检索...' })
-            .height(40)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .onChange((val: string) => {
-              this.searchKeyword = val;
-              this.reloadDocs();
-            })
+        Column({ space: this.isLandscape ? 10 : 12 }) {
+          if (this.isLandscape) {
+            Row({ space: 10 }) {
+              Search({ value: this.searchKeyword, placeholder: '搜索标题，或切换全文检索...' })
+                .height(38)
+                .layoutWeight(1)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .onChange((val: string) => {
+                  this.searchKeyword = val;
+                  this.reloadDocs();
+                })
+              this.actionButtonsRow(true)
+            }
+            .width('100%')
+          } else {
+            Search({ value: this.searchKeyword, placeholder: '搜索标题，或切换全文检索...' })
+              .height(40)
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
+              .onChange((val: string) => {
+                this.searchKeyword = val;
+                this.reloadDocs();
+              })
+          }
 
           if (this.searchKeyword.trim().length > 0) {
             Row({ space: 8 }) {
@@ -321,68 +462,28 @@ export struct BookshelfTab {
           }
           .width('100%')
 
-          Row({ space: 8 }) {
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 5 }) {
-                SymbolGlyph($r('sys.symbol.plus_square'))
-                  .fontSize(15)
-                  .fontColor([$r('sys.color.icon_on_primary')])
-                Text('新建 .md')
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('sys.color.font_on_primary'))
+          if (this.showFormatFilterBar) {
+            Scroll() {
+              Row({ space: 6 }) {
+                this.formatFilterChip('全部格式', 'all')
+                this.formatFilterChip('MD', 'md')
+                this.formatFilterChip('SVG', 'svg')
+                this.formatFilterChip('PDF', 'pdf')
+                this.formatFilterChip('代码文本', 'codetext')
+                this.formatFilterChip('表格网页', 'tableweb')
               }
-              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
             }
-            .backgroundColor($r('sys.color.brand'))
-            .borderRadius(16)
-            .layoutWeight(1)
-            .onClick(() => {
-              this.openNewDocSheet();
-            })
-
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 5 }) {
-                SymbolGlyph($r('sys.symbol.doc_text'))
-                  .fontSize(15)
-                  .fontColor([$r('sys.color.icon_emphasize')])
-                Text('导入 .md')
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('sys.color.font_emphasize'))
-              }
-              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-            }
-            .backgroundColor($r('sys.color.comp_background_list_card'))
-            .borderRadius(16)
-            .layoutWeight(1)
-            .enabled(!this.importing)
-            .onClick(() => {
-              this.importMarkdown();
-            })
-
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 5 }) {
-                SymbolGlyph($r('sys.symbol.doc_zipper'))
-                  .fontSize(15)
-                  .fontColor([$r('sys.color.icon_emphasize')])
-                Text('导入 .zip')
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('sys.color.font_emphasize'))
-              }
-              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-            }
-            .backgroundColor($r('sys.color.comp_background_list_card'))
-            .borderRadius(16)
-            .layoutWeight(1)
-            .enabled(!this.importing)
-            .onClick(() => {
-              this.importZip();
-            })
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
           }
-          .width('100%')
+
+          if (!this.isLandscape) {
+            this.actionButtonsRow(false)
+          }
         }
+        .width('100%')
+        .constraintSize({ maxWidth: 760 })
         .padding({ top: HDS_TITLE_BAR_HEIGHT_VP + this.topAvoidVp + 6, bottom: 4 })
       }
 
@@ -403,6 +504,7 @@ export struct BookshelfTab {
                 .textAlign(TextAlign.Center)
             }
             .width('100%')
+            .constraintSize({ maxWidth: 760 })
             .padding({ top: 56, bottom: 56, left: 24, right: 24 })
             .alignItems(HorizontalAlign.Center)
           }
@@ -411,7 +513,7 @@ export struct BookshelfTab {
             ListItem() {
               Column({ space: 8 }) {
                 Row({ space: 10 }) {
-                  SymbolGlyph(hit.doc.sourceType === 'github' ? $r('sys.symbol.cloud') : $r('sys.symbol.doc_plaintext'))
+                  SymbolGlyph(hit.doc.sourceType === 'github' ? $r('sys.symbol.cloud') : getFormatSymbol(resolveDocFormat(hit.doc)))
                     .fontSize(20)
                     .fontColor([$r('sys.color.icon_emphasize')])
                   Text(hit.doc.title)
@@ -421,6 +523,13 @@ export struct BookshelfTab {
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .layoutWeight(1)
+                  Text(getFormatBadgeLabel(resolveDocFormat(hit.doc), hit.doc.fileName))
+                    .fontSize(10)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.brand'))
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+                    .borderRadius(5)
                   Text(this.sourceLabel(hit.doc))
                     .fontSize(11)
                     .fontColor($r('sys.color.font_emphasize'))
@@ -457,6 +566,7 @@ export struct BookshelfTab {
                 }
               }
               .width('100%')
+              .constraintSize({ maxWidth: 760 })
               .padding(14)
               .backgroundColor($r('sys.color.comp_background_list_card'))
               .borderRadius(20)
@@ -476,12 +586,13 @@ export struct BookshelfTab {
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text('点击上方按钮导入 .md 或含配图的 .zip 文档包，或前往「GitHub」拉取仓库')
+            Text('点击上方按钮导入 .md / .svg / .pdf / 代码 / CSV / HTML 或 .zip 包，或前往「GitHub」拉取仓库')
               .fontSize(13)
               .fontColor($r('sys.color.font_tertiary'))
               .textAlign(TextAlign.Center)
           }
           .width('100%')
+          .constraintSize({ maxWidth: 760 })
           .padding({ top: 56, bottom: 56, left: 24, right: 24 })
           .alignItems(HorizontalAlign.Center)
         }
@@ -490,7 +601,7 @@ export struct BookshelfTab {
           ListItem() {
             Row({ space: 12 }) {
               Stack() {
-                SymbolGlyph(doc.sourceType === 'github' ? $r('sys.symbol.cloud') : $r('sys.symbol.doc_plaintext'))
+                SymbolGlyph(getFormatSymbol(resolveDocFormat(doc)))
                   .fontSize(22)
                   .fontColor([$r('sys.color.icon_emphasize')])
               }
@@ -507,7 +618,15 @@ export struct BookshelfTab {
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-                Row({ space: 8 }) {
+                Row({ space: 6 }) {
+                  Text(getFormatBadgeLabel(resolveDocFormat(doc), doc.fileName))
+                    .fontSize(10)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.brand'))
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+                    .borderRadius(5)
+
                   Text(this.sourceLabel(doc))
                     .fontSize(11)
                     .fontColor($r('sys.color.font_emphasize'))
@@ -546,6 +665,7 @@ export struct BookshelfTab {
               })
             }
             .width('100%')
+            .constraintSize({ maxWidth: 760 })
             .padding(14)
             .backgroundColor($r('sys.color.comp_background_list_card'))
             .borderRadius(20)
@@ -563,7 +683,11 @@ export struct BookshelfTab {
     }
     .layoutWeight(1)
     .width('100%')
-    .padding({ left: 16, right: 16 })
+    .alignListItem(ListItemAlign.Center)
+    .padding({
+      left: Math.max(16, this.leftAvoidVp + 12),
+      right: Math.max(16, this.rightAvoidVp + 12)
+    })
     .backgroundColor($r('sys.color.background_secondary'))
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
@@ -572,7 +696,7 @@ export struct BookshelfTab {
     .height('100%')
     .backgroundColor($r('sys.color.background_secondary'))
     .bindSheet($$this.showNewDocSheet, this.newDocSheetBuilder(), {
-      height: SheetSize.FIT_CONTENT,
+      height: this.isLandscape ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
       dragBar: true,
       showClose: true,
       backgroundColor: $r('sys.color.background_secondary'),

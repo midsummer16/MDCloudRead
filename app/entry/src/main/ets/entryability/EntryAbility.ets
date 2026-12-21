@@ -6,7 +6,7 @@ import { DocItem, ReaderSettings } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
-import { applyAppColorMode, registerMainWindow, syncSystemBarAppearance } from '../views/ThemeHelper';
+import { applyAppColorMode, applyPreferredOrientation, registerMainWindow, syncSystemBarAppearance } from '../views/ThemeHelper';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadAbility';
@@ -22,8 +22,16 @@ export default class EntryAbility extends UIAbility {
     const settings: ReaderSettings = storage.getSettings();
     applyAppColorMode(this.context, settings.themeMode);
     try {
-      const mdUtd: string = uniformTypeDescriptor.getUniformDataTypeByFilenameExtension('.md');
-      hilog.info(DOMAIN, TAG, 'Device UTD for .md: %{public}s', mdUtd);
+      const probeExts: Array<string> = ['.md', '.svg', '.pdf', '.csv', '.html', '.json'];
+      for (let i = 0; i < probeExts.length; i++) {
+        try {
+          const ext: string = probeExts[i];
+          const utd: string = uniformTypeDescriptor.getUniformDataTypeByFilenameExtension(ext);
+          hilog.info(DOMAIN, TAG, 'Device UTD for %{public}s: %{public}s', ext, utd);
+        } catch {
+          hilog.info(DOMAIN, TAG, 'Device UTD for %{public}s: unavailable', probeExts[i]);
+        }
+      }
     } catch {
       // ignore UTD query failure
     }
@@ -65,7 +73,7 @@ export default class EntryAbility extends UIAbility {
     }
     hilog.info(DOMAIN, TAG, 'handleIncomingWant uri=%{public}s, action=%{public}s, type=%{public}s',
       targetUri, want.action ?? '', want.type ?? '');
-    const doc: DocItem | undefined = ImportService.importExternalUri(targetUri);
+    const doc: DocItem | undefined = ImportService.importExternalUri(targetUri, want.type);
     if (doc) {
       AppStorage.setOrCreate('pendingOpenDocId', doc.id);
       const prevSeq: number = AppStorage.get<number>('pendingOpenDocSeq') ?? 0;
@@ -82,12 +90,36 @@ export default class EntryAbility extends UIAbility {
       const uiCtx: UIContext = win.getUIContext();
       const sysArea: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
       const navArea: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
-      const topVp: number = uiCtx.px2vp(sysArea.topRect.height);
+      const cutoutArea: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_CUTOUT);
+      const topVp: number = Math.max(uiCtx.px2vp(sysArea.topRect.height), uiCtx.px2vp(cutoutArea.topRect.height));
       const bottomVp: number = uiCtx.px2vp(navArea.bottomRect.height);
+      const leftVp: number = Math.max(uiCtx.px2vp(sysArea.leftRect.width), uiCtx.px2vp(cutoutArea.leftRect.width));
+      const rightVp: number = Math.max(uiCtx.px2vp(sysArea.rightRect.width), uiCtx.px2vp(cutoutArea.rightRect.width));
       AppStorage.setOrCreate('topAvoidVp', topVp);
       AppStorage.setOrCreate('bottomAvoidVp', bottomVp);
+      AppStorage.setOrCreate('leftAvoidVp', leftVp);
+      AppStorage.setOrCreate('rightAvoidVp', rightVp);
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'updateAvoidAreas failed: %{public}s', JSON.stringify(err));
+    }
+  }
+
+  private updateWindowMetrics(win: window.Window, pxW?: number, pxH?: number): void {
+    try {
+      const uiCtx: UIContext = win.getUIContext();
+      let w: number = pxW ?? 0;
+      let h: number = pxH ?? 0;
+      if (w <= 0 || h <= 0) {
+        const rect: window.Rect = win.getWindowProperties().windowRect;
+        w = rect.width;
+        h = rect.height;
+      }
+      if (w > 0 && h > 0) {
+        AppStorage.setOrCreate('isLandscape', w > h);
+        AppStorage.setOrCreate('windowWidthVp', uiCtx.px2vp(w));
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'updateWindowMetrics failed: %{public}s', JSON.stringify(err));
     }
   }
 
@@ -97,14 +129,22 @@ export default class EntryAbility extends UIAbility {
       if (!err.code && win) {
         this.mainWindow = win;
         registerMainWindow(win);
+        applyPreferredOrientation(StorageService.getInstance().getSettings().orientationMode);
+        this.updateWindowMetrics(win);
         win.setWindowLayoutFullScreen(true).then(() => {
           this.updateAvoidAreas(win);
+          this.updateWindowMetrics(win);
           syncSystemBarAppearance(AppStorage.get<boolean>('isDarkMode') ?? false);
         }).catch(() => {
           this.updateAvoidAreas(win);
+          this.updateWindowMetrics(win);
           syncSystemBarAppearance(AppStorage.get<boolean>('isDarkMode') ?? false);
         });
         win.on('avoidAreaChange', () => {
+          this.updateAvoidAreas(win);
+        });
+        win.on('windowSizeChange', (size: window.Size) => {
+          this.updateWindowMetrics(win, size.width, size.height);
           this.updateAvoidAreas(win);
         });
       }
@@ -118,6 +158,7 @@ export default class EntryAbility extends UIAbility {
       }
       if (this.mainWindow) {
         this.updateAvoidAreas(this.mainWindow);
+        this.updateWindowMetrics(this.mainWindow);
       }
       hilog.info(DOMAIN, TAG, '%{public}s', 'Succeeded in loading pages/Index');
     });
@@ -133,6 +174,18 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    if (this.mainWindow) {
+      try {
+        this.mainWindow.off('avoidAreaChange');
+      } catch {
+        // ignore unsubscribe failure
+      }
+      try {
+        this.mainWindow.off('windowSizeChange');
+      } catch {
+        // ignore unsubscribe failure
+      }
+    }
     this.mainWindow = undefined;
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onWindowStageDestroy');
   }

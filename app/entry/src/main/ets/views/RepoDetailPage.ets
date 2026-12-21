@@ -1,5 +1,6 @@
 import { BlurStrategy, HdsNavDestination, HdsNavDestinationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
 import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, SyncResult } from '../models/Models';
+import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { StorageService } from '../services/StorageService';
 import { formatBytes, formatRelativeTime, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
@@ -12,6 +13,9 @@ export struct RepoDetailPage {
   @StorageProp('dataRevision') @Watch('refreshData') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
+  @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
+  @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
+  @StorageProp('isLandscape') isLandscape: boolean = false;
 
   @State repoId: string = '';
   @State repo: RepoConfig | undefined = undefined;
@@ -101,7 +105,8 @@ export struct RepoDetailPage {
 
   private openDoc(doc: DocItem): void {
     const param: ReaderNavParam = { docId: doc.id };
-    this.navPathStack.pushPathByName('ReaderPage', param);
+    const targetPage: string = resolveDocFormat(doc) === 'pdf' ? 'PdfReaderPage' : 'ReaderPage';
+    this.navPathStack.pushPathByName(targetPage, param);
   }
 
   @Builder
@@ -130,7 +135,7 @@ export struct RepoDetailPage {
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_primary'))
-                  Text(`共 ${this.allDocs.length} 篇 Markdown · ${formatRelativeTime(this.repo.lastSyncAt)}`)
+                  Text(`共 ${this.allDocs.length} 份文档 · ${formatRelativeTime(this.repo.lastSyncAt)}`)
                     .fontSize(12)
                     .fontColor($r('sys.color.font_secondary'))
                 }
@@ -188,6 +193,8 @@ export struct RepoDetailPage {
               }
             }
           }
+          .width('100%')
+          .constraintSize({ maxWidth: 760 })
           .padding({ top: HDS_TITLE_BAR_HEIGHT_VP + this.topAvoidVp + 6, bottom: 2 })
         }
 
@@ -197,11 +204,12 @@ export struct RepoDetailPage {
               SymbolGlyph($r('sys.symbol.folder'))
                 .fontSize(44)
                 .fontColor([$r('sys.color.icon_secondary')])
-              Text('仓库中暂无 Markdown 文档')
+              Text('仓库中暂无支持的文档')
                 .fontSize(15)
                 .fontColor($r('sys.color.font_secondary'))
             }
             .width('100%')
+            .constraintSize({ maxWidth: 760 })
             .padding({ top: 48, bottom: 48 })
             .alignItems(HorizontalAlign.Center)
           }
@@ -209,16 +217,27 @@ export struct RepoDetailPage {
           ForEach(this.getFilteredDocs(), (doc: DocItem) => {
             ListItem() {
               Row({ space: 12 }) {
-                SymbolGlyph($r('sys.symbol.doc_text'))
+                SymbolGlyph(getFormatSymbol(resolveDocFormat(doc)))
                   .fontSize(20)
                   .fontColor([$r('sys.color.icon_emphasize')])
                 Column({ space: 3 }) {
-                  Text(doc.title)
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.font_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Row({ space: 6 }) {
+                    Text(doc.title)
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('sys.color.font_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                    Text(getFormatBadgeLabel(resolveDocFormat(doc), doc.fileName))
+                      .fontSize(10)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('sys.color.brand'))
+                      .backgroundColor($r('sys.color.comp_background_tertiary'))
+                      .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+                      .borderRadius(5)
+                  }
+                  .width('100%')
                   Text(`${doc.relativePath} · ${formatBytes(doc.fileSize)}`)
                     .fontSize(12)
                     .fontColor($r('sys.color.font_tertiary'))
@@ -233,6 +252,7 @@ export struct RepoDetailPage {
                   .fontColor([$r('sys.color.icon_secondary')])
               }
               .width('100%')
+              .constraintSize({ maxWidth: 760 })
               .padding(14)
               .backgroundColor($r('sys.color.comp_background_list_card'))
               .borderRadius(18)
@@ -245,18 +265,31 @@ export struct RepoDetailPage {
           ForEach(this.getTreeNodes(), (node: RepoTreeNode) => {
             ListItem() {
               Row({ space: 12 }) {
-                SymbolGlyph(node.isDir ? $r('sys.symbol.folder_fill') : $r('sys.symbol.doc_text'))
+                SymbolGlyph(node.isDir ? $r('sys.symbol.folder_fill') : (node.doc ? getFormatSymbol(resolveDocFormat(node.doc)) : $r('sys.symbol.doc_text')))
                   .fontSize(22)
                   .fontColor([node.isDir ? $r('sys.color.brand') : $r('sys.color.icon_emphasize')])
 
                 Column({ space: 3 }) {
-                  Text(node.isDir ? node.name : (node.doc ? node.doc.title : node.name))
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.font_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(node.isDir ? `${node.childCount} 篇文档` : `${node.name} · ${formatBytes(node.doc ? node.doc.fileSize : 0)}`)
+                  Row({ space: 6 }) {
+                    Text(node.isDir ? node.name : (node.doc ? node.doc.title : node.name))
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('sys.color.font_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                    if (!node.isDir && node.doc) {
+                      Text(getFormatBadgeLabel(resolveDocFormat(node.doc), node.doc.fileName))
+                        .fontSize(10)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('sys.color.brand'))
+                        .backgroundColor($r('sys.color.comp_background_tertiary'))
+                        .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+                        .borderRadius(5)
+                    }
+                  }
+                  .width('100%')
+                  Text(node.isDir ? `${node.childCount} 份文档` : `${node.name} · ${formatBytes(node.doc ? node.doc.fileSize : 0)}`)
                     .fontSize(12)
                     .fontColor($r('sys.color.font_tertiary'))
                     .maxLines(1)
@@ -270,6 +303,7 @@ export struct RepoDetailPage {
                   .fontColor([$r('sys.color.icon_secondary')])
               }
               .width('100%')
+              .constraintSize({ maxWidth: 760 })
               .padding(14)
               .backgroundColor($r('sys.color.comp_background_list_card'))
               .borderRadius(18)
@@ -290,7 +324,11 @@ export struct RepoDetailPage {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 16, right: 16 })
+      .alignListItem(ListItemAlign.Center)
+      .padding({
+        left: Math.max(16, this.leftAvoidVp + 12),
+        right: Math.max(16, this.rightAvoidVp + 12)
+      })
       .backgroundColor($r('sys.color.background_secondary'))
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)

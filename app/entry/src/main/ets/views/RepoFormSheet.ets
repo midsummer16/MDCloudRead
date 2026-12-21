@@ -1,4 +1,4 @@
-import { ParsedGitHubRepo, RepoConfig } from '../models/Models';
+import { ParsedGitHubRepo, RepoConfig, RepoIndexMode } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
@@ -20,7 +20,10 @@ export struct RepoFormSheet {
   @State autoSync: boolean = true;
   @State intervalMinutes: number = 120;
   @State wifiOnly: boolean = true;
+  @State indexMode: RepoIndexMode = 'docs';
   @State saving: boolean = false;
+  @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
+  @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
 
   aboutToAppear(): void {
     if (this.editRepo) {
@@ -33,6 +36,7 @@ export struct RepoFormSheet {
       this.autoSync = this.editRepo.autoSync;
       this.intervalMinutes = this.editRepo.syncIntervalMinutes;
       this.wifiOnly = this.editRepo.wifiOnly;
+      this.indexMode = this.editRepo.indexMode ?? 'docs';
     } else {
       this.mirrorInput = StorageService.getInstance().getSettings().defaultMirrorPrefix;
     }
@@ -69,7 +73,8 @@ export struct RepoFormSheet {
         lastSyncAt: this.editRepo ? this.editRepo.lastSyncAt : 0,
         docCount: this.editRepo ? this.editRepo.docCount : 0,
         hasUnreadUpdate: this.editRepo ? this.editRepo.hasUnreadUpdate : false,
-        lastError: ''
+        lastError: '',
+        indexMode: this.indexMode
       };
 
       if (this.isPrivate) {
@@ -105,6 +110,20 @@ export struct RepoFormSheet {
       .borderRadius(14)
       .onClick(() => {
         this.intervalMinutes = mins;
+      })
+  }
+
+  @Builder
+  private indexModeChip(label: string, mode: RepoIndexMode) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.indexMode === mode ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.indexMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.indexMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .borderRadius(12)
+      .onClick(() => {
+        this.indexMode = mode;
       })
   }
 
@@ -148,7 +167,8 @@ export struct RepoFormSheet {
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
 
       Scroll() {
-        Column({ space: 14 }) {
+        Column() {
+          Column({ space: 14 }) {
           Column({ space: 8 }) {
             Text('仓库地址或 owner/repo *')
               .fontSize(13)
@@ -243,6 +263,20 @@ export struct RepoFormSheet {
               this.mirrorPresetChip('ghfast.top', 'https://ghfast.top/')
               this.mirrorPresetChip('gh-proxy.com', 'https://gh-proxy.com/')
             }
+
+            Divider().color($r('sys.color.comp_divider'))
+
+            Text('仓库索引范围')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+            Text('默认仅索引 MD / SVG / PDF / TXT / CSV / HTML，避免代码库污染书架')
+              .fontSize(11)
+              .fontColor($r('sys.color.font_tertiary'))
+            Row({ space: 8 }) {
+              this.indexModeChip('文档与图纸', 'docs')
+              this.indexModeChip('含源代码与配置', 'all')
+            }
+            .width('100%')
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -300,7 +334,16 @@ export struct RepoFormSheet {
           .backgroundColor($r('sys.color.comp_background_list_card'))
           .borderRadius(20)
         }
-        .padding({ left: 16, right: 16, bottom: 28 })
+        .width('100%')
+        .constraintSize({ maxWidth: 680 })
+        .padding({
+          left: Math.max(16, this.leftAvoidVp + 12),
+          right: Math.max(16, this.rightAvoidVp + 12),
+          bottom: 28
+        })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
       }
       .layoutWeight(1)
     }

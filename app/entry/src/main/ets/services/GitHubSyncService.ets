@@ -296,7 +296,7 @@ export class GitHubSyncService {
       fileIo.renameSync(sourceContentDir, repoRoot);
 
       const newDocs: Array<DocItem> = [];
-      scanAndPrunePackageDir(repoRoot, repoRoot, '', 'github', repo.id, newDocs);
+      scanAndPrunePackageDir(repoRoot, repoRoot, '', 'github', repo.id, newDocs, repo.indexMode ?? 'docs');
       storage.replaceRepoDocs(repo.id, newDocs);
 
       repo.lastCommitSha = nextSha;

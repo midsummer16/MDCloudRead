@@ -28,6 +28,7 @@
         "startWindowIcon": "$media:start_window_icon",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
+        "orientation": "auto_rotation",
         "skills": [
           {
             "entities": [
@@ -74,6 +75,90 @@
                 "type": "text/plain",
                 "linkFeature": "FileOpen",
                 "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "com.adobe.pdf",
+                "utd": "com.adobe.pdf",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "application/pdf",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "image/svg+xml",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.html",
+                "utd": "general.html",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "text/html",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.comma-separated-values-text",
+                "utd": "general.comma-separated-values-text",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "text/csv",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.tab-separated-values-text",
+                "utd": "general.tab-separated-values-text",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "text/tab-separated-values",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.xml",
+                "utd": "general.xml",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "text/xml",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "application/json",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.source-code",
+                "utd": "general.source-code",
+                "linkFeature": "FileOpen",
+                "maxFileSupported": 1
               }
             ]
           },
@@ -103,6 +188,77 @@
               {
                 "scheme": "file",
                 "type": "text/plain",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "com.adobe.pdf",
+                "utd": "com.adobe.pdf",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "application/pdf",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "image/svg+xml",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.html",
+                "utd": "general.html",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "text/html",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.comma-separated-values-text",
+                "utd": "general.comma-separated-values-text",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "text/csv",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.tab-separated-values-text",
+                "utd": "general.tab-separated-values-text",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "text/tab-separated-values",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.xml",
+                "utd": "general.xml",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "text/xml",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "application/json",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "type": "general.source-code",
+                "utd": "general.source-code",
                 "maxFileSupported": 1
               }
             ]

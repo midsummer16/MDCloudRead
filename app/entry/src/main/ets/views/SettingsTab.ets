@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
-import { ReaderSettings, StorageStats, ThemeModeSetting } from '../models/Models';
+import { OrientationModeSetting, ReaderSettings, StorageStats, ThemeModeSetting } from '../models/Models';
 import { StorageService } from '../services/StorageService';
-import { applyAppColorMode, formatBytes, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
+import { applyAppColorMode, applyPreferredOrientation, formatBytes, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
 
 @Component
 export struct SettingsTab {
@@ -10,6 +10,9 @@ export struct SettingsTab {
   @StorageProp('dataRevision') @Watch('reload') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
+  @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
+  @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
+  @StorageProp('isLandscape') isLandscape: boolean = false;
 
   @State settings: ReaderSettings = StorageService.getInstance().getSettings();
   @State stats: StorageStats = StorageService.getInstance().getStorageStats();
@@ -51,7 +54,33 @@ export struct SettingsTab {
           marginX: this.settings.marginX,
           globalWifiOnly: this.settings.globalWifiOnly,
           defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-          keepScreenOn: this.settings.keepScreenOn
+          keepScreenOn: this.settings.keepScreenOn,
+          orientationMode: this.settings.orientationMode
+        });
+      })
+  }
+
+  @Builder
+  private orientationChip(label: string, mode: OrientationModeSetting) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(this.settings.orientationMode === mode ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.settings.orientationMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.settings.orientationMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .borderRadius(14)
+      .onClick(() => {
+        applyPreferredOrientation(mode);
+        this.updateSettings({
+          themeMode: this.settings.themeMode,
+          readerTheme: this.settings.readerTheme,
+          fontSize: this.settings.fontSize,
+          lineHeight: this.settings.lineHeight,
+          marginX: this.settings.marginX,
+          globalWifiOnly: this.settings.globalWifiOnly,
+          defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
+          keepScreenOn: this.settings.keepScreenOn,
+          orientationMode: mode
         });
       })
   }
@@ -83,6 +112,25 @@ export struct SettingsTab {
 
             Divider().color($r('sys.color.comp_divider'))
 
+            Column({ space: 8 }) {
+              Text('屏幕旋转模式')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+              Text('开启「陀螺仪自动」后，无论控制中心是否锁定竖屏都会随握持方向旋转')
+                .fontSize(12)
+                .fontColor($r('sys.color.font_tertiary'))
+              Row({ space: 8 }) {
+                this.orientationChip('陀螺仪自动', 'sensor')
+                this.orientationChip('跟随系统', 'system')
+                this.orientationChip('锁定竖屏', 'portrait')
+              }
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+
+            Divider().color($r('sys.color.comp_divider'))
+
             Row() {
               Column({ space: 2 }) {
                 Text('默认使用护眼纸感阅读背景')
@@ -106,7 +154,8 @@ export struct SettingsTab {
                     marginX: this.settings.marginX,
                     globalWifiOnly: this.settings.globalWifiOnly,
                     defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                    keepScreenOn: this.settings.keepScreenOn
+                    keepScreenOn: this.settings.keepScreenOn,
+                    orientationMode: this.settings.orientationMode
                   });
                 })
             }
@@ -116,6 +165,8 @@ export struct SettingsTab {
           .backgroundColor($r('sys.color.comp_background_list_card'))
           .borderRadius(20)
         }
+        .width('100%')
+        .constraintSize({ maxWidth: 720 })
         .padding({ top: HDS_TITLE_BAR_HEIGHT_VP + this.topAvoidVp + 6 })
       }
 
@@ -151,7 +202,8 @@ export struct SettingsTab {
                     marginX: this.settings.marginX,
                     globalWifiOnly: val,
                     defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                    keepScreenOn: this.settings.keepScreenOn
+                    keepScreenOn: this.settings.keepScreenOn,
+                    orientationMode: this.settings.orientationMode
                   });
                 })
             }
@@ -183,7 +235,8 @@ export struct SettingsTab {
                       marginX: this.settings.marginX,
                       globalWifiOnly: this.settings.globalWifiOnly,
                       defaultMirrorPrefix: this.mirrorDraft.trim(),
-                      keepScreenOn: this.settings.keepScreenOn
+                      keepScreenOn: this.settings.keepScreenOn,
+                      orientationMode: this.settings.orientationMode
                     });
                     showToastMsg(this.getUIContext(), '默认镜像已保存');
                   })
@@ -196,6 +249,8 @@ export struct SettingsTab {
           .backgroundColor($r('sys.color.comp_background_list_card'))
           .borderRadius(20)
         }
+        .width('100%')
+        .constraintSize({ maxWidth: 720 })
       }
 
       ListItem() {
@@ -243,6 +298,8 @@ export struct SettingsTab {
           .backgroundColor($r('sys.color.comp_background_list_card'))
           .borderRadius(20)
         }
+        .width('100%')
+        .constraintSize({ maxWidth: 720 })
       }
 
       ListItem() {
@@ -251,11 +308,12 @@ export struct SettingsTab {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('版本 1.2.1 · 离线 ArkWeb 内核 (markdown-it / highlight.js / KaTeX / Mermaid)')
+          Text('版本 1.4.0 · 离线 ArkWeb + 原生 PDFKit (MD / SVG / PDF / 代码 / CSV / HTML)')
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }
         .width('100%')
+        .constraintSize({ maxWidth: 720 })
         .padding(16)
         .alignItems(HorizontalAlign.Start)
         .backgroundColor($r('sys.color.comp_background_list_card'))
@@ -268,7 +326,11 @@ export struct SettingsTab {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 16, right: 16 })
+    .alignListItem(ListItemAlign.Center)
+    .padding({
+      left: Math.max(16, this.leftAvoidVp + 12),
+      right: Math.max(16, this.rightAvoidVp + 12)
+    })
     .backgroundColor($r('sys.color.background_secondary'))
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
