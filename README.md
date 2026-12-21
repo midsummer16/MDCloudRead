@@ -1,102 +1,203 @@
-# HarmonyOS 5/6 (4GB RAM + Linux) 轻量级开发环境
+# MD云阅读 (`com.ztt.CloudRead`)
 
-本工作区面向 **Ubuntu 24.04 (`x86_64`) + 4GB 物理内存 + 无 KVM 虚拟化** 机器定制，采用 **Command Line Tools for Linux + 低内存 Hvigor 构建 + Antigravity IDE 轻量化 ArkTS 插件 + 真机 HDC（USB / Wi-Fi）直连** 方案，无需安装笨重的模拟器和额外 IDE 即可完成原生 HarmonyOS 5/6（Stage 模型 + ArkTS）应用开发、编译、离线签名与真机调试。
+基于 **HarmonyOS Stage 模型**、**`@kit.UIDesignKit` HDS 设计规范** 与 **离线 ArkWeb + 原生 `@kit.PDFKit`** 打造的多格式技术文档阅读器，同时内置完整的 **4GB 物理内存 Linux CLI 开发、低内存编译、离线签名与真机原地升级闭环**。
 
----
-
-## 一、快速上手
-
-### 1. 准备官方 Command Line Tools for Linux
-华为官网下载需登录实名华为开发者账号，无法免登录直链下载：
-1. 浏览器访问 [华为开发者联盟下载中心 - Command Line Tools](https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos)
-2. 下载最新 **Command Line Tools for Linux (`x86_64`)**（如 `commandline-tools-linux-x64-26.x.x.zip` / `5.x.x.zip`）
-3. 将压缩包放入 `/home/ztt/AI/huawei/downloads/`
-
-### 2. 一键初始化工具链与版本同步
-```bash
-make setup
-# 如需在所有新终端中自动加载环境变量，可执行：
-./scripts/setup-clt.sh --bashrc
-```
-`make setup` 会自动解压工具链到 `.toolchain/command-line-tools/`、修复可执行权限、配置官方 `ohpm` 镜像源，并自动探测实际 SDK/Hvigor 版本同步到 `app/` 工程与 `.vscode/settings.json`。
-
-### 3. 检查环境与低内存编译
-```bash
-make check    # 体检内存、zram、JDK、Node、工具链与真机状态
-make lint     # 运行 codelinter 静态检查
-make build    # 低内存编译 debug HAP（禁用 daemon 与并行，监控耗时与峰值 RSS）
-```
+| 项目信息 | 当前值 |
+| :--- | :--- |
+| 应用名称 | MD云阅读 |
+| 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
+| 当前版本 | **`v1.4.0` (`versionCode: 1000008`)** |
+| SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
+| 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
+| 安装包体（Debug 签名） | 约 **`4.8 MB`**（`4,967,215` 字节，0 第三方重型 PDF/Office 引擎） |
+| 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
 
-## 二、常用命令速查 (`Makefile`)
+## 一、核心功能概览
+
+| 模块 | 能力说明 | 实现技术 |
+| :--- | :--- | :--- |
+| **多格式离线阅读** | 支持 **Markdown**（GFM 表格、任务清单、代码高亮、KaTeX 公式、Mermaid 图表、YAML Frontmatter、GitHub Alerts、`<details>` 折叠、脚注）、**独立 SVG 矢量图**（安全清洗、双指无损缩放 `0.2x~12x`、拖动/双击复位、4 种画布底色、XML 源码高亮）、**原生 PDF**（加密解锁、书签目录、滑块/页码跳页、搜索跳转、单/双页与连续滚动）、**代码 / JSON / XML / YAML**（38 种语言高亮、行号、换行、代码大纲、JSON 格式化与折叠树）、**TXT / LOG**（长文排版 / 等宽行号切换、章节识别）、**CSV / TSV**（RFC-4180 解析、冻结表头、智能排序、实时筛选、每批 500 行分页）、**离线 HTML**（禁用脚本安全清洗、阅读排版 / 原样式切换、相对路径本地配图） | 离线 `ArkWeb` + 内置 `markdown-it` / `highlight.js` / `KaTeX` / `Mermaid` + 原生 `@kit.PDFKit` |
+| **本地管理与创作** | 多格式文档多选导入（5 组 `DocumentViewPicker` 筛选器）、含配图 `.zip` 整包解压导入、新建本地 `.md`（空白 / 待办 / 技术模板）与快捷语法编辑栏、跨文档全文检索（本地 + GitHub，PDF 跳过正文扫描防卡顿）、收藏/最近阅读、书架多格式横向筛选芯片与格式角标 | `@kit.CoreFileKit` + `@kit.BasicServicesKit` (`zlib`) + `Preferences` + 磁盘 JSON 快照备份 |
+| **GitHub 仓库同步** | 支持公开与私有仓库（PAT 硬件级加密托管）、指定分支/子目录、国内下载镜像加速前缀、ETag / Commit SHA 304 跳过、Wi-Fi 限制、按冷却间隔自动检查更新，以及仓库索引范围切换（默认「文档与图纸」，可选「含源代码与配置」防污染书架） | `@kit.NetworkKit` + `@kit.Security.AssetStoreKit` |
+| **离线语音朗读** | 支持 Markdown / TXT / HTML 文档分段离线朗读、上一句/下一句、暂停/续播、`0.75x~2.0x` 倍速调节，直接走系统媒体音量通道（`STREAM_USAGE_MUSIC`），随侧边硬件音量键即时调节 | `@kit.CoreSpeechKit` (`textToSpeech`) |
+| **HDS 视觉与横竖屏** | 浅色/深色/护眼纸感主题即时切换、顶栏 `avoidLayoutSafeArea` 避让与渐变模糊、底部悬浮毛玻璃胶囊 (`HdsTabs.barFloatingStyle`)、三档屏幕旋转（「陀螺仪自动」默认 / 「跟随系统」 / 「锁定竖屏」）、横屏左右挖孔避让与阅读进度保持、保持屏幕常亮 | `@kit.UIDesignKit` + `window` API |
+| **导出、分享与直开** | 离线导出 A4 PDF、SVG 离屏 Canvas 导出高清 PNG（单边上限 `3072px`）、系统分享原文件/PNG/PDF、原文件另存；支持从系统文件管理「用其他应用打开」直开 `.md` / `.pdf` / `.svg` / `.html` / `.csv` / `.tsv` / `.xml` / `.json` / 源代码与纯文本 | `WebviewController.createPdf` + `@kit.ShareKit` + `module.json5` `FileOpen` |
+
+---
+
+## 二、目录结构
+
+```text
+/home/ztt/AI/huawei/
+├── app/
+│   ├── AppScope/
+│   │   ├── app.json5                          # 包名、versionCode、versionName
+│   │   └── resources/base/media/app_icon.png  # 1024×1024 RGB 全出血应用图标
+│   ├── build-profile.json5                    # compatibleSdkVersion 6.1.0(23) / targetSdkVersion 26.0.1
+│   ├── code-linter.json5                      # CodeLinter 静态检查规则
+│   ├── hvigor/hvigor-config.json5             # 4GB 低内存 Hvigor 配置（禁 daemon/parallel）
+│   └── entry/src/main/
+│       ├── module.json5                       # 权限、auto_rotation、多格式 FileOpen 技能声明
+│       ├── ets/
+│       │   ├── entryability/EntryAbility.ets  # 生命周期、沉浸式窗口、挖孔避让、外部 URI 与 UTD 日志
+│       │   ├── models/Models.ets              # 文档/仓库/设置/书签数据模型
+│       │   ├── pages/Index.ets                # HdsNavigation + 悬浮 HdsTabs 主框架与路由
+│       │   ├── services/
+│       │   │   ├── FileFormatUtil.ets         # 多格式识别、高亮语言、标题、角标与 UTD 映射单源
+│       │   │   ├── StorageService.ets         # Preferences + 磁盘备份快照 + 全文检索 + 升级兼容
+│       │   │   ├── ImportService.ets          # 多格式/ZIP/外部 URI 导入与包目录扫描裁剪
+│       │   │   ├── GitHubSyncService.ets      # GitHub Zipball / ETag / SHA 同步服务
+│       │   │   ├── TokenVaultService.ets      # AssetStoreKit 私有库 PAT 加密托管
+│       │   │   ├── ExportService.ets          # PDF/PNG/原文件导出与系统分享
+│       │   │   └── TtsService.ets             # 离线语音朗读（媒体音量通道）
+│       │   └── views/
+│       │       ├── BookshelfTab.ets           # 书架、全文检索、格式筛选、新建文档半模态
+│       │       ├── GitHubTab.ets              # 仓库列表与同步入口
+│       │       ├── RepoDetailPage.ets         # 仓库目录树/平铺浏览与格式角标
+│       │       ├── RepoFormSheet.ets          # 仓库新增/编辑表单（含索引范围）
+│       │       ├── ReaderPage.ets             # ArkWeb 多格式阅读/编辑页（MD/SVG/代码/TXT/CSV/HTML）
+│       │       ├── PdfReaderPage.ets          # 原生 @kit.PDFKit 阅读页
+│       │       ├── SettingsTab.ets            # 主题/旋转/同步策略/缓存统计/版本信息
+│       │       └── ThemeHelper.ets            # 主题、状态栏、方向、常亮与格式化工具
+│       └── resources/
+│           ├── base/media/start_window_icon.png # 192×192 RGBA 超椭圆冷启动闪屏图标
+│           └── rawfile/reader/                  # index.html / reader.css / reader.js / vendor/
+├── assets/cloudread_icon_1024.png             # 独立导出 1024×1024 主图标
+├── release/v1.2.1/                            # 发布清单、商店素材、隐私政策与 SHA256 校验（产物包已 gitignore）
+├── scripts/                                   # 环境检查、CLT 初始化、低内存构建、签名与部署脚本
+├── Makefile                                   # 常用开发命令入口
+├── AGENTS.md                                  # 工作区强制规范（README 追加与 Git 提交约定）
+├── .gitignore                                 # 忽略 .signing/、.toolchain/、构建缓存与 *.hap/*.app
+└── README.md                                  # 项目说明与全版本更新日志
+```
+
+> 注：`.signing/`（证书与私钥）、`.toolchain/`（Command Line Tools）、`downloads/*.zip` 与 `*.hap` / `*.app` 仅存于本地，已由 `.gitignore` 严格忽略，不会提交进 Git。
+
+---
+
+## 三、4GB 内存 Linux CLI 开发、编译、签名与真机升级
+
+### 1. 首次环境搭建
+1. 从 [华为开发者联盟下载中心](https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos) 下载 **Command Line Tools for Linux (`x86_64`)** 压缩包，放入 `downloads/`。
+2. 初始化工具链与环境变量：
+   ```bash
+   make setup
+   ./scripts/setup-clt.sh --bashrc   # 可选：写入 ~/.bashrc 自动加载
+   ```
+3. 体检与检查：
+   ```bash
+   make check    # 体检内存、zram、JDK、Node、工具链与真机状态
+   make lint     # 运行 codelinter 静态检查
+   make build    # 低内存模式编译 debug 未签名 HAP
+   ```
+
+### 2. 常用命令速查 (`Makefile`)
 
 | 命令 | 说明 |
 | :--- | :--- |
 | `make check` | 全面体检系统内存、zram、Swap、运行时、CLT 工具链、HDC 与签名文件 |
 | `make setup [ZIP=路径]` | 解压安装 Command Line Tools，修复权限并同步工程 SDK 版本 |
-| `make udev` | 写入华为 USB 调试 `udev` 规则（需 `sudo`，仅 USB 连真机需要） |
-| `make lint` | 运行 `codelinter` 检查 ArkTS 源码规范 |
+| `make udev` | 写入华为 USB 调试 `udev` 规则（需 `sudo`，仅 USB 调试需要） |
+| `make lint` | 运行 `codelinter` 检查 ArkTS 源码规范（交付须零缺陷） |
 | `make build` | 4GB 低内存模式编译 `debug` 版未签名 `.hap` |
 | `make build-release` | 4GB 低内存模式编译 `release` 版未签名 `.hap` |
-| `make gen-csr` | 本地生成 ECC 密钥库 `.signing/debug.p12` 与 `.signing/debug.csr` |
+| `make build-app` | 4GB 低内存模式编译 `release` 版 `.hap` 与上架用 `.app` |
+| `make gen-csr` | 本地生成调试 ECC 密钥库 `.signing/debug.p12` 与 `.signing/debug.csr` |
+| `make gen-release-csr` | 本地生成上架发布密钥库 `.signing/release.p12` 与 `.signing/release.csr` |
 | `make udid` | 读取已连接鸿蒙真机的 64 位 UDID |
-| `make sign` | 使用 `hap-sign-tool.jar` 离线签名生成 `*-signed.hap` |
-| `make run` | 通过 USB 连接真机安装并启动 `EntryAbility` |
-| `make run-wifi ADDR=IP:PORT` | 通过 Wi-Fi 无线调试连接真机、安装并启动应用（免 `sudo`） |
-| `make log` | 过滤输出 `HarmonyDemo` 与应用包名相关的实时 `HiLog` |
+| `make sign` | 使用 `hap-sign-tool.jar` 离线调试签名生成 `entry-default-signed.hap` |
+| `make sign-release` | 使用 AGC 发布证书/Profile 签名 release `.hap` 与 `.app` |
+| `make run` | 通过 USB 真机 **`hdc install -r` 原地覆盖安装** 并启动 `EntryAbility` |
+| `make run-wifi ADDR=IP:PORT` | 通过 Wi-Fi 无线调试安装并启动应用（免 `sudo`） |
+| `make log` | 过滤查看真机 `CloudRead` / `com.ztt.CloudRead` 实时 `HiLog` |
 | `make clean` | 停止残留 `hvigor` 守护进程并清理构建缓存目录 |
 
----
+### 3. 4GB 物理内存优化机制
+- **运行时限额**（`scripts/env.sh`）：`NODE_OPTIONS="--max-old-space-size=1536"`、`HAP_SIGN_JVM_OPTS="-Xmx384m"`；优先使用 CLT 内置 Node 与 JRE。
+- **Hvigor 策略**（`app/hvigor/hvigor-config.json5`）：`daemon: false`、`parallel: false`、`incremental: true`、`hvigor.pool.maxSize: 2`、`ohos.arkCompile.maxSize: 1`、`enableMemoryCache: false`。
+- **实测峰值**：完整编译总耗时约 `12~15s`，单进程峰值 RSS 约 `586~631 MiB`，编译结束后内存立即归还。
+- **IDE 轻量化**（`.vscode/settings.json`）：仅推荐 `NailyZero.vscode-naily-ets`，`typescript.tsserver.maxTsServerMemory: 512`，排除 `.toolchain/`、`downloads/`、`oh_modules/`、`.hvigor/`、`build/` 监听。
 
-## 三、4GB 内存专项优化与避坑指南
-
-本机硬件配置为 `3.7 GiB RAM + 3.7G zram0 (zstd) + 3.7G /swap.img`，项目已默认实施以下四层内存控制：
-
-1. **运行时内存上限**（`scripts/env.sh`）：
-   - `NODE_OPTIONS="--max-old-space-size=1536"`（防止 Node/Hvigor 堆内存撑爆物理内存）
-   - `HAP_SIGN_JVM_OPTS="-Xmx384m"`（限制离线签名 JVM 内存）
-   - 优先使用 CLT 内置 `tool/node`（如 `v24.14.1`）与 `tool/jre`（Temurin 21），未内置时按 CLT 版本自动回退本机 JDK 17（`< 26.0`）或 JDK 21（`>= 26.0`）
-   - 适配 API 26+ 点分制版本规范：`targetSdkVersion` 使用 `"26.0.1"`（不带括号），同时保留 `compatibleSdkVersion: "5.0.0(12)"` 兼容鸿蒙 5/6/26 真机
-2. **Hvigor 构建省内存配置**（`app/hvigor/hvigor-config.json5`）：
-   - `execution.daemon: false`：编译结束立即退出后台常驻进程，归还 400–800 MB 内存
-   - `execution.parallel: false` + `execution.incremental: true`：关闭多任务并行，保留磁盘增量编译
-   - `hvigor.pool.maxSize: 2`、`ohos.arkCompile.maxSize: 1`：将最耗内存的 ArkTS 编译限制为单线程
-   - `hvigor.enableMemoryCache: false`、`hvigor.pool.cache.capacity: 0`：禁用构建内存缓存
-3. **Antigravity IDE 轻量配置**（`.vscode/settings.json` & `.vscode/extensions.json`）：
-   - 仅推荐安装社区轻量插件 **ArkTS Support**（`NailyZero.vscode-naily-ets`）
-   - `typescript.tsserver.maxTsServerMemory: 512` 限制语言服务内存上限
-   - 排除 `.toolchain/`、`downloads/`、`oh_modules/`、`.hvigor/`、`build/` 的文件监听和索引
-4. **日常操作建议**：
-   - 编译前运行 `make check`，若可用内存低于 `600 MiB`，建议先关闭占用较大的浏览器标签页
-   - 可选安装系统级防假死守护进程：`sudo apt install earlyoom`
+### 4. 真机连接、离线签名与覆盖升级红线
+1. **连接真机**：USB 开启开发者选项与 USB 调试并信任本机（首次需 `make udev`），或使用无线调试 `make run-wifi ADDR=192.168.x.x:xxxxx`。
+2. **离线签名**：`make udid` 获取真机 UDID -> `make gen-csr` -> 在 AppGallery Connect 为包名 **`com.ztt.CloudRead`** 申请调试证书（保存为 `.signing/debug.cer`）与 Profile（保存为 `.signing/debug.p7b`）-> `make sign`。
+3. **升级数据无损红线**：
+   > 真机更新版本**严禁执行 `hdc uninstall`**！请始终递增 `app/AppScope/app.json5` 的 `versionCode`、保持 `bundleName: "com.ztt.CloudRead"` 及存储键不变，使用 **`make run`（内部为 `hdc install -r`）** 原地覆盖安装以保留所有本地文档、阅读进度与 GitHub 仓库配置。
 
 ---
 
-## 四、真机调试与离线签名流程
+## 四、开发维护与版本记录约定
 
-### 1. 连接真机（二选一）
-- **方案 A：Wi-Fi 无线调试（推荐，无需 `sudo`）**
-  1. 手机打开 **设置 -> 关于手机**，连续点击版本号 7 次开启开发者模式
-  2. 进入 **系统与更新 -> 开发人员选项**，开启 **无线调试**，查看 `IP:端口`
-  3. 保持手机与电脑同一局域网，执行：`make run-wifi ADDR=192.168.x.x:xxxxx`（或先 `make udid` 前先运行 `hdc tconn <IP>:<Port>`）
-- **方案 B：USB 数据线调试**
-  1. 首次使用运行 `make udev`（写入 `/etc/udev/rules.d/99-harmonyos.rules` 并加入 `plugdev` 组）
-  2. 手机开启 **USB 调试** 后插线并点击“信任此计算机”
+本项目通过根目录 [AGENTS.md](AGENTS.md) 固化以下协作规范（后续每次迭代/修复自动执行）：
 
-### 2. AGC 调试证书与离线签名闭环
-HarmonyOS 5/6 真机强制校验签名，但密码与证书无需写入工程源码：
-1. **获取真机 UDID**：`make udid`（无线调试时先 `source scripts/env.sh && hdc tconn <IP>:<Port>`）
-2. **本地生成密钥库与 CSR**：`make gen-csr`（生成 `.signing/debug.p12`、`.signing/debug.csr` 与 `.signing/.signing.env`）
-3. **AGC 网页申请文件**：登录 [AppGallery Connect](https://developer.huawei.com/consumer/cn/service/josp/agc/index.html)：
-   - **证书管理**：上传 `.signing/debug.csr` 申请**调试证书**，下载保存为 `.signing/debug.cer`
-   - **设备管理**：添加第 1 步获取的 64 位真机 UDID
-   - **HAP Provision Profile**：申请调试 Profile（关联上述证书、设备与包名 `com.example.harmonyapp`），下载保存为 `.signing/debug.p7b`
-4. **离线签名与真机运行**：
-   ```bash
-   make sign
-   make run        # USB 模式
-   # 或
-   make run-wifi ADDR=192.168.x.x:xxxxx
-   make log        # 查看 EntryAbility 实时日志
-   ```
+1. **同步更新 README**：每次功能新增、缺陷修复或版本变更完成后，必须在下方「版本更新日志（Changelog）」**顶部**追加对应条目（版本号、`versionCode`、改动摘要与关键验证结果）。
+2. **规范 Git 管理**：
+   - 使用 Conventional Commits（`feat:` / `fix:` / `docs:` / `refactor:` / `chore:`）提交变更；
+   - 提交前核查 `git status` 与暂存列表，严禁将 `.signing/`、`*.p12`、`*.cer`、`*.p7b`、`*.csr`、`*.env`、`.toolchain/`、`*.hap`、`*.app` 纳入版本库；
+   - 每次 `versionCode` / `versionName` 递增发版时创建对应附注 Git Tag（如 `v1.4.0`）。
+
+---
+
+## 五、版本更新日志（Changelog）
+
+> 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.4.0` (`versionCode: 1000008`) — 多格式技术阅读全能包
+- **统一格式模型与工具单源**：在 `Models.ets` 新增 `DocFileFormat`、`RepoIndexMode`、`PdfBookmarkItem` 及向后兼容可选字段 `fileFormat?` / `indexMode?`；新建 `FileFormatUtil.ets` 统一维护后缀识别、仓库索引过滤、38 种语言高亮映射、标题提取、格式图标/角标与系统分享 UTD 映射。
+- **独立 SVG 矢量图阅读**：`reader.js` / `reader.css` 新增 `DOMParser` 安全清洗（剥离脚本 / `on*` / 外链）、双指无损缩放（`0.2x~12x`）、单指平移、双击复位、4 种画布底色（透明棋盘格 / 纯白 / 深灰 / 纯黑）、XML 源码高亮复制及离屏 Canvas 导出/分享高清 PNG（单边上限 `3072px`）。
+- **原生 PDF 阅读 (`@kit.PDFKit`)**：新建 `PdfReaderPage.ets`（严格限定 `@since 5.0.0(12)` 兼容接口），支持加密 PDF 密码解锁、书签目录与滑块/页码跳页（独立节点拆绑 `bindSheet`）、文内关键词搜索跳转、适应宽度/整页、单/双页、连续滚动、横竖屏与常亮、底部悬浮页码胶囊、系统分享与另存。
+- **代码 / JSON / TXT / CSV / HTML 离线渲染**：
+  - 代码/配置/JSON：复用 `highlight.min.js`，独立行号栏、自动换行、代码大纲跳转；合法 `.json` 支持「原源码 / 格式化 / 可折叠树」切换。
+  - 纯文本/日志：支持「长文排版 / 等宽行号」、章节识别与离线 TTS 朗读。
+  - CSV/TSV 表格：RFC-4180 解析、冻结表头、横向滚动、点击列头智能排序、实时行筛选及每批 `500` 行按需加载。
+  - 离线 HTML：禁用脚本安全清洗，支持「阅读排版 / 保留原样式」、本地相对配图、目录/统计与离线 TTS 朗读。
+- **全链路打通**：`ImportService.ets` 新增 `importSupportedFiles()`（5 组 `DocumentViewPicker` 筛选器），ZIP 整包默认全格式索引，`importExternalUri` 支持按 MIME 补后缀且不对 PDF 读文本；`StorageService.ets` 全文检索跳过 PDF 正文扫描、`saveLocalDocText` 禁止覆写 PDF；`GitHubSyncService.ets` / `RepoFormSheet.ets` 支持 `indexMode`（默认「文档与图纸」，可选「含源代码与配置」）；`ExportService.ets` 扩展通用原文件分享/另存与 PNG 导出；书架与仓库详情页补齐格式角标、图标与多格式筛选条；`module.json5` 新增 PDF / SVG / HTML / CSV / TSV / XML / JSON / source-code 的 `FileOpen` 与 `viewData/sendData` 技能。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`11.65s`，峰值 RSS `615.7 MiB`）；`make sign` 成功，签名包 **`4,967,215` B (`4.8 MB`)**（较 `v1.3.0` 增量 `+268.0 KB`，含 Debug `sourceMaps.map` `+59.2 KB`）；`hdc install -r` 原地覆盖安装成功，`bm dump` 确认 `1000008 / 1.4.0` 及全部新 `FileOpen` 技能已注册。
+
+### `v1.3.0` (`versionCode: 1000007`) — 陀螺仪自动旋转与横竖屏排版适配
+- **三档屏幕旋转模式（默认「陀螺仪自动」）**：新增 `OrientationModeSetting`（`'sensor' | 'system' | 'portrait'`），`module.json5` 配置 `"orientation": "auto_rotation"`；支持在「设置页 -> 屏幕旋转模式」与「阅读页 -> 排版 -> 屏幕旋转」双入口切换（分别映射 `AUTO_ROTATION` / `AUTO_ROTATION_UNSPECIFIED` / `PORTRAIT`）。
+- **横屏挖孔避让与阅读排版**：`EntryAbility.ets` 监听 `TYPE_CUTOUT` 左右安全区与 `windowSizeChange`；`reader.css` / `reader.js` 限宽居中版心（`740px` + 动态左右安全区）、横屏图片限高 `78vh`，并在旋转重排后自动恢复阅读滚动比例。
+- **全局响应式适配**：主列表 `760 vp`、设置 `720 vp`、表单 `680 vp` 居中限宽；横屏半模态切换 `SheetSize.LARGE` 并支持滚动；书架横屏合并搜索与操作按钮为紧凑单行；悬浮朗读条居中限宽 `460 vp`。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`12.78s`，峰值 RSS `631.1 MiB`）；`make sign` 成功，签名包 `4,692,786` B（`4.5 MB`）。
+
+### `v1.2.1` (`versionCode: 1000006`) — 离线朗读音量通道修复与上架准备
+- **修复离线朗读不受音量键控制**：将 `TtsService.ets` 的 `soundChannel` 从 `3`（`STREAM_USAGE_VOICE_ASSISTANT`）改为 **`1`**（`STREAM_USAGE_MUSIC`），`volume` 设为 `1`，使朗读直接跟随手机侧边媒体音量键调节。
+- **Release 上架发布脚手架**：补充 `build-release` / `build-app` / `gen-release-csr` / `sign-release` 脚本及 `release/v1.2.1/` 清单、素材、隐私政策与校验文件，并初始化 Git 仓库。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`9.22s`，峰值 RSS `599.7 MiB`）；真机 `hdc install -r` 安装并拉起成功，`bm dump` 确认 `1000006 / 1.2.1`，`hilog` 确认设备 `.md` UTD 为 `general.markdown`。
+
+### `v1.2.0` (`versionCode: 1000005`) — 顶栏配色修复、新建文档与离线朗读
+- **修复浅色模式左上角标题发白**：将 `Index.ets` / `RepoDetailPage.ets` 的 `IMMERSIVE_GRADIENT_BLUR` 调整为 `GRADIENT_BLUR`，并在所有导航页显式绑定 `originalStyle` / `scrollEffectStyle` 语义前景色（`$r('sys.color.font_primary')` / `$r('sys.color.icon_primary')`）。
+- **补齐文件管理「用其他应用打开 `.md`」**：`module.json5` 新增 `linkFeature: "FileOpen"`，覆盖 `general.markdown` / `general.plain-text` / `general.text` / `text/markdown` / `text/plain`；`EntryAbility.ets` 兼容 `want.uri` 与 `ability.params.stream`。
+- **新建本地 `.md` 与快捷语法栏**：书架顶部新增「新建 .md」按钮与 `+` 菜单首项入口（空白 / 待办 / 技术模板）；编辑态增加横向语法插入栏（`H1`/`H2`/加粗/斜体/代码/代码块/待办/引用/表格/分割线/日期）。
+- **系统离线语音朗读**：新建 `TtsService.ets` 封装 `@kit.CoreSpeechKit`（基于 API `4.1.0(11)` `speak`/`stop` 分段控制，支持暂停/续播、上下句、`0.75x~2.0x` 倍速与底部悬浮毛玻璃播放条）。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`13.20s`，峰值 RSS `629.0 MiB`）；真机 `hdc install -r` 成功，`bm dump` 确认 `1000005 / 1.2.0`。
+
+### `v1.1.0` (`versionCode: 1000004`) — 目录修复与轻量化功能拓展
+- **修复右上角「目录」按钮闪退无响应**：定位同节点链式绑定两个 `.bindSheet()` 导致状态覆盖冲销，拆绑至独立 `Stack`（目录）与 `Column`（排版）节点并做互斥开关；改用排版后 DOM 提取纯净标题并新增 `crGetTocState()`；修复目录 `ForEach` Key；编辑态以 `Visibility.None` 保活 `Web`。
+- **跨文档全文检索**：扫描全部本地与 GitHub 文档生成摘要卡片，点击直达阅读页并自动高亮定位。
+- **阅读体验套件**：字数/字符数/阅读时长统计、当前章节高亮、保持屏幕常亮开关、滚动 `>= 10%` 悬浮 `XX% ↑` 回顶按钮。
+- **Markdown 进阶渲染**：扩展 YAML Frontmatter 卡片、GitHub Alerts（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`）、XSS 安全 `<details>/<summary>` 折叠块、脚注 `[^1]` 与 `@media print`。
+- **离线导出 PDF & 系统分享**：新建 `ExportService.ets` 接入 `WebviewController.createPdf`、`DocumentViewPicker.save` 与 `@kit.ShareKit`。
+- **外部 `.md` 直接打开 & 图标去重瘦身**：配置 `viewData` 外部打开能力；移除重复 `entry/.../media/startIcon.png`（净减 `~299 KB`，签名包从 `4.6 MB` 降至 `4.4 MB`）。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`12.57s`，峰值 RSS `627.7 MiB`）；真机 `hdc install -r` 安装并拉起成功。
+
+### `v1.0.3` (`versionCode: 1000003`) — 正式更名为「MD云阅读」
+- 将 `AppScope` 与 `entry` 的 `string.json`、`SettingsTab.ets`、`index.html`、`StorageService.ets` 中用户可见名称统一由 `CloudRead` 改为 **MD云阅读**。
+- 严格保留 `bundleName: "com.ztt.CloudRead"` 与全部沙箱/首选项键位不变，确保签名与升级数据无损。
+
+### `v1.0.2` (`versionCode: 1000002`) — 应用图标与冷启动闪屏规范化
+- 生成 `1024×1024` 8-bit RGB 全出血无外框鸿蒙青蓝渐变主图标（`assets/cloudread_icon_1024.png` 与 `app_icon.png`）。
+- 生成 `192×192` RGBA 4× 超采样超椭圆冷启动闪屏图标 `start_window_icon.png`（符合 `<= 256×256` 规范）。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`9.59s`，峰值 RSS `586.8 MiB`）；真机 `hdc install -r` 安装并拉起成功。
+
+### `v1.0.1` (`versionCode: 1000001`) — 沉浸式安全区、悬浮毛玻璃胶囊与升级保数据加固
+- **顶部状态栏避让与渐变模糊**：联动 `setWindowSystemBarProperties` 与浅/深色切换；`titleBar` 启用 `avoidLayoutSafeArea: true`（阅读页加 `enableComponentSafeArea: true`）及渐变模糊。
+- **底部原生悬浮毛玻璃胶囊**：`compatibleSdkVersion` 升级至 **`6.1.0(23)`**；`HdsTabs` 开启 `barOverlap(true)`、`barBackgroundBlurStyle(BlurStyle.COMPONENT_THICK)`、`barFloatingStyle`（`IMMERSIVE` + `EXQUISITE`）并绑定三个 Tab 的 `Scroller`；列表末尾补齐胶囊避让留白。
+- **升级数据无损保留**：`StorageService.ets` 引入 `schema_version = 1`、磁盘备份镜像 `cloudread_index_backup.json` 与 `normalizeDoc`/`normalizeRepo`/`normalizeSettings` 前向兼容补全，防止覆盖升级或新增字段导致配置丢失。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`12.89s`，峰值 RSS `623.2 MiB`）；真机 `hdc install -r` 安装并拉起成功。
+
+### `v1.0.0` (`versionCode: 1000000`) — 4GB 内存开发环境与 M1 首个可用版
+- **开发环境**：完成 4GB RAM Linux CLI 工具链（CLT `26.0.1.450`、低内存 `hvigor-config.json5`、`env.sh`、`build.sh`、`sign.sh`、`deploy.sh`、`Makefile`、USB udev 与离线调试签名闭环）。
+- **M1 核心功能**：搭建 HarmonyOS Stage + `@kit.UIDesignKit` 三 Tab 主框架（书架 / GitHub / 设置）；集成离线 ArkWeb Markdown 引擎（`markdown-it`、`highlight.js`、`KaTeX`、`Mermaid`、文内搜索、图片缩放与相对路径资源拦截）；支持本地 `.md` 与 `.zip` 文档包导入、轻量本地修订、GitHub 公开/私有仓库同步（`AssetStoreKit` PAT 加密托管、国内镜像前缀、分支/子目录、ETag/SHA 增量检测）及浅色/深色/护眼纸感主题。
