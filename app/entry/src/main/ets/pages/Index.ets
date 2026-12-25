@@ -72,13 +72,18 @@ struct Index {
     }
   }
 
+  private switchTab(index: number): void {
+    this.currentTab = index;
+    this.tabsController.changeIndex(index);
+  }
+
   onExternalAddRepoTrigger(): void {
     if (this.openAddRepoSeq > this.lastHandledAddRepoSeq) {
       this.lastHandledAddRepoSeq = this.openAddRepoSeq;
       const url: string = AppStorage.get<string>('pendingPrefillRepoUrl') ?? '';
       AppStorage.setOrCreate('pendingPrefillRepoUrl', '');
       this.prefillRepoUrl = url;
-      this.currentTab = 1;
+      this.switchTab(1);
       this.showAddWebDavSheet = false;
       this.showAddRepoSheet = true;
     }
@@ -169,13 +174,13 @@ struct Index {
         ]
       });
       if (res.index === 0) {
-        this.currentTab = 0;
+        this.switchTab(0);
         const prevSeq: number = AppStorage.get<number>('openNewDocSeq') ?? 0;
         AppStorage.setOrCreate('openNewDocSeq', prevSeq + 1);
         return;
       }
       if (res.index === 3) {
-        this.currentTab = 0;
+        this.switchTab(0);
         const prevSeq: number = AppStorage.get<number>('openWebClipSeq') ?? 0;
         AppStorage.setOrCreate('openWebClipSeq', prevSeq + 1);
         return;
@@ -394,6 +399,7 @@ struct Index {
     }
     .mode(NavigationMode.Stack)
     .titleMode(HdsNavigationTitleMode.MINI)
+    .hideBackButton(true)
     .navDestination(this.pageMap)
     .bindToScrollable(this.getActiveScrollers())
     .titleBar({

@@ -386,7 +386,7 @@ export struct SettingsTab {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('版本 1.8.0 · 锁屏后台朗读、应用隐私锁、智能剪贴板与桌面卡片')
+          Text('版本 1.8.1 · 书架云端文件夹视图、后台朗读、应用锁、智能剪贴板与桌面卡片')
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }

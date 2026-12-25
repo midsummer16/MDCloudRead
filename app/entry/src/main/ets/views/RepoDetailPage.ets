@@ -264,7 +264,9 @@ export struct RepoDetailPage {
                       .borderRadius(5)
                   }
                   .width('100%')
-                  Text(`${doc.relativePath} · ${formatBytes(doc.fileSize)}`)
+                  Text(doc.scrollProgress > 0.01
+                    ? `${doc.relativePath} · ${formatBytes(doc.fileSize)} · 已读 ${Math.round(doc.scrollProgress * 100)}%`
+                    : `${doc.relativePath} · ${formatBytes(doc.fileSize)}`)
                     .fontSize(12)
                     .fontColor($r('sys.color.font_tertiary'))
                     .maxLines(1)
@@ -272,6 +274,18 @@ export struct RepoDetailPage {
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
+
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph(doc.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
+                    .fontSize(18)
+                    .fontColor([doc.isFavorite ? $r('sys.color.warning') : $r('sys.color.icon_secondary')])
+                }
+                .width(32)
+                .height(32)
+                .backgroundColor(Color.Transparent)
+                .onClick(() => {
+                  StorageService.getInstance().toggleFavorite(doc.id);
+                })
 
                 SymbolGlyph($r('sys.symbol.chevron_right'))
                   .fontSize(16)
@@ -286,7 +300,7 @@ export struct RepoDetailPage {
                 this.openDoc(doc);
               })
             }
-          }, (doc: DocItem) => `${doc.id}_${doc.updatedAt}`)
+          }, (doc: DocItem) => `${doc.id}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
         } else {
           ForEach(this.getTreeNodes(), (node: RepoTreeNode) => {
             ListItem() {
@@ -315,7 +329,11 @@ export struct RepoDetailPage {
                     }
                   }
                   .width('100%')
-                  Text(node.isDir ? `${node.childCount} 份文档` : `${node.name} · ${formatBytes(node.doc ? node.doc.fileSize : 0)}`)
+                  Text(node.isDir
+                    ? `${node.childCount} 份文档`
+                    : (node.doc && node.doc.scrollProgress > 0.01
+                      ? `${node.name} · ${formatBytes(node.doc.fileSize)} · 已读 ${Math.round(node.doc.scrollProgress * 100)}%`
+                      : `${node.name} · ${formatBytes(node.doc ? node.doc.fileSize : 0)}`))
                     .fontSize(12)
                     .fontColor($r('sys.color.font_tertiary'))
                     .maxLines(1)
@@ -323,6 +341,22 @@ export struct RepoDetailPage {
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
+
+                if (!node.isDir && node.doc) {
+                  Button({ type: ButtonType.Circle }) {
+                    SymbolGlyph(node.doc.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
+                      .fontSize(18)
+                      .fontColor([node.doc.isFavorite ? $r('sys.color.warning') : $r('sys.color.icon_secondary')])
+                  }
+                  .width(32)
+                  .height(32)
+                  .backgroundColor(Color.Transparent)
+                  .onClick(() => {
+                    if (node.doc) {
+                      StorageService.getInstance().toggleFavorite(node.doc.id);
+                    }
+                  })
+                }
 
                 SymbolGlyph($r('sys.symbol.chevron_right'))
                   .fontSize(16)
@@ -341,7 +375,7 @@ export struct RepoDetailPage {
                 }
               })
             }
-          }, (node: RepoTreeNode) => `${node.path}_${node.isDir}_${node.childCount}`)
+          }, (node: RepoTreeNode) => `${node.path}_${node.isDir}_${node.childCount}_${node.doc ? node.doc.isFavorite : false}_${node.doc ? Math.round(node.doc.scrollProgress * 100) : 0}`)
         }
 
         ListItem() {

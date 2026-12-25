@@ -276,6 +276,16 @@ body {
   line-height: 1.55;
 }
 
+/* Override generic .code-wrap pre padding and compounded code font shrink so line numbers align. */
+.code-wrap .cr-code-pre {
+  padding: 0 14px;
+}
+
+.code-wrap .cr-code-pre code.hljs {
+  font-size: 1em;
+  line-height: 1.55;
+}
+
 .table-wrap {
   width: 100%;
   overflow-x: auto;

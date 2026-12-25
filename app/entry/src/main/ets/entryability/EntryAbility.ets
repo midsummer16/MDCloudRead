@@ -115,6 +115,7 @@ export default class EntryAbility extends UIAbility {
       return true;
     }
     if (quickAction === 'new_doc') {
+      AppStorage.setOrCreate('pendingNewDoc', true);
       const prevSeq: number = AppStorage.get<number>('openNewDocSeq') ?? 0;
       AppStorage.setOrCreate('openNewDocSeq', prevSeq + 1);
       return true;

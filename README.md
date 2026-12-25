@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.8.0` (`versionCode: 1000012`)** |
+| 当前版本 | **`v1.8.1` (`versionCode: 1000013`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.4 MB`**（`5,651,924` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.4 MB`**（`5,677,663` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -155,6 +155,16 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.8.1` (`versionCode: 1000013`) — 书架同步资料按文件夹展示与真机排版修复
+- **书架云端同步文件夹视图**：`BookshelfTab.ets` 在 `全部` 与 `云端` 默认未筛选/未搜索状态下，将每个有文档的 Git 仓库与 WebDAV 源聚合展示为单个文件夹卡片（平台角标、文档总数、子目录数、同步时间与未读更新红点），点击直达 `RepoDetailPage` 按目录树浏览；搜索、格式筛选或标签/分组筛选时仍可直达全部匹配文件。`RepoDetailPage.ets` 列表项补充阅读进度与收藏星标按钮。
+- **真机发现的问题修复**：
+  - `Index.ets` 为根 `HdsNavigation` 增加 `.hideBackButton(true)`，移除 3 个主 Tab 左上角多余的 `<` 返回箭头；
+  - `Index.ets` 新增 `switchTab(index)` 同步调用 `tabsController.changeIndex(index)`，修复 `PasteButton` / 菜单编程式切换 Tab 时标题高亮与视口内容不同步的问题；
+  - `BookshelfTab.ets` 为横向筛选 `Scroll()` 增加 `.align(Alignment.Start)`，修复 `+ 分组` 单个芯片居中显示；
+  - `reader.css` 覆写 `.code-wrap .cr-code-pre` 的内边距与字号，修复 Markdown 代码块左侧行号与代码行垂直错位；
+  - `EntryAbility.ets` + `BookshelfTab.ets` 补充 `pendingNewDoc` 标记，修复桌面卡片冷启动点击「+ 新建」时被 `aboutToAppear()` 忽略的边界情况。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`11.11s`，总耗时 `0:13.37`，峰值 RSS `703.8 MiB`）；`make sign` 成功，签名包 **`5,677,663` B (`5.4 MB`)**；真机 `8AZUT26815010264` 原地覆盖安装 `hdc install -r` 成功（`bm dump` 确认 `1000013 / 1.8.1`），实拍截图确认书架文件夹卡片、去返回箭头、`+ 分组` 靠左及代码块行号对齐全部正常，零 `CloudRead` JS/ArkTS 报错。
 
 ### `v1.8.0` (`versionCode: 1000012`) — 锁屏后台朗读、生物识别应用锁、智能剪贴板与桌面服务卡片
 - **离线 TTS 后台长时播放与锁屏播控（`@kit.AVSessionKit` + `@kit.BackgroundTasksKit`）**：新建 `TtsSessionManager.ets`，`module.json5` 新增 `ohos.permission.KEEP_BACKGROUND_RUNNING` 与 `EntryAbility` `backgroundModes: ["audioPlayback"]`；联动 `TtsService.ets` 与 `ReaderPage.ets`，实现锁屏/通知栏标题同步、播放/暂停/停止/上下句回调及播完/退出自动释放资源。

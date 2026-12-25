@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, ShelfFolder, WebDavConfig } from '../models/Models';
+import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, RepoNavParam, ShelfFolder, WebDavConfig } from '../models/Models';
 import { classifyClipboardText, ClipboardIntent } from '../services/ClipboardUtil';
 import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
@@ -14,6 +14,17 @@ type FilterKind = 'all' | 'local' | 'cloud' | 'recent' | 'favorite';
 type FormatFilterKind = 'all' | 'md' | 'svg' | 'pdf' | 'codetext' | 'tableweb';
 
 type NewDocTemplate = 'blank' | 'todo' | 'tech';
+
+interface CloudFolderCardItem {
+  id: string;
+  kind: 'github' | 'webdav';
+  name: string;
+  providerLabel: string;
+  docCount: number;
+  subDirCount: number;
+  lastSyncAt: number;
+  hasUnreadUpdate: boolean;
+}
 
 @Component
 export struct BookshelfTab {
@@ -33,6 +44,7 @@ export struct BookshelfTab {
   @StorageProp('hasClipboardData') hasClipboardData: boolean = false;
 
   @State docs: Array<DocItem> = [];
+  @State cloudFolders: Array<CloudFolderCardItem> = [];
   @State fullTextHits: Array<FullTextSearchHit> = [];
   @State filterKind: FilterKind = 'all';
   @State formatFilter: FormatFilterKind = 'all';
@@ -57,11 +69,18 @@ export struct BookshelfTab {
     this.lastHandledNewDocSeq = this.openNewDocSeq;
     this.lastHandledClipSeq = this.openWebClipSeq;
     this.reloadDocs();
+    if (AppStorage.get<boolean>('pendingNewDoc') ?? false) {
+      AppStorage.setOrCreate('pendingNewDoc', false);
+      setTimeout(() => {
+        this.openNewDocSheet();
+      }, 100);
+    }
   }
 
   onExternalNewDocTrigger(): void {
     if (this.openNewDocSeq > this.lastHandledNewDocSeq) {
       this.lastHandledNewDocSeq = this.openNewDocSeq;
+      AppStorage.setOrCreate('pendingNewDoc', false);
       this.openNewDocSheet();
     }
   }
@@ -168,6 +187,64 @@ export struct BookshelfTab {
     }
   }
 
+  private countTopSubDirs(docs: Array<DocItem>): number {
+    const dirSet: Set<string> = new Set<string>();
+    for (let i = 0; i < docs.length; i++) {
+      const slashIdx: number = docs[i].relativePath.indexOf('/');
+      if (slashIdx > 0) {
+        dirSet.add(docs[i].relativePath.slice(0, slashIdx));
+      }
+    }
+    return dirSet.size;
+  }
+
+  private buildCloudFolderCards(storage: StorageService): Array<CloudFolderCardItem> {
+    const cards: Array<CloudFolderCardItem> = [];
+    const repos: Array<RepoConfig> = storage.getRepos();
+    for (let i = 0; i < repos.length; i++) {
+      const r: RepoConfig = repos[i];
+      const rDocs: Array<DocItem> = storage.getRepoDocs(r.id);
+      if (rDocs.length > 0) {
+        cards.push({
+          id: r.id,
+          kind: 'github',
+          name: r.name,
+          providerLabel: GitHubSyncService.getProviderLabel(r.provider),
+          docCount: rDocs.length,
+          subDirCount: this.countTopSubDirs(rDocs),
+          lastSyncAt: r.lastSyncAt,
+          hasUnreadUpdate: r.hasUnreadUpdate
+        });
+      }
+    }
+    const davs: Array<WebDavConfig> = storage.getWebDavConfigs();
+    for (let i = 0; i < davs.length; i++) {
+      const w: WebDavConfig = davs[i];
+      const wDocs: Array<DocItem> = storage.getWebDavDocs(w.id);
+      if (wDocs.length > 0) {
+        cards.push({
+          id: w.id,
+          kind: 'webdav',
+          name: w.name,
+          providerLabel: 'WebDAV',
+          docCount: wDocs.length,
+          subDirCount: this.countTopSubDirs(wDocs),
+          lastSyncAt: w.lastSyncAt,
+          hasUnreadUpdate: w.hasUnreadUpdate
+        });
+      }
+    }
+    cards.sort((a: CloudFolderCardItem, b: CloudFolderCardItem) => b.lastSyncAt - a.lastSyncAt);
+    return cards;
+  }
+
+  private openCloudFolder(folder: CloudFolderCardItem): void {
+    const param: RepoNavParam = folder.kind === 'webdav'
+      ? { webdavId: folder.id }
+      : { repoId: folder.id };
+    this.navPathStack.pushPathByName('RepoDetailPage', param);
+  }
+
   reloadDocs(): void {
     const storage: StorageService = StorageService.getInstance();
     this.folders = storage.getFolders();
@@ -232,7 +309,21 @@ export struct BookshelfTab {
         d.title.toLowerCase().includes(kw) || d.relativePath.toLowerCase().includes(kw)
       );
     }
-    this.docs = list;
+    const groupCloudAsFolders: boolean =
+      (this.filterKind === 'all' || this.filterKind === 'cloud') &&
+      this.formatFilter === 'all' &&
+      this.selectedFolderId.length === 0 &&
+      this.selectedTag.length === 0 &&
+      trimmedKw.length === 0;
+    if (groupCloudAsFolders) {
+      this.cloudFolders = this.buildCloudFolderCards(storage);
+      this.docs = this.filterKind === 'cloud'
+        ? []
+        : list.filter((d: DocItem) => d.sourceType === 'local' || d.sourceType === 'builtin');
+    } else {
+      this.cloudFolders = [];
+      this.docs = list;
+    }
   }
 
   async importMarkdown(): Promise<void> {
@@ -733,6 +824,7 @@ export struct BookshelfTab {
               this.filterChip('收藏', 'favorite')
             }
           }
+          .align(Alignment.Start)
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
           .width('100%')
@@ -748,6 +840,7 @@ export struct BookshelfTab {
                 this.formatFilterChip('表格网页', 'tableweb')
               }
             }
+            .align(Alignment.Start)
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
             .width('100%')
@@ -797,6 +890,7 @@ export struct BookshelfTab {
               }, (tag: string) => tag)
             }
           }
+          .align(Alignment.Start)
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
           .width('100%')
@@ -951,7 +1045,7 @@ export struct BookshelfTab {
             }
           }, (hit: FullTextSearchHit) => `${hit.doc.id}_${hit.matchCount}_${hit.snippet.length}`)
         }
-      } else if (this.docs.length === 0) {
+      } else if (this.docs.length === 0 && this.cloudFolders.length === 0) {
         ListItem() {
           Column({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.book_pages'))
@@ -961,7 +1055,7 @@ export struct BookshelfTab {
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text('点击上方按钮导入 .md / .svg / .pdf / 代码 / CSV / HTML 或 .zip 包，或前往「GitHub」拉取仓库')
+            Text('点击上方按钮导入 .md / .svg / .pdf / 代码 / CSV / HTML 或 .zip 包，或前往「云同步」拉取仓库')
               .fontSize(13)
               .fontColor($r('sys.color.font_tertiary'))
               .textAlign(TextAlign.Center)
@@ -972,6 +1066,85 @@ export struct BookshelfTab {
           .alignItems(HorizontalAlign.Center)
         }
       } else {
+        ForEach(this.cloudFolders, (folder: CloudFolderCardItem) => {
+          ListItem() {
+            Row({ space: 12 }) {
+              if (folder.hasUnreadUpdate) {
+                Badge({ value: '', style: { badgeSize: 8, badgeColor: $r('sys.color.warning') } }) {
+                  Stack() {
+                    SymbolGlyph($r('sys.symbol.folder_fill'))
+                      .fontSize(22)
+                      .fontColor([$r('sys.color.brand')])
+                  }
+                  .width(42)
+                  .height(42)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .borderRadius(12)
+                }
+              } else {
+                Stack() {
+                  SymbolGlyph($r('sys.symbol.folder_fill'))
+                    .fontSize(22)
+                    .fontColor([$r('sys.color.brand')])
+                }
+                .width(42)
+                .height(42)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .borderRadius(12)
+              }
+
+              Column({ space: 4 }) {
+                Text(folder.name)
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                Row({ space: 6 }) {
+                  Text(folder.providerLabel)
+                    .fontSize(10)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.brand'))
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+                    .borderRadius(5)
+
+                  Text(`${folder.docCount} 份文档`)
+                    .fontSize(12)
+                    .fontColor($r('sys.color.font_secondary'))
+
+                  if (folder.subDirCount > 0) {
+                    Text(`${folder.subDirCount} 个子目录`)
+                      .fontSize(12)
+                      .fontColor($r('sys.color.font_tertiary'))
+                  }
+
+                  if (folder.lastSyncAt > 0) {
+                    Text(formatRelativeTime(folder.lastSyncAt))
+                      .fontSize(12)
+                      .fontColor($r('sys.color.font_tertiary'))
+                  }
+                }
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(16)
+                .fontColor([$r('sys.color.icon_secondary')])
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: 760 })
+            .padding(14)
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(20)
+            .onClick(() => {
+              this.openCloudFolder(folder);
+            })
+          }
+        }, (folder: CloudFolderCardItem) => `${folder.kind}_${folder.id}_${folder.docCount}_${folder.subDirCount}_${folder.hasUnreadUpdate}_${folder.lastSyncAt}`)
+
         ForEach(this.docs, (doc: DocItem) => {
           ListItem() {
             Row({ space: 12 }) {
