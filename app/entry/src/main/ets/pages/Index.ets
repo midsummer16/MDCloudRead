@@ -205,8 +205,13 @@ struct Index {
       const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
       if (res.index === 0) {
         const added: Array<DocItem> = await ImportService.importSupportedFiles(hostCtx);
-        if (added.length > 0) {
+        const failedCount: number = ImportService.lastImportFailedCount;
+        if (added.length > 0 && failedCount > 0) {
+          showToastMsg(uiCtx, Lf('已导入 {0} 份文档（{1} 份失败）', [String(added.length), String(failedCount)], this.appLang));
+        } else if (added.length > 0) {
           showToastMsg(uiCtx, Lf('已导入 {0} 份文档', [String(added.length)], this.appLang));
+        } else if (failedCount > 0) {
+          showToastMsg(uiCtx, L('文件导入失败，请检查文件权限或格式', this.appLang));
         }
       } else if (res.index === 1) {
         const added: Array<DocItem> = await ImportService.importZipPackage(hostCtx);

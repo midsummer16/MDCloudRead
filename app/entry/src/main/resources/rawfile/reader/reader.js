@@ -900,7 +900,11 @@
       var mark = marks[i];
       var parent = mark.parentNode;
       if (!parent) continue;
-      parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+      var frag = document.createDocumentFragment();
+      while (mark.firstChild) {
+        frag.appendChild(mark.firstChild);
+      }
+      parent.replaceChild(frag, mark);
       parent.normalize();
     }
     searchHits = [];
@@ -2424,6 +2428,15 @@
       headingId: headingId || '',
       excerpt: excerpt
     });
+  };
+
+  window.crGetHeadingRatio = function (headingId) {
+    if (!headingId) return -1;
+    var el = document.getElementById(headingId);
+    if (!el) return -1;
+    var maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    var absTop = el.getBoundingClientRect().top + window.scrollY;
+    return Math.max(0, Math.min(1, absTop / maxScroll));
   };
 
   function applyPanguSpacing(container) {

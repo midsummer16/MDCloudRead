@@ -247,9 +247,12 @@ export class TtsService {
       this.lastError = L('当前文档没有可朗读的正文文本');
       return false;
     }
+    const myToken: number = ++this.speakToken;
     try {
       const eng: textToSpeech.TextToSpeechEngine = await this.ensureEngine();
-      this.speakToken += 1;
+      if (this.speakToken !== myToken) {
+        return false;
+      }
       try {
         eng.stop();
       } catch {
@@ -322,11 +325,23 @@ export class TtsService {
   }
 
   async resume(): Promise<void> {
-    if (this.chunks.length === 0) {
+    if (this.chunks.length === 0 || this.isPlaying) {
       return;
     }
+    const myToken: number = ++this.speakToken;
+    this.activeRequestId = '';
     try {
+      if (this.engine) {
+        try {
+          this.engine.stop();
+        } catch {
+          // ignore stop failure
+        }
+      }
       await this.ensureEngine();
+      if (this.speakToken !== myToken || this.chunks.length === 0) {
+        return;
+      }
       this.isPlaying = true;
       this.isPaused = false;
       this.notifyStatus();

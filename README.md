@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.9.6` (`versionCode: 1000024`)** |
+| 当前版本 | **`v1.9.7` (`versionCode: 1000025`)** |
 | 适用设备 | HarmonyOS 手机（浅/深色自适应，横竖屏与陀螺仪旋转） |
-| 安装包体 | 约 **`6.10 MB`**（`6,394,714` 字节，全离线渲染引擎） |
+| 安装包体 | 约 **`6.12 MB`**（`6,412,368` 字节，全离线渲染引擎） |
 
 ---
 
@@ -46,6 +46,17 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.9.7` (`versionCode: 1000025`) — 档位 C 第一组 7 项修复与真机全链路验收
+- **多选导入逐项容错（A7，`ImportService.ets` / `Index.ets`）**：新增 `lastImportFailedCount`，循环内逐项 `try/catch` 并在失败时清理残留目录，按成功/失败数弹出精确提示，避免单个 URI 失效连带丢弃已导入文档。
+- **备份快照逐键独立回补（A5，`StorageService.ets`）**：`restoreFromBackupIfNeeded()` 改为逐键检查 `docs / repos / webdav / bookmarks / annotations / folders / settings` 是否缺失，仅在单个键丢失时从 `cloudread_index_backup.json` 回补（不复活用户主动清空的 `'[]'` 键）。
+- **全文检索与自动回退套用当前筛选（A8，`BookshelfTab.ets`）**：抽离纯函数 `matchesShelfFilters()`（避免循环内读 `@State`），对显式全文搜索与标题无命中回退结果统一应用一级筛选 / 格式 / 分组 / 标签过滤。
+- **清除搜索高亮保留嵌套批注（A15，`reader.js`）**：`clearSearchHighlights()` 改用 `DocumentFragment` 迁回 `mark.childNodes` 再 `normalize()`，避免抹平嵌套的 `<mark class="cr-hl">` 用户高亮与点击监听。
+- **目录章节书签精确位置与去重（A12，`reader.js` / `ReaderPage.ets`）**：新增 `window.crGetHeadingRatio(headingId)` 获取真实钳制比例；`findNearbyBookmark()` 优先按 `headingId` 精确匹配；长按目录添加书签前检查同 `headingId` 是否已存在（提示「该章节已存在书签」）。
+- **TTS 会话与引擎启停防竞态（A21，`TtsSessionManager.ets` / `TtsService.ets`）**：为 `AVSession` 与后台音频任务增加 `opGen` 世代锁并在中途被取消时立即销毁/停用；`startParagraphs()` 与 `resume()` 在 `await ensureEngine()` 前后校验 `speakToken` 并先 `stop()` 在播请求，消除双声道播报与会话泄漏。
+- **规范文档对齐（A22，`AGENTS.md`）**：同步修正 README 更新日志章节号指引（「五」→「三」）。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 补齐 3 个词条（各 **`622`** 键，占位符校验通过）；版本递增至 `v1.9.7 (1000025)`，同步更新 `BackupService.ets` 与 `SettingsTab.ets`。
+- **验证**：Node 自检（`test_tier_b.mjs` + `test_v197.mjs`）均输出 `ALL TESTS PASSED` / `V197 TESTS PASSED`；`make lint` 零缺陷（`No defects found in your code.`）；`make build` 成功（`19.9s`，总耗时 `0:22.29`，峰值 RSS `750.0 MiB`）；`make sign` 成功，签名包 **`6,412,368` B (`6.12 MB`)**；真机 `8AZUT26815010264` 原地覆盖安装成功（`bm dump` 确认 `1000025 / 1.9.7`，原有 2 个 Git 仓与欢迎文档完整保留）；实测通过设置版本号 `1.9.7`、新建 `QA_197` 进入编辑、放弃未保存修改确认弹窗（`#14`）、保存并预览（`A16`）、长按 TOC 添加书签与重复去重（`A12`，单条卡片含标题+摘要各 1 处 `QA_197`）、搜索防抖与 `收藏` 筛选防泄露（`A8`）、长按删除确认弹窗（`#13`）及清理临时文档，`hilog` 零 `FATAL/CPP_CRASH/JSERROR`。
 
 ### `v1.9.6` (`versionCode: 1000024`) — 档位 B 安全加固、数据防丢、隐私锁联动与性能调优
 - **新增纯 TS 安全与标识工具（`SecurityUtil.ts`）**：

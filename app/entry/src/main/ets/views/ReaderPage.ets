@@ -694,12 +694,17 @@ export struct ReaderPage {
     const targetRatio: number = ratio !== undefined ? ratio : this.lastProgressRatio;
     const list: Array<DocBookmark> = this.docBookmarks;
     const activeId: string = this.activeTocId;
+    if (activeId.length > 0) {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].headingId === activeId) {
+          return list[i];
+        }
+      }
+    }
     for (let i = 0; i < list.length; i++) {
       const bm: DocBookmark = list[i];
-      if (activeId.length > 0 && bm.headingId === activeId) {
-        return bm;
-      }
-      if (Math.abs(bm.scrollRatio - targetRatio) < 0.02) {
+      if ((!bm.headingId || activeId.length === 0 || bm.headingId === activeId) &&
+        Math.abs(bm.scrollRatio - targetRatio) < 0.02) {
         return bm;
       }
     }
@@ -777,13 +782,31 @@ export struct ReaderPage {
     ];
     const idx: number = await showActionMenuList(uiCtx, item.text.slice(0, 18), btns);
     if (idx === 0) {
+      if (item.id.length > 0 && this.docBookmarks.some((b: DocBookmark) => b.headingId === item.id)) {
+        showToastMsg(uiCtx, L('该章节已存在书签', this.appLang));
+        return;
+      }
       const total: number = Math.max(1, this.tocItems.length);
+      let realRatio: number = Math.max(0, Math.min(1, index / total));
+      if (this.webReady && item.id.length > 0) {
+        try {
+          const rawRatio: string = await this.webController.runJavaScript(
+            `window.crGetHeadingRatio(${JSON.stringify(item.id)})`
+          );
+          const parsedRatio: number = Number(rawRatio);
+          if (Number.isFinite(parsedRatio) && parsedRatio >= 0 && parsedRatio <= 1) {
+            realRatio = parsedRatio;
+          }
+        } catch {
+          // fallback to index ratio
+        }
+      }
       const bm: DocBookmark = {
         id: nextUniqueId('hbm'),
         docId: this.doc.id,
         label: item.text.trim().slice(0, 32),
         excerpt: item.text.trim(),
-        scrollRatio: Math.max(0, Math.min(1, index / total)),
+        scrollRatio: realRatio,
         headingId: item.id,
         createdAt: Date.now()
       };

@@ -30,6 +30,45 @@ interface CloudFolderCardItem {
   hasUnreadUpdate: boolean;
 }
 
+function matchesShelfFilters(
+  doc: DocItem,
+  filterKind: FilterKind,
+  formatFilter: FormatFilterKind,
+  folderId: string,
+  tagLower: string
+): boolean {
+  if (filterKind === 'local' && doc.sourceType !== 'local' && doc.sourceType !== 'builtin') {
+    return false;
+  }
+  if (filterKind === 'cloud' && doc.sourceType !== 'github' && doc.sourceType !== 'webdav') {
+    return false;
+  }
+  if (filterKind === 'recent' && doc.lastReadAt <= 0) {
+    return false;
+  }
+  if (filterKind === 'favorite' && !doc.isFavorite) {
+    return false;
+  }
+  if (formatFilter !== 'all') {
+    const f: DocFileFormat = resolveDocFormat(doc);
+    if (formatFilter === 'md' && f !== 'md') return false;
+    if (formatFilter === 'svg' && f !== 'svg') return false;
+    if (formatFilter === 'pdf' && f !== 'pdf') return false;
+    if (formatFilter === 'codetext' && f !== 'code' && f !== 'txt') return false;
+    if (formatFilter === 'tableweb' && f !== 'csv' && f !== 'html') return false;
+  }
+  if (folderId.length > 0 && (doc.folderId ?? '') !== folderId) {
+    return false;
+  }
+  if (tagLower.length > 0) {
+    const tags: Array<string> | undefined = doc.tags;
+    if (!tags || !tags.some((t: string) => t.toLowerCase() === tagLower)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 @Component
 export struct BookshelfTab {
   navPathStack: NavPathStack = new NavPathStack();
@@ -344,21 +383,26 @@ export struct BookshelfTab {
     if (this.selectedTag.length > 0 && this.allTags.indexOf(this.selectedTag) < 0) {
       this.selectedTag = '';
     }
+    const fk: FilterKind = this.filterKind;
+    const ff: FormatFilterKind = this.formatFilter;
+    const fid: string = this.selectedFolderId;
+    const tagLower: string = this.selectedTag.toLowerCase();
     const trimmedKw: string = this.searchKeyword.trim();
     if (trimmedKw.length > 0 && this.searchScope === 'fulltext') {
-      this.fullTextHits = storage.searchFullText(trimmedKw);
+      this.fullTextHits = storage.searchFullText(trimmedKw)
+        .filter((h: FullTextSearchHit) => matchesShelfFilters(h.doc, fk, ff, fid, tagLower));
     } else {
       this.fullTextHits = [];
     }
 
     let list: Array<DocItem> = [];
-    if (this.filterKind === 'local') {
+    if (fk === 'local') {
       list = storage.getLocalDocs();
-    } else if (this.filterKind === 'cloud') {
+    } else if (fk === 'cloud') {
       list = storage.getCloudDocs();
-    } else if (this.filterKind === 'recent') {
+    } else if (fk === 'recent') {
       list = storage.getRecentDocs();
-    } else if (this.filterKind === 'favorite') {
+    } else if (fk === 'favorite') {
       list = storage.getFavoriteDocs();
     } else {
       list = storage.getAllShelfDocs();
@@ -368,29 +412,13 @@ export struct BookshelfTab {
       fmtSet.add(resolveDocFormat(list[i]));
     }
     this.showFormatFilterBar = fmtSet.size >= 2;
-    if (!this.showFormatFilterBar && this.formatFilter !== 'all') {
+    let activeFormatFilter: FormatFilterKind = ff;
+    if (!this.showFormatFilterBar && activeFormatFilter !== 'all') {
+      activeFormatFilter = 'all';
       this.formatFilter = 'all';
     }
-    if (this.formatFilter !== 'all') {
-      list = list.filter((d: DocItem) => {
-        const f: DocFileFormat = resolveDocFormat(d);
-        if (this.formatFilter === 'md') return f === 'md';
-        if (this.formatFilter === 'svg') return f === 'svg';
-        if (this.formatFilter === 'pdf') return f === 'pdf';
-        if (this.formatFilter === 'codetext') return f === 'code' || f === 'txt';
-        if (this.formatFilter === 'tableweb') return f === 'csv' || f === 'html';
-        return true;
-      });
-    }
-    if (this.selectedFolderId.length > 0) {
-      list = list.filter((d: DocItem) => (d.folderId ?? '') === this.selectedFolderId);
-    }
-    if (this.selectedTag.length > 0) {
-      const targetLower: string = this.selectedTag.toLowerCase();
-      list = list.filter((d: DocItem) => {
-        const tags: Array<string> | undefined = d.tags;
-        return tags !== undefined && tags.some((t: string) => t.toLowerCase() === targetLower);
-      });
+    if (activeFormatFilter !== 'all' || fid.length > 0 || tagLower.length > 0) {
+      list = list.filter((d: DocItem) => matchesShelfFilters(d, 'all', activeFormatFilter, fid, tagLower));
     }
     const kw: string = trimmedKw.toLowerCase();
     if (kw.length > 0) {
@@ -399,7 +427,8 @@ export struct BookshelfTab {
       );
     }
     if (trimmedKw.length > 0 && this.searchScope === 'title' && list.length === 0) {
-      const hits: Array<FullTextSearchHit> = storage.searchFullText(trimmedKw);
+      const hits: Array<FullTextSearchHit> = storage.searchFullText(trimmedKw)
+        .filter((h: FullTextSearchHit) => matchesShelfFilters(h.doc, fk, activeFormatFilter, fid, tagLower));
       this.fullTextHits = hits;
       this.autoFullTextFallback = hits.length > 0;
     } else {

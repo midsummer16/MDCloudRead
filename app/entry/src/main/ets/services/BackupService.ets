@@ -114,7 +114,7 @@ export class BackupService {
 
       const manifest: BackupManifest = {
         schemaVersion: 3,
-        appVersion: '1.9.6',
+        appVersion: '1.9.7',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),

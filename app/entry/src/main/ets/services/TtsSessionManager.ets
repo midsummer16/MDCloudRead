@@ -19,12 +19,23 @@ export class TtsSessionManager {
   private session: avSession.AVSession | undefined = undefined;
   private abilityCtx: common.UIAbilityContext | undefined = undefined;
   private bgActive: boolean = false;
+  private opGen: number = 0;
 
   async startSession(ctx: common.UIAbilityContext, title: string, callbacks: TtsSessionCallbacks): Promise<void> {
-    await this.stopSession();
+    const myGen: number = ++this.opGen;
+    await this.teardownSession();
+    if (this.opGen !== myGen) {
+      return;
+    }
     this.abilityCtx = ctx;
+    let createdSess: avSession.AVSession | undefined = undefined;
     try {
       const sess: avSession.AVSession = await avSession.createAVSession(ctx, 'CloudReadTts', 'audio');
+      createdSess = sess;
+      if (this.opGen !== myGen) {
+        await this.destroySessionSafe(sess);
+        return;
+      }
       this.session = sess;
       const meta: avSession.AVMetadata = {
         assetId: 'cloudread_tts',
@@ -48,14 +59,27 @@ export class TtsSessionManager {
         callbacks.onPrev();
       });
       await sess.activate();
+      if (this.opGen !== myGen) {
+        await this.teardownSession();
+        return;
+      }
       await sess.setAVPlaybackState({
         state: avSession.PlaybackState.PLAYBACK_STATE_PLAY,
         speed: 1.0
       });
     } catch (err) {
+      if (createdSess && this.session === createdSess) {
+        this.session = undefined;
+      }
+      if (createdSess) {
+        await this.destroySessionSafe(createdSess);
+      }
       hilog.warn(DOMAIN, TAG, 'start AVSession failed: %{public}s', JSON.stringify(err));
     }
 
+    if (this.opGen !== myGen) {
+      return;
+    }
     try {
       const info: wantAgent.WantAgentInfo = {
         wants: [
@@ -69,12 +93,23 @@ export class TtsSessionManager {
         actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
       };
       const agent: WantAgent = await wantAgent.getWantAgent(info);
+      if (this.opGen !== myGen) {
+        return;
+      }
       await backgroundTaskManager.startBackgroundRunning(
         ctx,
         backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK,
         agent
       );
       this.bgActive = true;
+      if (this.opGen !== myGen) {
+        this.bgActive = false;
+        try {
+          await backgroundTaskManager.stopBackgroundRunning(ctx);
+        } catch {
+          // ignore superseded stop error
+        }
+      }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'startBackgroundRunning failed: %{public}s', JSON.stringify(err));
     }
@@ -96,35 +131,44 @@ export class TtsSessionManager {
   }
 
   async stopSession(): Promise<void> {
+    this.opGen += 1;
+    await this.teardownSession();
+  }
+
+  private async destroySessionSafe(sess: avSession.AVSession): Promise<void> {
+    try {
+      await sess.setAVPlaybackState({
+        state: avSession.PlaybackState.PLAYBACK_STATE_STOP
+      });
+    } catch {
+      // ignore
+    }
+    try {
+      sess.off('play');
+      sess.off('pause');
+      sess.off('stop');
+      sess.off('playNext');
+      sess.off('playPrevious');
+    } catch {
+      // ignore
+    }
+    try {
+      await sess.deactivate();
+    } catch {
+      // ignore
+    }
+    try {
+      await sess.destroy();
+    } catch {
+      // ignore
+    }
+  }
+
+  private async teardownSession(): Promise<void> {
     const sess: avSession.AVSession | undefined = this.session;
     this.session = undefined;
     if (sess) {
-      try {
-        await sess.setAVPlaybackState({
-          state: avSession.PlaybackState.PLAYBACK_STATE_STOP
-        });
-      } catch {
-        // ignore
-      }
-      try {
-        sess.off('play');
-        sess.off('pause');
-        sess.off('stop');
-        sess.off('playNext');
-        sess.off('playPrevious');
-      } catch {
-        // ignore
-      }
-      try {
-        await sess.deactivate();
-      } catch {
-        // ignore
-      }
-      try {
-        await sess.destroy();
-      } catch {
-        // ignore
-      }
+      await this.destroySessionSafe(sess);
     }
 
     if (this.bgActive && this.abilityCtx) {

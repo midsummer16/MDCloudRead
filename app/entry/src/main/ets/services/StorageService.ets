@@ -430,7 +430,12 @@ export class StorageService {
       const hasDocsKey: boolean = this.prefs.hasSync(KEY_DOCS);
       const hasReposKey: boolean = this.prefs.hasSync(KEY_REPOS);
       const hasWebDavKey: boolean = this.prefs.hasSync(KEY_WEBDAV);
-      if (hasDocsKey || hasReposKey || hasWebDavKey) {
+      const hasBookmarksKey: boolean = this.prefs.hasSync(KEY_BOOKMARKS);
+      const hasAnnotationsKey: boolean = this.prefs.hasSync(KEY_ANNOTATIONS);
+      const hasFoldersKey: boolean = this.prefs.hasSync(KEY_FOLDERS);
+      const hasSettingsKey: boolean = this.prefs.hasSync(KEY_SETTINGS);
+      if (hasDocsKey && hasReposKey && hasWebDavKey && hasBookmarksKey &&
+        hasAnnotationsKey && hasFoldersKey && hasSettingsKey) {
         return;
       }
       const backupPath: string = this.getBackupFilePath();
@@ -439,34 +444,44 @@ export class StorageService {
       }
       const rawText: string = fileIo.readTextSync(backupPath);
       const payload: IndexBackupPayload = JSON.parse(rawText) as IndexBackupPayload;
-      if (Array.isArray(payload.docs) && payload.docs.length > 0) {
+      let restoredAny: boolean = false;
+      if (!hasDocsKey && Array.isArray(payload.docs) && payload.docs.length > 0) {
         const docs: Array<DocItem> = payload.docs.map((d: Partial<DocItem>) => this.normalizeDoc(d));
         this.prefs.putSync(KEY_DOCS, JSON.stringify(docs));
         this.prefs.putSync(KEY_INIT, true);
+        restoredAny = true;
       }
-      if (Array.isArray(payload.repos) && payload.repos.length > 0) {
+      if (!hasReposKey && Array.isArray(payload.repos) && payload.repos.length > 0) {
         const repos: Array<RepoConfig> = payload.repos.map((r: Partial<RepoConfig>) => this.normalizeRepo(r));
         this.prefs.putSync(KEY_REPOS, JSON.stringify(repos));
+        restoredAny = true;
       }
-      if (Array.isArray(payload.webdavs) && payload.webdavs.length > 0) {
+      if (!hasWebDavKey && Array.isArray(payload.webdavs) && payload.webdavs.length > 0) {
         const davs: Array<WebDavConfig> = payload.webdavs.map((w: Partial<WebDavConfig>) => this.normalizeWebDav(w));
         this.prefs.putSync(KEY_WEBDAV, JSON.stringify(davs));
+        restoredAny = true;
       }
-      if (Array.isArray(payload.bookmarks) && payload.bookmarks.length > 0) {
+      if (!hasBookmarksKey && Array.isArray(payload.bookmarks) && payload.bookmarks.length > 0) {
         this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(payload.bookmarks));
+        restoredAny = true;
       }
-      if (Array.isArray(payload.annotations) && payload.annotations.length > 0) {
+      if (!hasAnnotationsKey && Array.isArray(payload.annotations) && payload.annotations.length > 0) {
         this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(payload.annotations));
+        restoredAny = true;
       }
-      if (Array.isArray(payload.folders) && payload.folders.length > 0) {
+      if (!hasFoldersKey && Array.isArray(payload.folders) && payload.folders.length > 0) {
         this.prefs.putSync(KEY_FOLDERS, JSON.stringify(payload.folders));
+        restoredAny = true;
       }
-      if (payload.settings) {
+      if (!hasSettingsKey && payload.settings) {
         this.prefs.putSync(KEY_SETTINGS, JSON.stringify(this.normalizeSettings(payload.settings)));
+        restoredAny = true;
       }
-      this.prefs.putSync(KEY_SCHEMA_VERSION, SCHEMA_VERSION);
-      this.prefs.flushSync();
-      hilog.info(DOMAIN, TAG, 'Restored index from backup snapshot');
+      if (restoredAny) {
+        this.prefs.putSync(KEY_SCHEMA_VERSION, SCHEMA_VERSION);
+        this.prefs.flushSync();
+        hilog.info(DOMAIN, TAG, 'Restored missing index keys from backup snapshot');
+      }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'restoreFromBackupIfNeeded skipped: %{public}s', JSON.stringify(err));
     }

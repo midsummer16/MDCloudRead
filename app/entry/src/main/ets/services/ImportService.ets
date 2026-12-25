@@ -133,6 +133,8 @@ export function scanAndPrunePackageDir(
 }
 
 export class ImportService {
+  static lastImportFailedCount: number = 0;
+
   private static copyUriToSandbox(uri: string, destPath: string): number {
     const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
     const dstFile: fileIo.File = fileIo.openSync(destPath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
@@ -172,6 +174,7 @@ export class ImportService {
       return [];
     }
 
+    ImportService.lastImportFailedCount = 0;
     const imported: Array<DocItem> = [];
     const ts: number = Date.now();
     for (let i = 0; i < uris.length; i++) {
@@ -181,36 +184,44 @@ export class ImportService {
       const finalName: string = detected !== undefined ? fileName : `${fileName}.txt`;
       const fmt: DocFileFormat = detected ?? 'txt';
       const docDir: string = `${storage.getLocalDocsDir()}/${fmt}_${ts}_${i}`;
-      storage.ensureDir(docDir);
-      const destPath: string = `${docDir}/${finalName}`;
-      const size: number = ImportService.copyUriToSandbox(uri, destPath);
-      let content: string | undefined = undefined;
-      if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
-        try {
-          content = fileIo.readTextSync(destPath);
-        } catch {
-          content = undefined;
+      try {
+        storage.ensureDir(docDir);
+        const destPath: string = `${docDir}/${finalName}`;
+        const size: number = ImportService.copyUriToSandbox(uri, destPath);
+        let content: string | undefined = undefined;
+        if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
+          try {
+            content = fileIo.readTextSync(destPath);
+          } catch {
+            content = undefined;
+          }
         }
+        const title: string = extractDocTitle(fmt, finalName, content);
+        imported.push({
+          id: `local_${ts}_${i}`,
+          title: title,
+          fileName: finalName,
+          relativePath: finalName,
+          sourceType: 'local',
+          repoId: '',
+          filePath: destPath,
+          baseDir: docDir,
+          fileSize: size,
+          updatedAt: ts,
+          lastReadAt: 0,
+          scrollProgress: 0,
+          isFavorite: false,
+          fileFormat: fmt
+        });
+      } catch (err) {
+        ImportService.lastImportFailedCount += 1;
+        hilog.warn(DOMAIN, TAG, 'importSupportedFiles failed %{public}s: %{public}s', uri, JSON.stringify(err));
+        storage.removeDirRecursive(docDir);
       }
-      const title: string = extractDocTitle(fmt, finalName, content);
-      imported.push({
-        id: `local_${ts}_${i}`,
-        title: title,
-        fileName: finalName,
-        relativePath: finalName,
-        sourceType: 'local',
-        repoId: '',
-        filePath: destPath,
-        baseDir: docDir,
-        fileSize: size,
-        updatedAt: ts,
-        lastReadAt: 0,
-        scrollProgress: 0,
-        isFavorite: false,
-        fileFormat: fmt
-      });
     }
-    storage.addLocalDocs(imported);
+    if (imported.length > 0) {
+      storage.addLocalDocs(imported);
+    }
     return imported;
   }
 
