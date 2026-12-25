@@ -10,6 +10,7 @@ import {
   ScrollEffectType
 } from '@kit.UIDesignKit';
 import { DocItem, ReaderNavParam, RepoConfig, WebDavConfig } from '../models/Models';
+import { AppLockService } from '../services/AppLockService';
 import { resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
@@ -38,13 +39,19 @@ struct Index {
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('pendingOpenDocSeq') @Watch('consumePendingOpenDoc') pendingOpenDocSeq: number = 0;
+  @StorageProp('openAddRepoSeq') @Watch('onExternalAddRepoTrigger') openAddRepoSeq: number = 0;
+  @StorageProp('isAppLocked') @Watch('onLockChanged') isAppLocked: boolean = false;
+  private lastHandledAddRepoSeq: number = 0;
 
   @State currentTab: number = 0;
   @State unreadRepoCount: number = 0;
   @State showAddRepoSheet: boolean = false;
   @State showAddWebDavSheet: boolean = false;
+  @State prefillRepoUrl: string = '';
+  @State unlocking: boolean = false;
 
   aboutToAppear(): void {
+    this.lastHandledAddRepoSeq = this.openAddRepoSeq;
     this.syncBadges();
     this.tabsController.bindScroller(0, this.bookshelfScroller);
     this.tabsController.bindScroller(1, this.githubScroller);
@@ -52,6 +59,46 @@ struct Index {
     setTimeout(() => {
       this.consumePendingOpenDoc();
     }, 80);
+    if (this.isAppLocked) {
+      setTimeout(() => {
+        this.triggerUnlock();
+      }, 180);
+    }
+  }
+
+  onLockChanged(): void {
+    if (this.isAppLocked) {
+      this.triggerUnlock();
+    }
+  }
+
+  onExternalAddRepoTrigger(): void {
+    if (this.openAddRepoSeq > this.lastHandledAddRepoSeq) {
+      this.lastHandledAddRepoSeq = this.openAddRepoSeq;
+      const url: string = AppStorage.get<string>('pendingPrefillRepoUrl') ?? '';
+      AppStorage.setOrCreate('pendingPrefillRepoUrl', '');
+      this.prefillRepoUrl = url;
+      this.currentTab = 1;
+      this.showAddWebDavSheet = false;
+      this.showAddRepoSheet = true;
+    }
+  }
+
+  private async triggerUnlock(): Promise<void> {
+    if (!this.isAppLocked || this.unlocking) {
+      return;
+    }
+    this.unlocking = true;
+    AppStorage.setOrCreate('isAppLockPrompting', true);
+    try {
+      const ok: boolean = await AppLockService.authenticate('解锁 MD云阅读');
+      if (ok) {
+        AppStorage.setOrCreate('isAppLocked', false);
+      }
+    } finally {
+      AppStorage.setOrCreate('isAppLockPrompting', false);
+      this.unlocking = false;
+    }
   }
 
   consumePendingOpenDoc(): void {
@@ -251,8 +298,10 @@ struct Index {
   @Builder
   private addRepoSheetBuilder() {
     RepoFormSheet({
+      initialRepoUrl: this.prefillRepoUrl,
       onSaved: (saved: RepoConfig, isNew: boolean) => {
         this.showAddRepoSheet = false;
+        this.prefillRepoUrl = '';
         showToastMsg(this.getUIContext(), isNew ? '已添加仓库，正在后台拉取...' : '仓库已更新');
         GitHubSyncService.syncRepo(saved, true).then((res) => {
           showToastMsg(this.getUIContext(), res.message);
@@ -260,6 +309,7 @@ struct Index {
       },
       onCancel: () => {
         this.showAddRepoSheet = false;
+        this.prefillRepoUrl = '';
       }
     })
   }
@@ -281,6 +331,7 @@ struct Index {
   }
 
   build() {
+    Stack() {
     HdsNavigation(this.navPathStack) {
       Stack() {
       HdsTabs({ barPosition: BarPosition.End, controller: this.tabsController }) {
@@ -325,6 +376,7 @@ struct Index {
         backgroundColor: $r('sys.color.background_secondary'),
         onDisappear: () => {
           this.showAddRepoSheet = false;
+          this.prefillRepoUrl = '';
         }
       })
       }
@@ -382,6 +434,39 @@ struct Index {
         }
       }
     })
+    .width('100%')
+    .height('100%')
+
+    if (this.isAppLocked) {
+      Column({ space: 18 }) {
+        SymbolGlyph($r('sys.symbol.lock_fill'))
+          .fontSize(48)
+          .fontColor([$r('sys.color.brand')])
+        Text('MD云阅读已锁定')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('sys.color.font_primary'))
+        Text('请验证指纹、人脸或锁屏密码继续阅读')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_secondary'))
+        Button(this.unlocking ? '正在验证...' : '点击验证解锁')
+          .height(42)
+          .padding({ left: 28, right: 28 })
+          .backgroundColor($r('sys.color.brand'))
+          .fontColor($r('sys.color.font_on_primary'))
+          .enabled(!this.unlocking)
+          .onClick(() => {
+            this.triggerUnlock();
+          })
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK)
+    }
+    }
     .width('100%')
     .height('100%')
   }

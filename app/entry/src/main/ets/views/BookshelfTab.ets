@@ -1,5 +1,7 @@
 import { common } from '@kit.AbilityKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, ShelfFolder, WebDavConfig } from '../models/Models';
+import { classifyClipboardText, ClipboardIntent } from '../services/ClipboardUtil';
 import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
@@ -28,6 +30,7 @@ export struct BookshelfTab {
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('openNewDocSeq') @Watch('onExternalNewDocTrigger') openNewDocSeq: number = 0;
   @StorageProp('openWebClipSeq') @Watch('onExternalClipTrigger') openWebClipSeq: number = 0;
+  @StorageProp('hasClipboardData') hasClipboardData: boolean = false;
 
   @State docs: Array<DocItem> = [];
   @State fullTextHits: Array<FullTextSearchHit> = [];
@@ -128,6 +131,41 @@ export struct BookshelfTab {
     const created: DocItem = StorageService.getInstance().createLocalDoc(finalTitle, initialBody);
     this.showNewDocSheet = false;
     this.openReader(created, undefined, true);
+  }
+
+  private async handleSmartPaste(result: PasteButtonOnClickResult): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    if (result !== PasteButtonOnClickResult.SUCCESS) {
+      showToastMsg(uiCtx, '未获取到剪贴板授权');
+      return;
+    }
+    try {
+      const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+      const data: pasteboard.PasteData = await pb.getData();
+      const text: string = data.getPrimaryText() ?? '';
+      const intent: ClipboardIntent | null = classifyClipboardText(text);
+      if (!intent) {
+        showToastMsg(uiCtx, '剪贴板为空或暂无文本内容');
+        return;
+      }
+      if (intent.kind === 'git_repo') {
+        AppStorage.setOrCreate('pendingPrefillRepoUrl', intent.text);
+        const prevSeq: number = AppStorage.get<number>('openAddRepoSeq') ?? 0;
+        AppStorage.setOrCreate('openAddRepoSeq', prevSeq + 1);
+        showToastMsg(uiCtx, '已识别 Git 仓库链接，请确认同步配置');
+      } else if (intent.kind === 'web_url') {
+        this.showNewDocSheet = false;
+        this.clipUrlInput = intent.text;
+        this.showClipSheet = true;
+        showToastMsg(uiCtx, '已识别网页链接，可直接剪藏');
+      } else {
+        const created: DocItem = StorageService.getInstance().createLocalDoc(intent.title, intent.text);
+        showToastMsg(uiCtx, `已从剪贴板新建：${created.title}`);
+        this.openReader(created);
+      }
+    } catch {
+      showToastMsg(uiCtx, '读取剪贴板失败');
+    }
   }
 
   reloadDocs(): void {
@@ -792,6 +830,32 @@ export struct BookshelfTab {
           if (!this.isLandscape) {
             this.actionButtonsRow(false)
           }
+
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.text_clipboard'))
+              .fontSize(15)
+              .fontColor([this.hasClipboardData ? $r('sys.color.brand') : $r('sys.color.icon_secondary')])
+            Text(this.hasClipboardData ? '检测到剪贴板内容 · 智能识别链接或笔记' : '智能粘贴 · 识别网页剪藏 / Git 仓库 / 笔记')
+              .fontSize(12)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
+              .height(30)
+              .fontSize(12)
+              .iconSize(14)
+              .fontColor($r('sys.color.font_on_primary'))
+              .iconColor($r('sys.color.icon_on_primary'))
+              .backgroundColor($r('sys.color.brand'))
+              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+                this.handleSmartPaste(result);
+              })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 8, top: 6, bottom: 6 })
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(16)
         }
         .width('100%')
         .constraintSize({ maxWidth: 760 })

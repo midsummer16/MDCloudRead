@@ -1,5 +1,6 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { DocItem, ReaderSettings } from '../models/Models';
@@ -7,13 +8,21 @@ import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
+import { WidgetRefreshService } from '../services/WidgetRefreshService';
 import { applyAppColorMode, applyPreferredOrientation, registerMainWindow, syncSystemBarAppearance } from '../views/ThemeHelper';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadAbility';
+const LOCK_TIMEOUT_MS: number = 15000;
+
+interface WidgetRouterParams {
+  docId?: string;
+  quickAction?: string;
+}
 
 export default class EntryAbility extends UIAbility {
   private mainWindow: window.Window | undefined = undefined;
+  private lastBackgroundAt: number = 0;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, 'Ability onCreate, want=%{public}s, reason=%{public}d',
@@ -22,6 +31,9 @@ export default class EntryAbility extends UIAbility {
     storage.init(this.context);
     const settings: ReaderSettings = storage.getSettings();
     applyAppColorMode(this.context, settings.themeMode);
+    AppStorage.setOrCreate('isAppLocked', settings.appLockEnabled ?? false);
+    AppStorage.setOrCreate('isAppLockPrompting', false);
+    this.refreshClipboardFlag();
     try {
       const probeExts: Array<string> = ['.md', '.svg', '.pdf', '.csv', '.html', '.json'];
       for (let i = 0; i < probeExts.length; i++) {
@@ -64,8 +76,57 @@ export default class EntryAbility extends UIAbility {
     return '';
   }
 
+  private refreshClipboardFlag(): void {
+    try {
+      const hasData: boolean = pasteboard.getSystemPasteboard().hasDataSync();
+      AppStorage.setOrCreate('hasClipboardData', hasData);
+    } catch {
+      AppStorage.setOrCreate('hasClipboardData', false);
+    }
+  }
+
+  private handleWidgetParams(want: Want): boolean {
+    const params: Record<string, Object> | undefined = want.parameters;
+    if (!params) {
+      return false;
+    }
+    let docId: string = '';
+    let quickAction: string = '';
+    const rawJson: Object | undefined = params['params'];
+    if (typeof rawJson === 'string' && rawJson.length > 0) {
+      try {
+        const parsed: WidgetRouterParams = JSON.parse(rawJson) as WidgetRouterParams;
+        docId = typeof parsed.docId === 'string' ? parsed.docId : '';
+        quickAction = typeof parsed.quickAction === 'string' ? parsed.quickAction : '';
+      } catch {
+        // ignore malformed widget params JSON
+      }
+    }
+    if (docId.length === 0 && typeof params['docId'] === 'string') {
+      docId = params['docId'] as string;
+    }
+    if (quickAction.length === 0 && typeof params['quickAction'] === 'string') {
+      quickAction = params['quickAction'] as string;
+    }
+    if (docId.length > 0) {
+      AppStorage.setOrCreate('pendingOpenDocId', docId);
+      const prevSeq: number = AppStorage.get<number>('pendingOpenDocSeq') ?? 0;
+      AppStorage.setOrCreate('pendingOpenDocSeq', prevSeq + 1);
+      return true;
+    }
+    if (quickAction === 'new_doc') {
+      const prevSeq: number = AppStorage.get<number>('openNewDocSeq') ?? 0;
+      AppStorage.setOrCreate('openNewDocSeq', prevSeq + 1);
+      return true;
+    }
+    return false;
+  }
+
   private handleIncomingWant(want: Want): void {
     if (!want) {
+      return;
+    }
+    if (this.handleWidgetParams(want)) {
       return;
     }
     const targetUri: string = this.resolveWantUri(want);
@@ -193,6 +254,13 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onForeground');
+    const settings: ReaderSettings = StorageService.getInstance().getSettings();
+    const isPrompting: boolean = AppStorage.get<boolean>('isAppLockPrompting') ?? false;
+    if ((settings.appLockEnabled ?? false) && !isPrompting && this.lastBackgroundAt > 0 &&
+      Date.now() - this.lastBackgroundAt > LOCK_TIMEOUT_MS) {
+      AppStorage.setOrCreate('isAppLocked', true);
+    }
+    this.refreshClipboardFlag();
     GitHubSyncService.autoSyncDueRepos().catch((err: Error) => {
       hilog.warn(DOMAIN, TAG, 'autoSyncDueRepos error: %{public}s', err.message);
     });
@@ -202,6 +270,10 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    this.lastBackgroundAt = Date.now();
+    WidgetRefreshService.refreshAllForms().catch(() => {
+      // ignore widget refresh failure
+    });
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onBackground');
   }
 }

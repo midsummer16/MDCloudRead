@@ -1,5 +1,7 @@
+import { common } from '@kit.AbilityKit';
 import { textToSpeech } from '@kit.CoreSpeechKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { TtsSessionManager } from './TtsSessionManager';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadTts';
@@ -25,6 +27,8 @@ export class TtsService {
   private lastError: string = '';
   private statusListener: ((status: TtsStatus) => void) | undefined = undefined;
   private errorListener: ((msg: string) => void) | undefined = undefined;
+  private stopListener: (() => void) | undefined = undefined;
+  private sessionMgr: TtsSessionManager = new TtsSessionManager();
 
   setStatusListener(listener: (status: TtsStatus) => void): void {
     this.statusListener = listener;
@@ -34,11 +38,16 @@ export class TtsService {
     this.errorListener = listener;
   }
 
+  setStopListener(listener: () => void): void {
+    this.stopListener = listener;
+  }
+
   getLastError(): string {
     return this.lastError;
   }
 
   private notifyStatus(): void {
+    this.sessionMgr.updatePlaybackState(this.isPlaying, this.isPaused, this.speed);
     if (this.statusListener) {
       this.statusListener({
         isPlaying: this.isPlaying,
@@ -160,6 +169,9 @@ export class TtsService {
           this.isPlaying = false;
           this.isPaused = false;
           this.currentIndex = 0;
+          this.sessionMgr.stopSession().catch(() => {
+            // ignore session cleanup error
+          });
           this.notifyStatus();
         }
       },
@@ -227,7 +239,7 @@ export class TtsService {
     }
   }
 
-  async startParagraphs(paragraphs: Array<string>): Promise<boolean> {
+  async startParagraphs(paragraphs: Array<string>, ctx?: common.UIAbilityContext, title?: string): Promise<boolean> {
     this.lastError = '';
     const builtChunks: Array<string> = TtsService.splitToChunks(paragraphs);
     if (builtChunks.length === 0) {
@@ -248,6 +260,36 @@ export class TtsService {
       this.isPaused = false;
       this.notifyStatus();
       this.speakCurrentChunk();
+      if (ctx) {
+        this.sessionMgr.startSession(ctx, title ?? 'MD云阅读', {
+          onPlay: () => {
+            this.resume().catch(() => {
+              // ignore resume error
+            });
+          },
+          onPause: () => {
+            this.pause();
+          },
+          onStop: () => {
+            this.stopAndRelease();
+            if (this.stopListener) {
+              this.stopListener();
+            }
+          },
+          onNext: () => {
+            this.jumpDelta(1).catch(() => {
+              // ignore jump error
+            });
+          },
+          onPrev: () => {
+            this.jumpDelta(-1).catch(() => {
+              // ignore jump error
+            });
+          }
+        }).catch(() => {
+          // ignore session start error
+        });
+      }
       return true;
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'startParagraphs failed: %{public}s', JSON.stringify(err));
@@ -359,6 +401,9 @@ export class TtsService {
       }
       this.engine = undefined;
     }
+    this.sessionMgr.stopSession().catch(() => {
+      // ignore session stop error
+    });
     this.notifyStatus();
   }
 }

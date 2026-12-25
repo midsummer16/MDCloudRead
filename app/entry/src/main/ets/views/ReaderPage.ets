@@ -29,6 +29,7 @@ import { ImportedFontInfo, ImportService } from '../services/ImportService';
 import { cloneSettings, StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
+import { WidgetRefreshService } from '../services/WidgetRefreshService';
 import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
 
 interface MdQuickAction {
@@ -413,6 +414,9 @@ export struct ReaderPage {
     this.ttsService.setErrorListener((msg: string) => {
       showToastMsg(this.getUIContext(), msg);
     });
+    this.ttsService.setStopListener(() => {
+      this.showTtsBar = false;
+    });
   }
 
   aboutToDisappear(): void {
@@ -428,6 +432,9 @@ export struct ReaderPage {
   private persistProgressNow(): void {
     if (this.doc) {
       StorageService.getInstance().updateReadProgress(this.doc.id, this.lastProgressRatio);
+      WidgetRefreshService.refreshAllForms().catch(() => {
+        // ignore widget refresh failure
+      });
     }
   }
 
@@ -877,7 +884,8 @@ export struct ReaderPage {
       const mdText: string = StorageService.getInstance().readDocText(this.doc);
       paragraphs = TtsService.extractPlainParagraphsFromMarkdown(mdText);
     }
-    const ok: boolean = await this.ttsService.startParagraphs(paragraphs);
+    const hostCtx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const ok: boolean = await this.ttsService.startParagraphs(paragraphs, hostCtx, this.doc.title);
     if (ok) {
       this.showTtsBar = true;
     } else {

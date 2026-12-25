@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.7.0` (`versionCode: 1000011`)** |
+| 当前版本 | **`v1.8.0` (`versionCode: 1000012`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.3 MB`**（`5,510,166` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.4 MB`**（`5,651,924` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -20,10 +20,11 @@
 | :--- | :--- | :--- |
 | **多格式离线阅读** | 支持 **Markdown**（GFM 表格、任务清单、代码高亮、KaTeX 公式、Mermaid 图表、YAML Frontmatter、GitHub Alerts、`<details>` 折叠、脚注）、**独立 SVG 矢量图**（安全清洗、双指无损缩放 `0.2x~12x`、拖动/双击复位、4 种画布底色、XML 源码高亮）、**原生 PDF**（加密解锁、书签目录、滑块/页码跳页、搜索跳转、单/双页与连续滚动）、**代码 / JSON / XML / YAML**（38 种语言高亮、行号、换行、代码大纲、JSON 格式化与折叠树）、**TXT / LOG**（长文排版 / 等宽行号切换、章节识别）、**CSV / TSV**（RFC-4180 解析、冻结表头、智能排序、实时筛选、每批 500 行分页）、**离线 HTML**（禁用脚本安全清洗、阅读排版 / 原样式切换、相对路径本地配图） | 离线 `ArkWeb` + 内置 `markdown-it` / `highlight.js` / `KaTeX` / `Mermaid` + 原生 `@kit.PDFKit` |
 | **本地管理与创作** | 多格式文档多选导入（5 组 `DocumentViewPicker` 筛选器）、含配图 `.zip` 整包解压导入、新建本地 `.md`（空白 / 待办 / 技术模板）与快捷语法编辑栏、跨文档全文检索（本地 + GitHub，PDF 跳过正文扫描防卡顿）、收藏/最近阅读、书架多格式横向筛选芯片与格式角标 | `@kit.CoreFileKit` + `@kit.BasicServicesKit` (`zlib`) + `Preferences` + 磁盘 JSON 快照备份 |
-| **GitHub 仓库同步** | 支持公开与私有仓库（PAT 硬件级加密托管）、指定分支/子目录、国内下载镜像加速前缀、ETag / Commit SHA 304 跳过、Wi-Fi 限制、按冷却间隔自动检查更新，以及仓库索引范围切换（默认「文档与图纸」，可选「含源代码与配置」防污染书架） | `@kit.NetworkKit` + `@kit.Security.AssetStoreKit` |
-| **离线语音朗读** | 支持 Markdown / TXT / HTML 文档分段离线朗读、上一句/下一句、暂停/续播、`0.75x~2.0x` 倍速调节，直接走系统媒体音量通道（`STREAM_USAGE_MUSIC`），随侧边硬件音量键即时调节 | `@kit.CoreSpeechKit` (`textToSpeech`) |
-| **HDS 视觉与横竖屏** | 浅色/深色/护眼纸感主题即时切换、顶栏 `avoidLayoutSafeArea` 避让与渐变模糊、底部悬浮毛玻璃胶囊 (`HdsTabs.barFloatingStyle`)、三档屏幕旋转（「陀螺仪自动」默认 / 「跟随系统」 / 「锁定竖屏」）、横屏左右挖孔避让与阅读进度保持、保持屏幕常亮 | `@kit.UIDesignKit` + `window` API |
-| **导出、分享与直开** | 离线导出 A4 PDF、SVG 离屏 Canvas 导出高清 PNG（单边上限 `3072px`）、系统分享原文件/PNG/PDF、原文件另存；支持从系统文件管理「用其他应用打开」直开 `.md` / `.pdf` / `.svg` / `.html` / `.csv` / `.tsv` / `.xml` / `.json` / 源代码与纯文本 | `WebviewController.createPdf` + `@kit.ShareKit` + `module.json5` `FileOpen` |
+| **云端双向同步** | 支持 **GitHub / Gitee / GitLab / Gitea**（PAT 硬件级加密托管、镜像加速、ETag/SHA 增量同步、索引范围切换）与 **WebDAV 网盘**（坚果云 / Alist / NAS / Nextcloud，支持 `PROPFIND / HEAD / GET / PUT` 双向回推与冲突副本保护） | `@kit.NetworkKit` + `@kit.RemoteCommunicationKit` + `@kit.Security.AssetStoreKit` |
+| **知识库与批注** | 全格式文内多点书签（含 PDF 页码书签）、4 色划线高亮与上下文锚定批注、一键汇总导出读书笔记 `.md`、YAML Frontmatter / `#标签` 聚合、自定义书架分组与 Obsidian `[[双链]]` / 反向链接面板 | `ArkWeb` 选区桥接 + `Preferences` (`SCHEMA_VERSION = 3`) |
+| **离线语音与后台播控** | 支持 Markdown / TXT / HTML 分段离线朗读、上下句/暂停/续播、`0.75x~2.0x` 倍速，直走系统媒体音量通道（`STREAM_USAGE_MUSIC`），并接入 **`AVSession` 锁屏/通知栏播控与 `audioPlayback` 后台长时任务** | `@kit.CoreSpeechKit` + `@kit.AVSessionKit` + `@kit.BackgroundTasksKit` |
+| **系统体验与隐私安全** | 浅/深色、暖纸感、豆沙护眼绿与 OLED 纯黑主题，自定义本地字体（`.ttf/.otf/.woff2`），Mermaid/宽表全屏双指缩放，横屏 50/50 分屏实时编辑与零权限相册插图，沉浸式阅读进度条，三档陀螺仪自动旋转，**生物识别/PIN 应用隐私锁**，**`PasteButton` 合规智能剪贴板识别**（Git 仓库 / 网页剪藏 / 笔记），以及 **`@kit.FormKit` 桌面服务卡片** | `@kit.UIDesignKit` + `@kit.UserAuthenticationKit` + `PasteButton` + `@kit.FormKit` |
+| **导出、剪藏、备份与直开** | 离线导出 A4 PDF / SVG 高清 PNG / 原文件与系统分享、网页 URL 剪藏为离线 `.md`、整库 `.zip` 一键备份/恢复（自动剔除私有凭据与重置隐私锁）、系统文件管理多格式 `FileOpen` 直开 | `WebviewController.createPdf` + `@kit.ShareKit` + `@kit.CoreFileKit` |
 
 ---
 
@@ -39,29 +40,40 @@
 │   ├── code-linter.json5                      # CodeLinter 静态检查规则
 │   ├── hvigor/hvigor-config.json5             # 4GB 低内存 Hvigor 配置（禁 daemon/parallel）
 │   └── entry/src/main/
-│       ├── module.json5                       # 权限、auto_rotation、多格式 FileOpen 技能声明
+│       ├── module.json5                       # 权限（后台/生物识别）、audioPlayback、Form 扩展与 FileOpen 技能
 │       ├── ets/
-│       │   ├── entryability/EntryAbility.ets  # 生命周期、沉浸式窗口、挖孔避让、外部 URI 与 UTD 日志
-│       │   ├── models/Models.ets              # 文档/仓库/设置/书签数据模型
-│       │   ├── pages/Index.ets                # HdsNavigation + 悬浮 HdsTabs 主框架与路由
+│       │   ├── entryability/EntryAbility.ets  # 生命周期、沉浸式窗口、应用锁超时、剪贴板探测、卡片路由与外部 URI
+│       │   ├── entryformability/EntryFormAbility.ets # @kit.FormKit 桌面卡片生命周期与数据推送
+│       │   ├── widget/pages/WidgetCard.ets    # 2*2 / 2*4 桌面服务卡片（最近阅读 + 一键新建）
+│       │   ├── models/Models.ets              # 文档/仓库/WebDAV/书签/批注/分组/卡片/设置模型
+│       │   ├── pages/Index.ets                # HdsNavigation + 悬浮 HdsTabs 主框架、锁屏浮层与路由
 │       │   ├── services/
-│       │   │   ├── FileFormatUtil.ets         # 多格式识别、高亮语言、标题、角标与 UTD 映射单源
-│       │   │   ├── StorageService.ets         # Preferences + 磁盘备份快照 + 全文检索 + 升级兼容
-│       │   │   ├── ImportService.ets          # 多格式/ZIP/外部 URI 导入与包目录扫描裁剪
-│       │   │   ├── GitHubSyncService.ets      # GitHub Zipball / ETag / SHA 同步服务
-│       │   │   ├── TokenVaultService.ets      # AssetStoreKit 私有库 PAT 加密托管
+│       │   │   ├── FileFormatUtil.ets         # 多格式识别、标签提取、高亮语言、角标与 UTD 映射
+│       │   │   ├── StorageService.ets         # Preferences (v3) + 备份快照 + 全文检索 + 双链 + 卡片载荷
+│       │   │   ├── ImportService.ets          # 多格式/ZIP/外部 URI/相册插图/本地字体导入
+│       │   │   ├── GitHubSyncService.ets      # 多 Git 平台（GitHub/Gitee/GitLab/Gitea）增量同步
+│       │   │   ├── WebDavSyncService.ets      # WebDAV PROPFIND/HEAD/GET/PUT 双向同步
+│       │   │   ├── WebClipperService.ets      # 网页 URL 剪藏为离线 Markdown
+│       │   │   ├── BackupService.ets          # 整库 .zip 备份与恢复（剔除凭据）
+│       │   │   ├── TokenVaultService.ets      # AssetStoreKit 加密托管 PAT 与 WebDAV 密码
 │       │   │   ├── ExportService.ets          # PDF/PNG/原文件导出与系统分享
-│       │   │   └── TtsService.ets             # 离线语音朗读（媒体音量通道）
+│       │   │   ├── TtsService.ets             # 离线语音朗读（媒体音量通道）
+│       │   │   ├── TtsSessionManager.ets      # AVSession 锁屏播控与 audioPlayback 后台任务
+│       │   │   ├── AppLockService.ets         # @kit.UserAuthenticationKit 人脸/指纹/PIN 应用锁
+│       │   │   ├── ClipboardUtil.ts           # 智能剪贴板内容分类（Git 仓库 / 网页 / 笔记）
+│       │   │   └── WidgetRefreshService.ets   # 批量刷新桌面卡片并自动清理失效 formId
 │       │   └── views/
-│       │       ├── BookshelfTab.ets           # 书架、全文检索、格式筛选、新建文档半模态
-│       │       ├── GitHubTab.ets              # 仓库列表与同步入口
-│       │       ├── RepoDetailPage.ets         # 仓库目录树/平铺浏览与格式角标
-│       │       ├── RepoFormSheet.ets          # 仓库新增/编辑表单（含索引范围）
-│       │       ├── ReaderPage.ets             # ArkWeb 多格式阅读/编辑页（MD/SVG/代码/TXT/CSV/HTML）
-│       │       ├── PdfReaderPage.ets          # 原生 @kit.PDFKit 阅读页
-│       │       ├── SettingsTab.ets            # 主题/旋转/同步策略/缓存统计/版本信息
+│       │       ├── BookshelfTab.ets           # 统一全量书架、全文检索、分组/标签、新建、剪藏与 PasteButton
+│       │       ├── GitHubTab.ets              # 云端同步列表（Git 仓库 + WebDAV 网盘）
+│       │       ├── RepoDetailPage.ets         # Git / WebDAV 目录树与平铺浏览
+│       │       ├── RepoFormSheet.ets          # Git 仓库新增/编辑表单（支持预填 URL）
+│       │       ├── WebDavFormSheet.ets        # WebDAV 新增/编辑表单与连接测试
+│       │       ├── ReaderPage.ets             # ArkWeb 多格式阅读、分屏编辑、书签/批注/双链与后台朗读
+│       │       ├── PdfReaderPage.ets          # 原生 @kit.PDFKit 阅读页（含页码书签）
+│       │       ├── SettingsTab.ets            # 主题/旋转/同步策略/整库备份/隐私锁/版本信息
 │       │       └── ThemeHelper.ets            # 主题、状态栏、方向、常亮与格式化工具
 │       └── resources/
+│           ├── base/profile/form_config.json    # 桌面服务卡片配置（2*2 / 2*4）
 │           ├── base/media/start_window_icon.png # 192×192 RGBA 超椭圆冷启动闪屏图标
 │           └── rawfile/reader/                  # index.html / reader.css / reader.js / vendor/
 ├── assets/cloudread_icon_1024.png             # 独立导出 1024×1024 主图标
@@ -143,6 +155,13 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.8.0` (`versionCode: 1000012`) — 锁屏后台朗读、生物识别应用锁、智能剪贴板与桌面服务卡片
+- **离线 TTS 后台长时播放与锁屏播控（`@kit.AVSessionKit` + `@kit.BackgroundTasksKit`）**：新建 `TtsSessionManager.ets`，`module.json5` 新增 `ohos.permission.KEEP_BACKGROUND_RUNNING` 与 `EntryAbility` `backgroundModes: ["audioPlayback"]`；联动 `TtsService.ets` 与 `ReaderPage.ets`，实现锁屏/通知栏标题同步、播放/暂停/停止/上下句回调及播完/退出自动释放资源。
+- **生物识别 / PIN 应用隐私锁（`@kit.UserAuthenticationKit`）**：新建 `AppLockService.ets`，`module.json5` 新增 `ohos.permission.ACCESS_BIOMETRIC`；`SettingsTab.ets` 新增「隐私与安全」开关（开启与关闭均需身份验证防误锁，跨设备恢复备份时强制置 `false`）；`EntryAbility.ets` 与 `Index.ets` 支持冷启动与后台超过 15 秒锁定并展示毛玻璃解锁浮层。
+- **合规智能剪贴板捕获（`PasteButton` 安全控件）**：新建 `ClipboardUtil.ts`（含 `node` 自检），`EntryAbility.ets` 通过免权限 `hasDataSync()` 提示剪贴板状态；`BookshelfTab.ets` 集成原生 `PasteButton` 胶囊，一键按内容自动路由至 **Git 仓库预填**（`RepoFormSheet.ets` `initialRepoUrl`）、**网页 URL 剪藏** 或 **新建剪贴板 Markdown 笔记**。
+- **HarmonyOS 桌面服务卡片（`@kit.FormKit`）**：新建 `EntryFormAbility.ets`、`WidgetCard.ets`、`WidgetRefreshService.ets` 与 `profile/form_config.json`，支持 `2*2` / `2*4` 规格展示最近阅读 Top 3（进度/格式角标）与「+ 新建」快捷入口，点击直达对应文档或新建表单；`StorageService.ets` 新增 `KEY_FORM_IDS` 与扁平化 `WidgetCardPayload`，阅读退出/退至后台自动刷新并清理失效 `formId`。
+- **验证**：`ClipboardUtil` `node` 自检通过；`make lint` 零缺陷；`make build` 成功（`16.27s`，总耗时 `0:18.78`，峰值 RSS `774.6 MiB`）；`make sign` 成功，签名包 **`5,651,924` B (`5.4 MB`)**（较 `v1.7.0` 增 `+138.4 KB`）；`hdc list targets` 当前 `[Empty]`，待连接真机通过 `make run`（`hdc install -r`）原地覆盖验收。
 
 ### `v1.7.0` (`versionCode: 1000011`) — Mermaid/宽表全屏缩放、横屏分屏编辑、沉浸阅读、新主题与自定义字体
 - **Mermaid 图表与宽表格全屏缩放**：`reader.js` / `reader.css` 为 `.mermaid-wrap` 与 `.table-wrap` 新增「全屏缩放 / 全屏表格」按钮，支持双指无损缩放（`0.3x~8x`）、单指拖动平移与双击复位。

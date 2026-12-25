@@ -7,6 +7,7 @@ import { showToastMsg } from './ThemeHelper';
 @Component
 export struct RepoFormSheet {
   editRepo?: RepoConfig;
+  initialRepoUrl?: string;
   onSaved: (repo: RepoConfig, isNew: boolean) => void = () => {};
   onCancel: () => void = () => {};
 
@@ -43,6 +44,14 @@ export struct RepoFormSheet {
       this.indexMode = this.editRepo.indexMode ?? 'docs';
     } else {
       this.mirrorInput = StorageService.getInstance().getSettings().defaultMirrorPrefix;
+      const prefill: string = (this.initialRepoUrl ?? '').trim();
+      if (prefill.length > 0) {
+        this.repoUrlInput = prefill;
+        const parsed: ParsedGitHubRepo | null = GitHubSyncService.parseRepoInput(prefill, this.provider);
+        if (parsed && parsed.provider) {
+          this.provider = parsed.provider;
+        }
+      }
     }
   }
 

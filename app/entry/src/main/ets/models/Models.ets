@@ -91,6 +91,7 @@ export interface ReaderSettings {
   codeLineNumbers?: boolean;
   codeAutoCollapse?: boolean;
   panguSpacing?: boolean;
+  appLockEnabled?: boolean;
 }
 
 export interface TocItem {
@@ -185,4 +186,17 @@ export interface ParsedGitHubRepo {
   repo: string;
   provider?: GitProviderType;
   baseUrl?: string;
+}
+
+export interface WidgetCardPayload {
+  count: number;
+  item0Id: string;
+  item0Title: string;
+  item0Meta: string;
+  item1Id: string;
+  item1Title: string;
+  item1Meta: string;
+  item2Id: string;
+  item2Title: string;
+  item2Meta: string;
 }

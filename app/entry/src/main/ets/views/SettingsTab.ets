@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { OrientationModeSetting, ReaderSettings, ReaderThemeMode, StorageStats, ThemeModeSetting } from '../models/Models';
+import { AppLockService } from '../services/AppLockService';
 import { BackupService } from '../services/BackupService';
 import { cloneSettings, StorageService } from '../services/StorageService';
 import { applyAppColorMode, applyPreferredOrientation, formatBytes, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
@@ -18,6 +19,7 @@ export struct SettingsTab {
   @State settings: ReaderSettings = StorageService.getInstance().getSettings();
   @State stats: StorageStats = StorageService.getInstance().getStorageStats();
   @State mirrorDraft: string = '';
+  @State togglingLock: boolean = false;
 
   aboutToAppear(): void {
     this.reload();
@@ -33,6 +35,35 @@ export struct SettingsTab {
   private updateSettings(next: ReaderSettings): void {
     this.settings = next;
     StorageService.getInstance().saveSettings(next);
+  }
+
+  private async handleToggleAppLock(targetVal: boolean): Promise<void> {
+    const curVal: boolean = this.settings.appLockEnabled ?? false;
+    if (targetVal === curVal || this.togglingLock) {
+      return;
+    }
+    const uiCtx: UIContext = this.getUIContext();
+    if (targetVal && !AppLockService.isAuthAvailable()) {
+      showToastMsg(uiCtx, '当前设备未设置锁屏密码或生物识别');
+      return;
+    }
+    this.togglingLock = true;
+    AppStorage.setOrCreate('isAppLockPrompting', true);
+    try {
+      const prompt: string = targetVal ? '验证身份以开启应用隐私锁' : '验证身份以关闭应用隐私锁';
+      const ok: boolean = await AppLockService.authenticate(prompt);
+      if (ok) {
+        const next: ReaderSettings = cloneSettings(this.settings);
+        next.appLockEnabled = targetVal;
+        this.updateSettings(next);
+        showToastMsg(uiCtx, targetVal ? '已开启应用隐私锁' : '已关闭应用隐私锁');
+      } else {
+        showToastMsg(uiCtx, '身份验证未通过');
+      }
+    } finally {
+      AppStorage.setOrCreate('isAppLockPrompting', false);
+      this.togglingLock = false;
+    }
   }
 
   @Builder
@@ -314,12 +345,48 @@ export struct SettingsTab {
       }
 
       ListItem() {
+        Column({ space: 10 }) {
+          Text('隐私与安全')
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_secondary'))
+            .width('100%')
+
+          Row() {
+            Column({ space: 2 }) {
+              Text('应用隐私锁（指纹 / 人脸 / 密码）')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+              Text('冷启动或退至后台超过 15 秒后需验证身份解锁')
+                .fontSize(12)
+                .fontColor($r('sys.color.font_tertiary'))
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.settings.appLockEnabled ?? false })
+              .enabled(!this.togglingLock)
+              .onChange((val: boolean) => {
+                this.handleToggleAppLock(val);
+              })
+          }
+          .width('100%')
+          .padding(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(20)
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 720 })
+      }
+
+      ListItem() {
         Column({ space: 4 }) {
           Text('MD云阅读 · HarmonyOS HDS Markdown 阅读器')
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('版本 1.7.0 · 全屏图表/表格、分屏编辑插图、沉浸阅读、护眼主题与自定义字体')
+          Text('版本 1.8.0 · 锁屏后台朗读、应用隐私锁、智能剪贴板与桌面卡片')
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }

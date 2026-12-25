@@ -12,9 +12,10 @@ import {
   RepoConfig,
   ShelfFolder,
   StorageStats,
-  WebDavConfig
+  WebDavConfig,
+  WidgetCardPayload
 } from '../models/Models';
-import { detectFileFormat, extractDocTitle, extractMarkdownTags, resolveDocFormat } from './FileFormatUtil';
+import { detectFileFormat, extractDocTitle, extractMarkdownTags, getFormatBadgeLabel, resolveDocFormat } from './FileFormatUtil';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadStorage';
@@ -26,6 +27,7 @@ const KEY_BOOKMARKS: string = 'doc_bookmarks';
 const KEY_ANNOTATIONS: string = 'doc_annotations';
 const KEY_FOLDERS: string = 'shelf_folders';
 const KEY_SETTINGS: string = 'reader_settings';
+const KEY_FORM_IDS: string = 'widget_form_ids';
 const KEY_INIT: string = 'builtin_seeded_v1';
 const KEY_SCHEMA_VERSION: string = 'schema_version';
 const SCHEMA_VERSION: number = 3;
@@ -137,7 +139,8 @@ export function createDefaultSettings(): ReaderSettings {
     customFontName: '',
     codeLineNumbers: true,
     codeAutoCollapse: true,
-    panguSpacing: false
+    panguSpacing: false,
+    appLockEnabled: false
   };
 }
 
@@ -156,7 +159,8 @@ export function cloneSettings(src: ReaderSettings): ReaderSettings {
     customFontName: src.customFontName ?? '',
     codeLineNumbers: src.codeLineNumbers ?? true,
     codeAutoCollapse: src.codeAutoCollapse ?? true,
-    panguSpacing: src.panguSpacing ?? false
+    panguSpacing: src.panguSpacing ?? false,
+    appLockEnabled: src.appLockEnabled ?? false
   };
 }
 
@@ -364,7 +368,8 @@ export class StorageService {
       customFontName: raw.customFontName ?? defaults.customFontName,
       codeLineNumbers: raw.codeLineNumbers ?? defaults.codeLineNumbers,
       codeAutoCollapse: raw.codeAutoCollapse ?? defaults.codeAutoCollapse,
-      panguSpacing: raw.panguSpacing ?? defaults.panguSpacing
+      panguSpacing: raw.panguSpacing ?? defaults.panguSpacing,
+      appLockEnabled: raw.appLockEnabled ?? defaults.appLockEnabled
     };
   }
 
@@ -1019,7 +1024,10 @@ export class StorageService {
     }
 
     if (restoredSettings && this.prefs) {
-      this.prefs.putSync(KEY_SETTINGS, JSON.stringify(this.normalizeSettings(restoredSettings)));
+      const normalized: ReaderSettings = this.normalizeSettings(restoredSettings);
+      // Avoid locking out a target device that may not have biometrics enrolled.
+      normalized.appLockEnabled = false;
+      this.prefs.putSync(KEY_SETTINGS, JSON.stringify(normalized));
       this.prefs.flushSync();
       this.writeBackupSnapshot();
     }
@@ -1291,6 +1299,79 @@ export class StorageService {
     this.prefs.flushSync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
+  }
+
+  getFormIds(): Array<string> {
+    if (!this.prefs) {
+      return [];
+    }
+    const raw: string = this.prefs.getSync(KEY_FORM_IDS, '[]') as string;
+    try {
+      const parsed: Array<string> = JSON.parse(raw) as Array<string>;
+      return Array.isArray(parsed) ? parsed.filter((id: string) => typeof id === 'string' && id.length > 0) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  addFormId(formId: string): void {
+    if (!this.prefs || formId.length === 0) {
+      return;
+    }
+    const ids: Array<string> = this.getFormIds();
+    if (ids.indexOf(formId) >= 0) {
+      return;
+    }
+    ids.push(formId);
+    this.prefs.putSync(KEY_FORM_IDS, JSON.stringify(ids));
+    this.prefs.flushSync();
+  }
+
+  removeFormId(formId: string): void {
+    if (!this.prefs || formId.length === 0) {
+      return;
+    }
+    const ids: Array<string> = this.getFormIds().filter((id: string) => id !== formId);
+    this.prefs.putSync(KEY_FORM_IDS, JSON.stringify(ids));
+    this.prefs.flushSync();
+  }
+
+  buildWidgetPayload(): WidgetCardPayload {
+    const picked: Array<DocItem> = [];
+    const seen: Set<string> = new Set<string>();
+    const recent: Array<DocItem> = this.getRecentDocs();
+    for (let i = 0; i < recent.length && picked.length < 3; i++) {
+      if (!seen.has(recent[i].id)) {
+        seen.add(recent[i].id);
+        picked.push(recent[i]);
+      }
+    }
+    if (picked.length < 3) {
+      const all: Array<DocItem> = this.getAllShelfDocs();
+      for (let i = 0; i < all.length && picked.length < 3; i++) {
+        if (!seen.has(all[i].id)) {
+          seen.add(all[i].id);
+          picked.push(all[i]);
+        }
+      }
+    }
+    const formatMeta = (doc: DocItem): string => {
+      const badge: string = getFormatBadgeLabel(resolveDocFormat(doc), doc.fileName);
+      const prog: string = doc.scrollProgress > 0.01 ? `已读 ${Math.round(doc.scrollProgress * 100)}%` : '未读';
+      return `${badge} · ${prog}`;
+    };
+    return {
+      count: picked.length,
+      item0Id: picked.length > 0 ? picked[0].id : '',
+      item0Title: picked.length > 0 ? picked[0].title : '',
+      item0Meta: picked.length > 0 ? formatMeta(picked[0]) : '',
+      item1Id: picked.length > 1 ? picked[1].id : '',
+      item1Title: picked.length > 1 ? picked[1].title : '',
+      item1Meta: picked.length > 1 ? formatMeta(picked[1]) : '',
+      item2Id: picked.length > 2 ? picked[2].id : '',
+      item2Title: picked.length > 2 ? picked[2].title : '',
+      item2Meta: picked.length > 2 ? formatMeta(picked[2]) : ''
+    };
   }
 
   getStorageStats(): StorageStats {
