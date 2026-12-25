@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.9.0` (`versionCode: 1000018`)** |
+| 当前版本 | **`v1.9.1` (`versionCode: 1000019`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.8 MB`**（`6,077,801` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.8 MB`**（`6,089,119` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -159,6 +159,17 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.9.1` (`versionCode: 1000019`) — 修复 Mermaid/SVG 全屏缩放消失与重写《欢迎使用 MD云阅读》
+- **修复 Mermaid 全屏缩放 `0×0` 塌陷与同类 SVG/缩放问题（`reader.js` / `reader.css`）**：
+  - 根因：Mermaid 生成的 `<svg width="100%" viewBox="...">` 在 Flex 弹层 `.cr-zoom-inner`（`width: auto`）下塌陷为 `0×0` px，且 `cloneNode(true)` 复制出重复 `id` / `url(#...)`；
+  - 新增 `parseSvgPixelAttr()`（正确忽略 `%` / `auto`）、`computeFitDimensions()`、`rewriteSvgCloneIds()`（最长 ID 优先替换 `<style>` 与 `url(#...)`/`href`）及 `prepareSvgCloneForZoom()`，将克隆 SVG 规范化为显式像素尺寸并隔离 ID；
+  - 举一反三同步修复：`sanitizeSvgMarkup()` 与 `renderSvgView()` 解决独立 `viewBox`-only / `width="100%"` SVG 塌陷；`crRequestSvgPng()` 导出 PNG 前写入显式 `width`/`height`；宽表全屏自动按视口缩放并作为「复位」比例；Mermaid 渲染失败时隐藏「全屏缩放」按钮；`crRender`/`crSetLang` 时自动关闭残留缩放弹层；修正 `reader.css` 中 `html[data-dir="rtl"] .cr-zoom-bar` 选择器拼写错误（原 `.cr-zoom-toolbar`）并移除 `.svg-inner` / `.cr-zoom-inner` 冲突的宽高限制。
+- **重写内置《欢迎使用 MD云阅读》（`StorageService.ets`）**：
+  - 全面覆盖 `v1.9.x` 现有能力（多格式离线阅读、Git 多平台 + WebDAV 双向同步、知识库批注与双链、后台朗读与隐私锁、10 种语言与 RTL、桌面卡片、整库备份及常用手势速查），附带可交互 GFM 宽表、代码块、KaTeX 公式、Mermaid 流程图、`<details>` 折叠、脚注与双链示例；
+  - 引入 `KEY_WELCOME_VERSION = 'builtin_welcome_ver'`（`WELCOME_DOC_VERSION = 2`），仅在旧内置文档未被用户改写时单次安全刷新（保留收藏、进度与分组）。
+- **版本与备份清单**：`app.json5` 递增至 `1000019 / "1.9.1"`，`BackupService.ets` 与 `SettingsTab.ets` 同步更新（保持 i18n 键不变）。
+- **验证**：`node --check reader.js` 与 SVG 辅助函数自检通过（`SVG_ZOOM_HELPERS_SELF_CHECK_OK`）；`make lint` 零缺陷；`make build` 成功（`15.3s`，总耗时 `0:17.60`，峰值 RSS `679.5 MiB`）；`make sign` 成功，签名包 **`6,089,119` B (`5.8 MB`)**；真机 `8AZUT26815010264` 原地覆盖安装成功（`bm dump` 确认 `1000019 / 1.9.1`），实拍确认书架内置示例已自动迁移为 `欢迎使用 MD云阅读`（`#指南`、`#示例`、`5.6 KB`、`已读 81%`），`hilog` 零崩溃。
 
 ### `v1.9.0` (`versionCode: 1000018`) — 多语言国际化（跟随系统 + 9 语种自定义 + 阿拉伯语 RTL）
 - **核心多语言引擎（`I18n.ets` + `Models.ets` + `StorageService.ets`）**：

@@ -638,6 +638,137 @@
     return active;
   }
 
+  function parseSvgPixelAttr(raw) {
+    if (!raw) return 0;
+    var s = String(raw).trim().toLowerCase();
+    if (!s || s === 'auto' || s.charAt(s.length - 1) === '%') return 0;
+    var n = parseFloat(s);
+    return (!isNaN(n) && n > 0) ? n : 0;
+  }
+
+  function computeFitDimensions(natW, natH, maxW, maxH) {
+    var w = (natW > 0 && isFinite(natW)) ? natW : 600;
+    var h = (natH > 0 && isFinite(natH)) ? natH : 400;
+    var availW = Math.max(120, maxW || 360);
+    var availH = Math.max(120, maxH || 400);
+    var scale = Math.min(availW / w, availH / h);
+    if (!isFinite(scale) || scale <= 0) scale = 1;
+    return {
+      width: Math.max(1, Math.round(w * scale)),
+      height: Math.max(1, Math.round(h * scale))
+    };
+  }
+
+  function escapeRegExpStr(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function rewriteSvgCloneIds(svgClone, suffix) {
+    var idMap = {};
+    var oldIds = [];
+    var allEls = [svgClone];
+    var descendants = svgClone.querySelectorAll ? svgClone.querySelectorAll('*') : [];
+    for (var i = 0; i < descendants.length; i++) {
+      allEls.push(descendants[i]);
+    }
+    for (var j = 0; j < allEls.length; j++) {
+      var el = allEls[j];
+      var oid = el.getAttribute ? el.getAttribute('id') : '';
+      if (oid && !Object.prototype.hasOwnProperty.call(idMap, oid)) {
+        var nid = oid + suffix;
+        idMap[oid] = nid;
+        oldIds.push(oid);
+      }
+    }
+    if (oldIds.length === 0) return;
+    // Sort longest-first so prefix IDs never corrupt longer sibling IDs
+    oldIds.sort(function (a, b) { return b.length - a.length; });
+    for (var k = 0; k < allEls.length; k++) {
+      var node = allEls[k];
+      if (!node.getAttribute) continue;
+      var curId = node.getAttribute('id');
+      if (curId && Object.prototype.hasOwnProperty.call(idMap, curId)) {
+        node.setAttribute('id', idMap[curId]);
+      }
+      var tagName = (node.localName || node.tagName || '').toLowerCase();
+      if (tagName === 'style' && node.textContent) {
+        var css = node.textContent;
+        for (var s = 0; s < oldIds.length; s++) {
+          var key = oldIds[s];
+          css = css.replace(new RegExp('#' + escapeRegExpStr(key) + '(?![A-Za-z0-9_-])', 'g'), '#' + idMap[key]);
+        }
+        node.textContent = css;
+      }
+      var refAttrs = ['style', 'marker-start', 'marker-mid', 'marker-end', 'clip-path', 'mask', 'fill', 'stroke', 'filter'];
+      for (var r = 0; r < refAttrs.length; r++) {
+        var attrName = refAttrs[r];
+        var val = node.getAttribute(attrName);
+        if (!val || val.indexOf('url(') < 0) continue;
+        var nextVal = val;
+        for (var u = 0; u < oldIds.length; u++) {
+          var uk = oldIds[u];
+          nextVal = nextVal.replace(
+            new RegExp('url\\(([\'"]?)#' + escapeRegExpStr(uk) + '\\1\\)', 'g'),
+            'url($1#' + idMap[uk] + '$1)'
+          );
+        }
+        if (nextVal !== val) node.setAttribute(attrName, nextVal);
+      }
+      var hrefAttrs = ['href', 'xlink:href'];
+      for (var h = 0; h < hrefAttrs.length; h++) {
+        var hn = hrefAttrs[h];
+        var hv = node.getAttribute(hn);
+        if (hv && hv.charAt(0) === '#') {
+          var hk = hv.slice(1);
+          if (Object.prototype.hasOwnProperty.call(idMap, hk)) {
+            node.setAttribute(hn, '#' + idMap[hk]);
+          }
+        }
+      }
+    }
+  }
+
+  function prepareSvgCloneForZoom(svgEl, availW, availH) {
+    var clone = svgEl.cloneNode(true);
+    rewriteSvgCloneIds(clone, '-zm' + Date.now().toString(36));
+    var vb = svgEl.getAttribute('viewBox') || clone.getAttribute('viewBox');
+    var natW = 0;
+    var natH = 0;
+    if (vb) {
+      var parts = vb.trim().split(/[\s,]+/);
+      if (parts.length === 4) {
+        var vw = parseFloat(parts[2]);
+        var vh = parseFloat(parts[3]);
+        if (vw > 0) natW = vw;
+        if (vh > 0) natH = vh;
+      }
+    }
+    if (!natW) natW = parseSvgPixelAttr(svgEl.getAttribute('width'));
+    if (!natH) natH = parseSvgPixelAttr(svgEl.getAttribute('height'));
+    if ((!natW || !natH) && svgEl.getBoundingClientRect) {
+      var rect = svgEl.getBoundingClientRect();
+      if (!natW && rect.width > 0) natW = rect.width;
+      if (!natH && rect.height > 0) natH = rect.height;
+    }
+    if (!natW) natW = 600;
+    if (!natH) natH = 400;
+    if (!clone.getAttribute('viewBox')) {
+      clone.setAttribute('viewBox', '0 0 ' + natW + ' ' + natH);
+    }
+    if (!clone.getAttribute('xmlns')) {
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    }
+    var fit = computeFitDimensions(natW, natH, Math.max(240, availW * 0.92), Math.max(200, availH * 0.86));
+    clone.setAttribute('width', String(fit.width));
+    clone.setAttribute('height', String(fit.height));
+    clone.style.width = fit.width + 'px';
+    clone.style.height = fit.height + 'px';
+    clone.style.maxWidth = 'none';
+    clone.style.maxHeight = 'none';
+    clone.style.display = 'block';
+    return clone;
+  }
+
   function renderMermaidBlocks() {
     if (!window.mermaid) return;
     var nodes = document.querySelectorAll('#md-content .mermaid');
@@ -659,6 +790,9 @@
           el.innerHTML = res.svg;
         }).catch(function () {
           el.innerHTML = '<pre>' + escapeHtml(code) + '</pre>';
+          var wrap = el.closest ? el.closest('.mermaid-wrap') : null;
+          var expBtn = wrap ? wrap.querySelector('.cr-expand-btn') : null;
+          if (expBtn) expBtn.style.display = 'none';
         });
       })(nodes[i]);
     }
@@ -1054,10 +1188,8 @@
       styleTags[i].textContent = stText.replace(/@import[^;]*;?/gi, '').replace(/url\s*\(\s*['"]?https?:[^)]*\)/gi, 'none');
     }
     var vb = svgEl.getAttribute('viewBox');
-    var wAttr = parseFloat(svgEl.getAttribute('width') || '');
-    var hAttr = parseFloat(svgEl.getAttribute('height') || '');
-    var natW = (!isNaN(wAttr) && wAttr > 0) ? wAttr : 0;
-    var natH = (!isNaN(hAttr) && hAttr > 0) ? hAttr : 0;
+    var natW = parseSvgPixelAttr(svgEl.getAttribute('width'));
+    var natH = parseSvgPixelAttr(svgEl.getAttribute('height'));
     if (vb) {
       var parts = vb.trim().split(/[\s,]+/);
       if (parts.length === 4) {
@@ -1146,6 +1278,18 @@
         '<div class="svg-inner" id="cr-svg-inner">' + info.markup + '</div>' +
         '</div>' +
         '<div class="svg-hint">' + escapeHtml(rL('双指无损缩放 · 单指拖动平移 · 双击放大 / 复位')) + '</div>';
+      var stageEl = document.getElementById('cr-svg-stage');
+      var svgNode = document.querySelector('#cr-svg-inner > svg');
+      if (svgNode) {
+        var stageW = (stageEl && stageEl.clientWidth > 0) ? stageEl.clientWidth : Math.max(240, (window.innerWidth || 360) - 32);
+        var stageH = (stageEl && stageEl.clientHeight > 0) ? stageEl.clientHeight : Math.max(240, (window.innerHeight || 640) - 180);
+        var svgFit = computeFitDimensions(info.natW || 600, info.natH || 400, stageW * 0.92, stageH * 0.92);
+        svgNode.style.width = svgFit.width + 'px';
+        svgNode.style.height = svgFit.height + 'px';
+        svgNode.style.maxWidth = 'none';
+        svgNode.style.maxHeight = 'none';
+        svgNode.style.display = 'block';
+      }
       applySvgTransform();
       bindSvgStageGestures();
     }
@@ -1305,7 +1449,25 @@
         outH = Math.max(1, Math.round(outH * ratio));
       }
 
-      var b64Svg = encodeBase64Utf8(markup);
+      var exportMarkup = markup;
+      try {
+        var expDoc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+        var expSvg = expDoc.documentElement;
+        if (expSvg && (expSvg.localName || expSvg.tagName || '').toLowerCase() === 'svg') {
+          if (!expSvg.getAttribute('viewBox')) {
+            expSvg.setAttribute('viewBox', '0 0 ' + baseW + ' ' + baseH);
+          }
+          if (!expSvg.getAttribute('xmlns')) {
+            expSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          }
+          expSvg.setAttribute('width', String(outW));
+          expSvg.setAttribute('height', String(outH));
+          exportMarkup = new XMLSerializer().serializeToString(expSvg);
+        }
+      } catch (serErr) {
+        exportMarkup = markup;
+      }
+      var b64Svg = encodeBase64Utf8(exportMarkup);
       var img = new Image();
       img.onload = function () {
         try {
@@ -2260,9 +2422,14 @@
     if (pct) pct.textContent = Math.round(zoomState.scale * 100) + '%';
   }
 
-  function openFullscreenZoom(cloneEl, titleText) {
+  function closeFullscreenZoom() {
     var existing = document.getElementById('cr-zoom-modal');
     if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+  }
+
+  function openFullscreenZoom(cloneEl, titleText) {
+    closeFullscreenZoom();
+    var fitScale = 1;
     zoomState.scale = 1;
     zoomState.tx = 0;
     zoomState.ty = 0;
@@ -2281,11 +2448,24 @@
       '<div class="cr-zoom-stage" id="cr-zoom-stage"><div class="cr-zoom-inner" id="cr-zoom-inner"></div></div>';
     document.body.appendChild(modal);
 
+    var stage = document.getElementById('cr-zoom-stage');
     var inner = document.getElementById('cr-zoom-inner');
     if (inner && cloneEl) inner.appendChild(cloneEl);
 
+    if (cloneEl && cloneEl.tagName && cloneEl.tagName.toUpperCase() === 'TABLE' && stage) {
+      var tw = cloneEl.offsetWidth || 0;
+      var th = cloneEl.offsetHeight || 0;
+      var sw = (stage.clientWidth || window.innerWidth) - 24;
+      var sh = (stage.clientHeight || (window.innerHeight - 60)) - 24;
+      if (tw > 0 && th > 0 && sw > 0 && sh > 0 && (tw > sw || th > sh)) {
+        fitScale = Math.max(0.35, Math.min(1, sw / tw, sh / th));
+        zoomState.scale = fitScale;
+        applyZoomTransform();
+      }
+    }
+
     document.getElementById('cr-zm-close').addEventListener('click', function () {
-      if (modal.parentNode) modal.parentNode.removeChild(modal);
+      closeFullscreenZoom();
     });
     document.getElementById('cr-zm-in').addEventListener('click', function () {
       zoomState.scale = Math.min(8, zoomState.scale * 1.25);
@@ -2296,13 +2476,12 @@
       applyZoomTransform();
     });
     document.getElementById('cr-zm-fit').addEventListener('click', function () {
-      zoomState.scale = 1;
+      zoomState.scale = fitScale;
       zoomState.tx = 0;
       zoomState.ty = 0;
       applyZoomTransform();
     });
 
-    var stage = document.getElementById('cr-zoom-stage');
     var ptrs = {};
     var lastX = 0;
     var lastY = 0;
@@ -2324,8 +2503,13 @@
         lastY = ev.clientY;
         var now = Date.now();
         if (now - lastTap < 280) {
-          zoomState.scale = zoomState.scale > 1.2 ? 1 : 2.2;
-          if (zoomState.scale === 1) { zoomState.tx = 0; zoomState.ty = 0; }
+          if (zoomState.scale > fitScale * 1.15) {
+            zoomState.scale = fitScale;
+            zoomState.tx = 0;
+            zoomState.ty = 0;
+          } else {
+            zoomState.scale = Math.min(8, fitScale * 2.2);
+          }
           applyZoomTransform();
           lastTap = 0;
         } else {
@@ -2376,7 +2560,10 @@
         ev.stopPropagation();
         var wrap = this.closest('.mermaid-wrap');
         var svg = wrap ? wrap.querySelector('svg') : null;
-        if (svg) openFullscreenZoom(svg.cloneNode(true), rL('Mermaid 图表'));
+        if (svg) {
+          var prepared = prepareSvgCloneForZoom(svg, window.innerWidth || 360, Math.max(240, (window.innerHeight || 640) - 60));
+          openFullscreenZoom(prepared, rL('Mermaid 图表'));
+        }
       });
       mmdWraps[i].appendChild(btn);
     }
@@ -2463,6 +2650,7 @@
       i18nMap = {};
     }
     applyLangAttr(lang);
+    closeFullscreenZoom();
     var oldBar = document.getElementById('cr-sel-bar');
     if (oldBar && oldBar.parentNode) oldBar.parentNode.removeChild(oldBar);
     var container = document.getElementById('md-content');
@@ -2484,6 +2672,7 @@
         i18nMap = payload.i18n;
       }
       applyLangAttr(payload.lang || 'zh-Hans');
+      closeFullscreenZoom();
       currentDocRelPath = payload.docRelPath || 'index.md';
       currentFileName = payload.fileName || currentDocRelPath || 'index.md';
       currentFormat = payload.format || 'md';

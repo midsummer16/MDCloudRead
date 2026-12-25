@@ -733,15 +733,10 @@ body.mode-wide #reader-root {
   align-items: center;
   justify-content: center;
   will-change: transform;
-  max-width: 94%;
-  max-height: 94%;
+  flex-shrink: 0;
 }
 
 .svg-inner svg {
-  max-width: 90vw;
-  max-height: calc(100vh - 180px);
-  width: auto;
-  height: auto;
   display: block;
 }
 
@@ -1206,8 +1201,8 @@ mark.cr-hl-pulse {
 .cr-zoom-inner {
   transform-origin: center center;
   will-change: transform;
-  max-width: 96%;
-  max-height: 96%;
+  display: inline-block;
+  flex-shrink: 0;
   padding: 12px;
 }
 
@@ -1225,16 +1220,13 @@ mark.cr-hl-pulse {
 }
 
 .cr-zoom-inner svg {
-  max-width: 92vw;
-  max-height: 80vh;
-  width: auto;
-  height: auto;
+  display: block;
 }
 
 /* ====== RTL support (Arabic UI) while preserving LTR for code & math ====== */
 html[data-dir="rtl"] .cr-sel-bar,
 html[data-dir="rtl"] .fmt-toolbar,
-html[data-dir="rtl"] .cr-zoom-toolbar,
+html[data-dir="rtl"] .cr-zoom-bar,
 html[data-dir="rtl"] .frontmatter-card {
   direction: rtl;
 }

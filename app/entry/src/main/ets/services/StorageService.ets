@@ -30,6 +30,8 @@ const KEY_FOLDERS: string = 'shelf_folders';
 const KEY_SETTINGS: string = 'reader_settings';
 const KEY_FORM_IDS: string = 'widget_form_ids';
 const KEY_INIT: string = 'builtin_seeded_v1';
+const KEY_WELCOME_VERSION: string = 'builtin_welcome_ver';
+const WELCOME_DOC_VERSION: number = 2;
 const KEY_SCHEMA_VERSION: string = 'schema_version';
 const SCHEMA_VERSION: number = 3;
 const BACKUP_FILE_NAME: string = 'cloudread_index_backup.json';
@@ -52,31 +54,43 @@ interface RankedSearchHit {
   titleMatched: boolean;
 }
 
-const WELCOME_MARKDOWN: string = `# 欢迎使用 MD云阅读
+const WELCOME_MARKDOWN: string = `---
+title: 欢迎使用 MD云阅读
+version: "1.9.1"
+tags: [指南, 示例]
+---
 
-> 基于 **HarmonyOS HDS 设计规范** 与 **离线 ArkWeb 引擎** 打造的 Markdown 文档阅读器。
+# 欢迎使用 MD云阅读
+
+> [!TIP]
+> 基于 **HarmonyOS Stage 模型**、**HDS 悬浮毛玻璃设计规范**、**离线 ArkWeb 引擎** 与 **原生 PDFKit** 打造的全能多格式技术文档阅读器。
 
 ## 核心能力速览
 
-- [x] **离线全功能渲染**：内置 \`markdown-it\`、\`highlight.js\`、\`KaTeX\` 与 \`Mermaid\`
-- [x] **本地文档导入**：支持多选 \`.md\` 与含相对路径配图的 \`.zip\` 文档包
-- [x] **GitHub 仓库同步**：支持公开与私有仓库（PAT 加密托管）、指定分支/子目录、国内镜像加速与自动检测更新
-- [x] **鸿蒙原生视觉**：自动适配系统浅色 / 深色模式与护眼纸感阅读主题
+- [x] **多格式离线阅读**：支持 Markdown、独立 SVG 矢量图、原生 PDF、代码 / JSON 折叠树、TXT / LOG、CSV / TSV 表格及离线 HTML
+- [x] **统一书架与云端双向同步**：支持 **GitHub / Gitee / GitLab / Gitea** 增量拉取（默认分支自动探测 + 目录树同步）与 **WebDAV**（坚果云 / Alist / NAS / Nextcloud）双向回推；同步资料按文件夹呈现
+- [x] **知识库与创作**：全格式书签、4 色划线批注与一键导出读书笔记、自定义分组与 \`#标签\`、Obsidian \`[[双链]]\` 与反向链接、横屏 50/50 分屏编辑与零权限相册插图
+- [x] **听书、隐私与系统集成**：离线语音朗读（媒体音量键控制 + \`AVSession\` 锁屏后台播控）、生物识别/PIN 应用隐私锁、\`PasteButton\` 智能剪贴板识别、\`2×2 / 2×4\` 桌面服务卡片与网页 URL 剪藏
+- [x] **多语言与舒适体验**：默认跟随系统语言，支持自定义 **简中 / 繁中 / English / 日本語 / 한국어 / العربية（RTL）/ Deutsch / Italiano / Français**；内置暖纸感 / 护眼绿 / OLED 纯黑主题、自定义本地字体与陀螺仪自动旋转
 
 ---
 
-## 1. GFM 表格与排版示例
+## 1. 核心能力与架构一览
 
-| 模块 | 实现技术 | 特点 |
+| 模块 | 核心能力 | 实现技术 |
 | :--- | :--- | :--- |
-| 主框架 | \`HdsNavigation\` + \`HdsTabs\` | 滚动渐变模糊标题栏与沉浸式避让 |
-| 阅读内核 | 离线 \`ArkWeb\` + \`rawfile\` | 支持复杂表格、数学公式、图表与图片缩放 |
-| 密钥安全 | \`AssetStoreKit\` | 私有仓库 PAT 令牌硬件级加密隔离 |
-| 仓库同步 | Zipball + ETag / Commit SHA | 无变更 304 跳过，节省流量与 API 配额 |
+| 主框架与视觉 | 悬浮毛玻璃 \`HdsTabs\`、全容器弹性回弹、10 种语言与 RTL 适配 | \`@kit.UIDesignKit\` + \`@kit.LocalizationKit\` |
+| 多格式阅读 | MD（表格/公式/Mermaid/Alerts/折叠/脚注）、SVG 无损缩放、代码/JSON 树、CSV 排序筛选、离线 HTML | 离线 \`ArkWeb\` + \`rawfile\` |
+| 原生 PDF | 加密解锁、目录与页码书签、滑块跳页、文内搜索、单/双页与连续滚动 | \`@kit.PDFKit\` |
+| 云端同步 | 多 Git 平台（PAT 加密、镜像加速、分支自动探测）、WebDAV 双向同步与冲突副本保护 | \`NetworkKit\` + \`RCP\` + \`AssetStoreKit\` |
+| 离线朗读与播控 | 分段朗读、倍速切换、媒体音量通道、锁屏与通知栏后台播控 | \`CoreSpeechKit\` + \`AVSessionKit\` + \`BackgroundTasksKit\` |
+| 安全与备份 | 生物识别/PIN 应用锁、整库 \`.zip\` 备份恢复（自动剔除私有凭据）、文件管理多格式直开 | \`UserAuthenticationKit\` + \`zlib\` + \`FileOpen\` |
+
+> 提示：点击本表格右上角 **全屏表格**，体验双指无损缩放与拖拽查看宽表。
 
 ---
 
-## 2. 代码高亮与一键复制
+## 2. 代码高亮、行号、折叠与一键复制
 
 \`\`\`typescript
 import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
@@ -87,7 +101,7 @@ export struct CloudReadSample {
 
   build() {
     Column({ space: 12 }) {
-      Text(\`MD云阅读 已就绪: \${this.count}\`)
+      Text(\`MD云阅读 v1.9.1 已就绪: \${this.count}\`)
         .fontColor($r('sys.color.font_primary'))
     }
   }
@@ -110,21 +124,45 @@ $$
 
 ## 4. 离线 Mermaid 流程图
 
+> 点击下方流程图右上角 **全屏缩放**，即可在独立画布中双指放大、拖动或双击复位。
+
 \`\`\`mermaid
 flowchart LR
-  A["本地 .md / .zip 导入"] --> C["应用沙箱托管"]
-  B["GitHub Zipball 同步"] --> C
-  C --> D["ArkWeb 离线引擎"]
-  D --> E["TOC 大纲 / 搜索 / 图片缩放"]
+  A["本地导入 / 新建 / 剪藏"] --> D["应用沙箱托管"]
+  B["Git 仓库增量同步"] --> D
+  C["WebDAV 双向同步"] --> D
+  D --> E["ArkWeb / PDFKit 离线引擎"]
+  E --> F["书签 / 批注 / 双链 / 朗读"]
 \`\`\`
 
 ---
 
-## 5. 快速体验提示
+## 5. 折叠面板、脚注与双链体验
 
-1. 点击右上角 **目录** 图标可快速跳转到任意章节。
-2. 点击 **排版** 图标可切换 **护眼纸感**、字号、行距与页边距。
-3. 本地导入或本欢迎文档支持点击右上角 **编辑** 按钮进行轻量修订；GitHub 同步文档保持只读以避免覆盖上游修改。
+<details>
+<summary>点击展开：支持的文件格式与导出能力</summary>
+
+- **文档与矢量**：\`.md\`、\`.markdown\`、\`.svg\`（可导出高清 PNG / 系统分享）、\`.pdf\`
+- **代码与配置**：\`.json\`（支持格式化与折叠树）、\`.xml\`、\`.yaml\`、\`.ts/.ets/.js/.py/.c/.cpp/.go/.rs/.sql\` 等 38 种语言
+- **纯文本与表格**：\`.txt\`、\`.log\`、\`.csv\`、\`.tsv\`（智能排序、筛选、分页加载）
+- **网页与整包**：离线 \`.html\`（禁用脚本安全清洗）、含配图 \`.zip\` 文档包
+
+</details>
+
+尝试点击双链跳转回本文：[[欢迎使用 MD云阅读]]，也可以点击右上角脚注标号体验页内跳转[^1]。
+
+[^1]: MD云阅读所有本地文档、批注与配置均保存在设备沙箱中，应用升级时采用原地覆盖安装（保留全部数据），并支持随时导出整库 \`.zip\` 备份。
+
+---
+
+## 6. 常用手势与操作速查
+
+1. **目录与知识库**：点击右上角 **目录** 按钮，可切换「目录 / 书签 / 批注 / 双链」4 个页签。
+2. **划词高亮与批注**：在正文中长按选中文本，**四色高亮栏自动出现在选区下方**（避免遮挡系统「复制 / 全选」菜单），支持一键划线或写批注并汇总导出为读书笔记 \`.md\`。
+3. **沉浸阅读**：点击正文空白段落可隐藏/恢复顶栏；横屏编辑 Markdown 自动开启 50/50 分屏实时预览并支持从相册插图。
+4. **排版与多语言**：点击 **排版** 可切换暖纸感 / 护眼绿 / OLED 纯黑、自定义本地字体、代码折叠、中英文混排空格与屏幕旋转；前往 **设置 → 应用语言** 可实时切换语言。
+5. **听书与隐私**：点击 **朗读** 开启离线听书并支持锁屏后台控制；在 **设置 → 隐私与安全** 可启用指纹 / 人脸 / 密码应用锁。
+6. **智能粘贴与云同步**：书架点击 **粘贴** 自动识别 Git 仓库、网页剪藏链接或笔记文本；在 **云同步** 配置仓库或 WebDAV 后，同步资料自动按文件夹聚合在书架中。
 `;
 
 export function createDefaultSettings(): ReaderSettings {
@@ -455,12 +493,35 @@ export class StorageService {
       return;
     }
     const seeded: boolean = this.prefs.getSync(KEY_INIT, false) as boolean;
+    const savedWelcomeVer: number = this.prefs.getSync(KEY_WELCOME_VERSION, 0) as number;
     const existingDocs: Array<DocItem> = this.getAllDocs();
     if (seeded || existingDocs.length > 0) {
       if (!seeded) {
         this.prefs.putSync(KEY_INIT, true);
-        this.prefs.flushSync();
       }
+      if (savedWelcomeVer < WELCOME_DOC_VERSION) {
+        const idx: number = existingDocs.findIndex((d: DocItem) => d.id === 'builtin_welcome' && d.sourceType === 'builtin');
+        if (idx >= 0) {
+          const target: DocItem = existingDocs[idx];
+          try {
+            const oldText: string = fileIo.accessSync(target.filePath) ? fileIo.readTextSync(target.filePath) : '';
+            if (oldText.indexOf('## 核心能力速览') >= 0 && oldText.indexOf('## 5. 快速体验提示') >= 0) {
+              this.ensureDir(target.baseDir);
+              this.writeTextFile(target.filePath, WELCOME_MARKDOWN);
+              const updatedStat: fileIo.Stat = fileIo.statSync(target.filePath);
+              target.title = '欢迎使用 MD云阅读';
+              target.fileSize = updatedStat.size;
+              target.updatedAt = Date.now();
+              target.tags = extractMarkdownTags(WELCOME_MARKDOWN);
+              this.saveDocsInternal(existingDocs);
+            }
+          } catch {
+            // keep existing welcome file intact if unreadable
+          }
+        }
+        this.prefs.putSync(KEY_WELCOME_VERSION, WELCOME_DOC_VERSION);
+      }
+      this.prefs.flushSync();
       return;
     }
     const welcomeDir: string = `${this.getLocalDocsDir()}/builtin_welcome`;
@@ -484,12 +545,13 @@ export class StorageService {
       scrollProgress: 0,
       isFavorite: true,
       fileFormat: 'md',
-      tags: ['示例', '指南']
+      tags: extractMarkdownTags(WELCOME_MARKDOWN)
     };
     const docs: Array<DocItem> = this.getAllDocs();
     docs.unshift(welcomeDoc);
     this.saveDocsInternal(docs);
     this.prefs.putSync(KEY_INIT, true);
+    this.prefs.putSync(KEY_WELCOME_VERSION, WELCOME_DOC_VERSION);
     this.prefs.flushSync();
   }
 
