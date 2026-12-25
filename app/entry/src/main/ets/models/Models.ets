@@ -14,6 +14,10 @@ export type ReaderThemeMode = 'auto' | 'paper' | 'green' | 'oled';
 
 export type OrientationModeSetting = 'sensor' | 'system' | 'portrait';
 
+export type AppLanguageMode = 'system' | 'zh-Hans' | 'zh-Hant' | 'en' | 'ja' | 'ko' | 'ar' | 'de' | 'it' | 'fr';
+
+export type ResolvedLanguage = 'zh-Hans' | 'zh-Hant' | 'en' | 'ja' | 'ko' | 'ar' | 'de' | 'it' | 'fr';
+
 export interface DocItem {
   id: string;
   title: string;
@@ -92,6 +96,7 @@ export interface ReaderSettings {
   codeAutoCollapse?: boolean;
   panguSpacing?: boolean;
   appLockEnabled?: boolean;
+  languageMode?: AppLanguageMode;
 }
 
 export interface TocItem {
@@ -199,4 +204,9 @@ export interface WidgetCardPayload {
   item2Id: string;
   item2Title: string;
   item2Meta: string;
+  appTitle?: string;
+  newBtn?: string;
+  emptyTitle?: string;
+  emptyDesc?: string;
+  isRtl?: boolean;
 }

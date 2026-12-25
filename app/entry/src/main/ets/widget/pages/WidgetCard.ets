@@ -13,6 +13,11 @@ struct WidgetCard {
   @LocalStorageProp('item2Id') item2Id: string = '';
   @LocalStorageProp('item2Title') item2Title: string = '';
   @LocalStorageProp('item2Meta') item2Meta: string = '';
+  @LocalStorageProp('appTitle') appTitle: string = 'MD云阅读';
+  @LocalStorageProp('newBtn') newBtn: string = '+ 新建';
+  @LocalStorageProp('emptyTitle') emptyTitle: string = '暂无最近文档';
+  @LocalStorageProp('emptyDesc') emptyDesc: string = '点击打开书架开始阅读';
+  @LocalStorageProp('isRtl') isRtl: boolean = false;
 
   @Builder
   private docRow(docId: string, title: string, meta: string) {
@@ -54,14 +59,14 @@ struct WidgetCard {
   build() {
     Column({ space: 6 }) {
       Row() {
-        Text('MD云阅读')
+        Text(this.appTitle)
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('sys.color.font_primary'))
           .layoutWeight(1)
           .maxLines(1)
 
-        Text('+ 新建')
+        Text(this.newBtn)
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_on_primary'))
@@ -82,10 +87,10 @@ struct WidgetCard {
 
       if (this.count <= 0) {
         Column({ space: 4 }) {
-          Text('暂无最近文档')
+          Text(this.emptyTitle)
             .fontSize(12)
             .fontColor($r('sys.color.font_secondary'))
-          Text('点击打开书架开始阅读')
+          Text(this.emptyDesc)
             .fontSize(10)
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -118,6 +123,7 @@ struct WidgetCard {
     }
     .width('100%')
     .height('100%')
+    .direction(this.isRtl ? Direction.Rtl : Direction.Ltr)
     .padding(12)
     .backgroundColor($r('sys.color.comp_background_list_card'))
     .onClick(() => {

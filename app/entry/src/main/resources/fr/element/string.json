@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Lecteur Markdown MD CloudRead"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Entrée principale MD CloudRead"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MD CloudRead"
+    },
+    {
+      "name": "EntryFormAbility_desc",
+      "value": "Widget d'accueil MD CloudRead"
+    },
+    {
+      "name": "EntryFormAbility_label",
+      "value": "Carte MD CloudRead"
+    },
+    {
+      "name": "widget_recent_display_name",
+      "value": "Récents"
+    },
+    {
+      "name": "widget_recent_desc",
+      "value": "Reprendre rapidement les documents récents ou créer un Markdown"
+    }
+  ]
+}

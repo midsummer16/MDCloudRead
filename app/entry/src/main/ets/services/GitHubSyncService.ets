@@ -4,6 +4,7 @@ import { connection, http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocItem, GitProviderType, ParsedGitHubRepo, ReaderSettings, RepoConfig, SyncResult } from '../models/Models';
 import { isIndexableForRepoMode } from './FileFormatUtil';
+import { L, Lf } from './I18n';
 import { scanAndPrunePackageDir } from './ImportService';
 import { StorageService } from './StorageService';
 import { TokenVaultService } from './TokenVaultService';
@@ -150,20 +151,20 @@ export class GitHubSyncService {
     }
     const lower: string = rawMsg.toLowerCase();
     if (code === 2300028 || lower.indexOf('timeout') >= 0 || lower.indexOf('timed out') >= 0) {
-      return '网络连接超时，请检查网络或配置加速镜像前缀';
+      return L('网络连接超时，请检查网络或配置加速镜像前缀');
     }
     if (code === 2300006 || lower.indexOf('resolve host') >= 0 || lower.indexOf('dns') >= 0) {
-      return '域名解析失败，请检查网络连接';
+      return L('域名解析失败，请检查网络连接');
     }
     if (code === 2300007 || lower.indexOf("couldn't connect") >= 0 || lower.indexOf('connect failed') >= 0) {
-      return '无法连接服务器，请检查网络或配置加速镜像前缀';
+      return L('无法连接服务器，请检查网络或配置加速镜像前缀');
     }
     if (code === 2300060 || code === 2300058 || lower.indexOf('ssl') >= 0 || lower.indexOf('certificate') >= 0) {
-      return 'HTTPS 证书校验失败，请检查系统时间或网络';
+      return L('HTTPS 证书校验失败，请检查系统时间或网络');
     }
     const clean: string = rawMsg.replace(/\s+/g, ' ').trim();
     if (clean.length === 0 || clean === '[object Object]') {
-      return code > 0 ? `网络请求异常 (${code})` : '同步发生未知网络异常';
+      return code > 0 ? Lf('网络请求异常 ({0})', [String(code)]) : L('同步发生未知网络异常');
     }
     return clean.length > 120 ? `${clean.slice(0, 117)}...` : clean;
   }
@@ -354,7 +355,7 @@ export class GitHubSyncService {
       `https://gitee.com/api/v5/repos/${repo.owner}/${repo.repo}/git/trees/${encBranch}?recursive=1${tokenQuery}`;
     const treeRes: HttpFetchResult = await GitHubSyncService.requestUrl(treeUrl, apiHeaders, false);
     if (treeRes.statusCode !== 200 || treeRes.textData.length === 0) {
-      const msg: string = `Gitee 目录树获取失败 (HTTP ${treeRes.statusCode})`;
+      const msg: string = Lf('Gitee 目录树获取失败 (HTTP {0})', [String(treeRes.statusCode)]);
       repo.lastError = msg;
       storage.saveRepo(repo);
       return { success: false, updated: false, docCount: repo.docCount, message: msg };
@@ -367,7 +368,7 @@ export class GitHubSyncService {
         entries = parsed.tree;
       }
     } catch {
-      const msg: string = 'Gitee 目录树响应解析失败';
+      const msg: string = L('Gitee 目录树响应解析失败');
       repo.lastError = msg;
       storage.saveRepo(repo);
       return { success: false, updated: false, docCount: repo.docCount, message: msg };
@@ -404,8 +405,8 @@ export class GitHubSyncService {
     const totalMatched: number = candidates.length;
     if (totalMatched === 0) {
       const msg: string = cleanSub.length > 0
-        ? `子目录 ${cleanSub} 下未找到可索引文档`
-        : '仓库中未找到可索引文档';
+        ? Lf('子目录 {0} 下未找到可索引文档', [cleanSub])
+        : L('仓库中未找到可索引文档');
       repo.lastError = '';
       repo.lastSyncAt = Date.now();
       repo.docCount = 0;
@@ -479,7 +480,7 @@ export class GitHubSyncService {
     await Promise.all(workers);
 
     if (downloadedCount === 0) {
-      const msg: string = 'Gitee 文档下载失败（可能触发限流或登录校验）';
+      const msg: string = L('Gitee 文档下载失败（可能触发限流或登录校验）');
       repo.lastError = msg;
       storage.saveRepo(repo);
       return { success: false, updated: false, docCount: repo.docCount, message: msg };
@@ -503,7 +504,7 @@ export class GitHubSyncService {
     storage.saveRepo(repo);
 
     const suffix: string = totalMatched > MAX_GITEE_DOCS
-      ? `（共匹配 ${totalMatched} 篇，大仓可配置子目录如 docs）`
+      ? Lf('（共匹配 {0} 篇，大仓可配置子目录如 docs）', [String(totalMatched)])
       : '';
     hilog.info(DOMAIN, TAG, 'Synced Gitee repo %{public}s/%{public}s@%{public}s: %{public}d/%{public}d docs',
       repo.owner, repo.repo, branch, newDocs.length, totalMatched);
@@ -511,7 +512,7 @@ export class GitHubSyncService {
       success: true,
       updated: true,
       docCount: newDocs.length,
-      message: `同步成功，共 ${newDocs.length} 篇文档${suffix}`
+      message: `${Lf('同步成功，共 {0} 篇文档', [String(newDocs.length)])}${suffix}`
     };
   }
 
@@ -594,7 +595,7 @@ export class GitHubSyncService {
     if (cleanSub.length > 0) {
       const subDir: string = `${topDir}/${cleanSub}`;
       if (!fileIo.accessSync(subDir)) {
-        throw new Error(`仓库中未找到子目录: ${cleanSub}`);
+        throw new Error(Lf('仓库中未找到子目录: {0}', [cleanSub]));
       }
       return subDir;
     }
@@ -603,7 +604,7 @@ export class GitHubSyncService {
 
   static async syncRepo(repo: RepoConfig, force: boolean): Promise<SyncResult> {
     if (GitHubSyncService.syncingIds.has(repo.id)) {
-      return { success: false, updated: false, docCount: repo.docCount, message: '该仓库正在同步中' };
+      return { success: false, updated: false, docCount: repo.docCount, message: L('该仓库正在同步中') };
     }
     GitHubSyncService.syncingIds.add(repo.id);
     const storage: StorageService = StorageService.getInstance();
@@ -614,12 +615,12 @@ export class GitHubSyncService {
 
     try {
       if (!force && (repo.wifiOnly || settings.globalWifiOnly) && !GitHubSyncService.isWifiConnected()) {
-        return { success: false, updated: false, docCount: repo.docCount, message: '已跳过：当前非 Wi-Fi 网络' };
+        return { success: false, updated: false, docCount: repo.docCount, message: L('已跳过：当前非 Wi-Fi 网络') };
       }
 
       const token: string = repo.isPrivate ? await TokenVaultService.getToken(repo.id) : '';
       if (repo.isPrivate && token.length === 0) {
-        repo.lastError = '私有仓库缺少 PAT 令牌，请在编辑仓库中重新填入';
+        repo.lastError = L('私有仓库缺少 PAT 令牌，请在编辑仓库中重新填入');
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: repo.lastError };
       }
@@ -660,7 +661,7 @@ export class GitHubSyncService {
         repo.lastSyncAt = Date.now();
         repo.lastError = '';
         storage.saveRepo(repo);
-        return { success: true, updated: false, docCount: repo.docCount, message: '已是最新版本 (304)' };
+        return { success: true, updated: false, docCount: repo.docCount, message: L('已是最新版本 (304)') };
       }
       if (checkRes.statusCode === 200) {
         let remoteSha: string = '';
@@ -687,7 +688,7 @@ export class GitHubSyncService {
           repo.lastEtag = nextEtag;
           repo.lastError = '';
           storage.saveRepo(repo);
-          return { success: true, updated: false, docCount: repo.docCount, message: '已是最新版本' };
+          return { success: true, updated: false, docCount: repo.docCount, message: L('已是最新版本') };
         }
         if (remoteSha.length > 0) {
           nextSha = remoteSha;
@@ -697,12 +698,12 @@ export class GitHubSyncService {
         hilog.warn(DOMAIN, TAG, 'GitHub API rate-limited (403) for %{public}s/%{public}s, falling back to direct zipball',
           repo.owner, repo.repo);
       } else if (checkRes.statusCode === 401 || checkRes.statusCode === 403) {
-        const msg: string = `${providerLabel} 鉴权或限流失败 (HTTP ${checkRes.statusCode})`;
+        const msg: string = Lf('{0} 鉴权或限流失败 (HTTP {1})', [providerLabel, String(checkRes.statusCode)]);
         repo.lastError = msg;
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: msg };
       } else if (checkRes.statusCode === 404 || checkRes.statusCode === 422) {
-        const msg: string = `仓库或分支未找到 (${repo.owner}/${repo.repo}@${branch})`;
+        const msg: string = Lf('仓库或分支未找到 ({0}/{1}@{2})', [repo.owner, repo.repo, branch]);
         repo.lastError = msg;
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: msg };
@@ -742,13 +743,13 @@ export class GitHubSyncService {
         }
       }
       if (dlRes.statusCode < 200 || dlRes.statusCode >= 300 || !dlRes.binaryData || dlRes.binaryData.byteLength === 0) {
-        const msg: string = `Zipball 下载失败 (HTTP ${dlRes.statusCode})`;
+        const msg: string = Lf('Zipball 下载失败 (HTTP {0})', [String(dlRes.statusCode)]);
         repo.lastError = msg;
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: msg };
       }
       if (!GitHubSyncService.isZipBuffer(dlRes.binaryData)) {
-        const msg: string = '远端未返回有效 ZIP 文件（可能触发登录校验、分支错误或镜像异常）';
+        const msg: string = L('远端未返回有效 ZIP 文件（可能触发登录校验、分支错误或镜像异常）');
         repo.lastError = msg;
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: msg };
@@ -782,7 +783,7 @@ export class GitHubSyncService {
         success: true,
         updated: true,
         docCount: newDocs.length,
-        message: `同步成功，共 ${newDocs.length} 篇文档`
+        message: Lf('同步成功，共 {0} 篇文档', [String(newDocs.length)])
       };
     } catch (err) {
       const msg: string = GitHubSyncService.formatSyncError(err as Object);
@@ -806,7 +807,7 @@ export class GitHubSyncService {
   static async syncAllManual(): Promise<string> {
     const repos: Array<RepoConfig> = StorageService.getInstance().getRepos();
     if (repos.length === 0) {
-      return '暂无已配置的 Git 仓库';
+      return L('暂无已配置的 Git 仓库');
     }
     let updatedCount: number = 0;
     let failCount: number = 0;
@@ -818,7 +819,7 @@ export class GitHubSyncService {
         updatedCount += 1;
       }
     }
-    return `同步完成：${updatedCount} 个仓库有更新` + (failCount > 0 ? `，${failCount} 个失败` : '');
+    return Lf('同步完成：{0} 个仓库有更新', [String(updatedCount)]) + (failCount > 0 ? Lf('，{0} 个失败', [String(failCount)]) : '');
   }
 
   static async autoSyncDueRepos(): Promise<void> {

@@ -9,10 +9,11 @@ import {
   HdsTabsController,
   ScrollEffectType
 } from '@kit.UIDesignKit';
-import { DocItem, ReaderNavParam, RepoConfig, WebDavConfig } from '../models/Models';
+import { DocItem, ReaderNavParam, RepoConfig, ResolvedLanguage, WebDavConfig } from '../models/Models';
 import { AppLockService } from '../services/AppLockService';
 import { resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
+import { L, Lf } from '../services/I18n';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
@@ -41,6 +42,7 @@ struct Index {
   @StorageProp('pendingOpenDocSeq') @Watch('consumePendingOpenDoc') pendingOpenDocSeq: number = 0;
   @StorageProp('openAddRepoSeq') @Watch('onExternalAddRepoTrigger') openAddRepoSeq: number = 0;
   @StorageProp('isAppLocked') @Watch('onLockChanged') isAppLocked: boolean = false;
+  @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
   private lastHandledAddRepoSeq: number = 0;
 
   @State currentTab: number = 0;
@@ -96,7 +98,7 @@ struct Index {
     this.unlocking = true;
     AppStorage.setOrCreate('isAppLockPrompting', true);
     try {
-      const ok: boolean = await AppLockService.authenticate('解锁 MD云阅读');
+      const ok: boolean = await AppLockService.authenticate(L('解锁 MD云阅读', this.appLang));
       if (ok) {
         AppStorage.setOrCreate('isAppLocked', false);
       }
@@ -143,12 +145,12 @@ struct Index {
 
   private getTabTitle(): string {
     if (this.currentTab === 0) {
-      return '书架';
+      return L('书架', this.appLang);
     }
     if (this.currentTab === 1) {
-      return '云端同步';
+      return L('云端同步', this.appLang);
     }
-    return '设置';
+    return L('设置', this.appLang);
   }
 
   private getActiveScrollers(): Array<Scroller> {
@@ -165,12 +167,12 @@ struct Index {
     try {
       const uiCtx = this.getUIContext();
       const res = await uiCtx.getPromptAction().showActionMenu({
-        title: '新建、导入或剪藏文档',
+        title: L('新建、导入或剪藏文档', this.appLang),
         buttons: [
-          { text: '新建本地 Markdown 文档', color: '#0A59F7' },
-          { text: '导入文档 (.md/.svg/.pdf/.txt/.csv/.html/代码)', color: '#0A59F7' },
-          { text: '导入 .zip 整包（含多格式与配图）', color: '#0A59F7' },
-          { text: '网页 URL 剪藏为离线 .md', color: '#0A59F7' }
+          { text: L('新建本地 Markdown 文档', this.appLang), color: '#0A59F7' },
+          { text: L('导入文档 (.md/.svg/.pdf/.txt/.csv/.html/代码)', this.appLang), color: '#0A59F7' },
+          { text: L('导入 .zip 整包（含多格式与配图）', this.appLang), color: '#0A59F7' },
+          { text: L('网页 URL 剪藏为离线 .md', this.appLang), color: '#0A59F7' }
         ]
       });
       if (res.index === 0) {
@@ -189,14 +191,14 @@ struct Index {
       if (res.index === 1) {
         const added: Array<DocItem> = await ImportService.importSupportedFiles(hostCtx);
         if (added.length > 0) {
-          showToastMsg(uiCtx, `已导入 ${added.length} 份文档`);
+          showToastMsg(uiCtx, Lf('已导入 {0} 份文档', [String(added.length)], this.appLang));
         }
       } else if (res.index === 2) {
         const added: Array<DocItem> = await ImportService.importZipPackage(hostCtx);
         if (added.length > 0) {
-          showToastMsg(uiCtx, `已解压导入 ${added.length} 份文档`);
+          showToastMsg(uiCtx, Lf('已解压导入 {0} 份文档', [String(added.length)], this.appLang));
         } else {
-          showToastMsg(uiCtx, 'ZIP 包中未发现支持的文档');
+          showToastMsg(uiCtx, L('ZIP 包中未发现支持的文档', this.appLang));
         }
       }
     } catch {
@@ -210,7 +212,7 @@ struct Index {
         {
           content: {
             icon: $r('sys.symbol.plus'),
-            label: '导入文档',
+            label: L('导入文档', this.appLang),
             action: () => {
               this.triggerImportFromMenu();
             }
@@ -223,28 +225,28 @@ struct Index {
         {
           content: {
             icon: $r('sys.symbol.arrow_clockwise'),
-            label: '全部同步',
+            label: L('全部同步', this.appLang),
             action: async () => {
-              showToastMsg(this.getUIContext(), '开始同步所有云端源...');
+              showToastMsg(this.getUIContext(), L('开始同步所有云端源...', this.appLang));
               const gitMsg: string = await GitHubSyncService.syncAllManual();
               const davMsg: string = await WebDavSyncService.syncAllManual();
               const msg: string = [gitMsg, davMsg].filter((s: string) => s.length > 0).join('；');
-              showToastMsg(this.getUIContext(), msg || '同步完成');
+              showToastMsg(this.getUIContext(), msg || L('同步完成', this.appLang));
             }
           }
         },
         {
           content: {
             icon: $r('sys.symbol.plus'),
-            label: '添加云端源',
+            label: L('添加云端源', this.appLang),
             action: async () => {
               try {
                 const uiCtx = this.getUIContext();
                 const res = await uiCtx.getPromptAction().showActionMenu({
-                  title: '添加云端同步源',
+                  title: L('添加云端同步源', this.appLang),
                   buttons: [
-                    { text: 'Git 仓库 (GitHub/Gitee/GitLab/Gitea)', color: '#0A59F7' },
-                    { text: 'WebDAV 网盘 (坚果云/Alist/NAS)', color: '#0A59F7' }
+                    { text: L('Git 仓库 (GitHub/Gitee/GitLab/Gitea)', this.appLang), color: '#0A59F7' },
+                    { text: L('WebDAV 网盘 (坚果云/Alist/NAS)', this.appLang), color: '#0A59F7' }
                   ]
                 });
                 if (res.index === 0) {
@@ -307,7 +309,7 @@ struct Index {
       onSaved: (saved: RepoConfig, isNew: boolean) => {
         this.showAddRepoSheet = false;
         this.prefillRepoUrl = '';
-        showToastMsg(this.getUIContext(), isNew ? '已添加仓库，正在后台拉取...' : '仓库已更新');
+        showToastMsg(this.getUIContext(), L(isNew ? '已添加仓库，正在后台拉取...' : '仓库已更新', this.appLang));
         GitHubSyncService.syncRepo(saved, true).then((res) => {
           showToastMsg(this.getUIContext(), res.message);
         });
@@ -324,7 +326,7 @@ struct Index {
     WebDavFormSheet({
       onSaved: (saved: WebDavConfig, isNew: boolean) => {
         this.showAddWebDavSheet = false;
-        showToastMsg(this.getUIContext(), isNew ? '已添加 WebDAV，开始同步...' : 'WebDAV 已更新');
+        showToastMsg(this.getUIContext(), L(isNew ? '已添加 WebDAV，开始同步...' : 'WebDAV 已更新', this.appLang));
         WebDavSyncService.syncWebDav(saved, true).then((res) => {
           showToastMsg(this.getUIContext(), res.message);
         });
@@ -343,17 +345,17 @@ struct Index {
         TabContent() {
           BookshelfTab({ navPathStack: this.navPathStack, scroller: this.bookshelfScroller })
         }
-        .tabBar(this.tabItemBuilder(0, '书架', $r('sys.symbol.book_pages'), $r('sys.symbol.book_pages_fill'), 0))
+        .tabBar(this.tabItemBuilder(0, L('书架', this.appLang), $r('sys.symbol.book_pages'), $r('sys.symbol.book_pages_fill'), 0))
 
         TabContent() {
           GitHubTab({ navPathStack: this.navPathStack, scroller: this.githubScroller })
         }
-        .tabBar(this.tabItemBuilder(1, '云同步', $r('sys.symbol.cloud'), $r('sys.symbol.cloud_fill'), this.unreadRepoCount))
+        .tabBar(this.tabItemBuilder(1, L('云同步', this.appLang), $r('sys.symbol.cloud'), $r('sys.symbol.cloud_fill'), this.unreadRepoCount))
 
         TabContent() {
           SettingsTab({ scroller: this.settingsScroller })
         }
-        .tabBar(this.tabItemBuilder(2, '设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill'), 0))
+        .tabBar(this.tabItemBuilder(2, L('设置', this.appLang), $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill'), 0))
       }
       .barOverlap(true)
       .barBackgroundBlurStyle(BlurStyle.COMPONENT_THICK)
@@ -448,14 +450,14 @@ struct Index {
         SymbolGlyph($r('sys.symbol.lock_fill'))
           .fontSize(48)
           .fontColor([$r('sys.color.brand')])
-        Text('MD云阅读已锁定')
+        Text(L('MD云阅读已锁定', this.appLang))
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('sys.color.font_primary'))
-        Text('请验证指纹、人脸或锁屏密码继续阅读')
+        Text(L('请验证指纹、人脸或锁屏密码继续阅读', this.appLang))
           .fontSize(13)
           .fontColor($r('sys.color.font_secondary'))
-        Button(this.unlocking ? '正在验证...' : '点击验证解锁')
+        Button(this.unlocking ? L('正在验证...', this.appLang) : L('点击验证解锁', this.appLang))
           .height(42)
           .padding({ left: 28, right: 28 })
           .backgroundColor($r('sys.color.brand'))
@@ -475,5 +477,6 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .direction(this.appLang === 'ar' ? Direction.Rtl : Direction.Ltr)
   }
 }

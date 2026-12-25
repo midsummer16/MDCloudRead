@@ -2,6 +2,23 @@
   'use strict';
 
   var currentTheme = 'light';
+  var currentLang = 'zh-Hans';
+  var i18nMap = {};
+  function rL(key) {
+    return (i18nMap && i18nMap[key]) ? i18nMap[key] : key;
+  }
+  function rLf(key, args) {
+    var txt = rL(key);
+    for (var i = 0; i < args.length; i++) {
+      txt = txt.replace('{' + i + '}', String(args[i]));
+    }
+    return txt;
+  }
+  function applyLangAttr(lang) {
+    currentLang = lang || 'zh-Hans';
+    document.documentElement.setAttribute('lang', currentLang);
+    document.documentElement.setAttribute('data-dir', currentLang === 'ar' ? 'rtl' : 'ltr');
+  }
   var searchHits = [];
   var activeHitIndex = -1;
   var lastScrollReport = 0;
@@ -264,7 +281,7 @@
         '<span class="frontmatter-val">' + escapeHtml(entries[i].value) + '</span>' +
         '</div>';
     }
-    return '<section class="frontmatter-card" aria-label="文档元数据">' + rows + '</section>\n';
+    return '<section class="frontmatter-card" aria-label="' + escapeHtml(rL('文档元数据')) + '">' + rows + '</section>\n';
   }
 
   function preprocessDetails(protectedText, codeTokens) {
@@ -273,8 +290,8 @@
       var idx = detailTokens.length;
       var isOpen = /\bopen\b/i.test(attrs || '');
       var restoredSummary = summary ? restoreCodeSegments(summary, codeTokens) : '';
-      var cleanSummary = restoredSummary ? restoredSummary.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : '点击展开详情';
-      detailTokens.push({ open: isOpen, summary: cleanSummary || '点击展开详情' });
+      var cleanSummary = restoredSummary ? restoredSummary.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : rL('点击展开详情');
+      detailTokens.push({ open: isOpen, summary: cleanSummary || rL('点击展开详情') });
       return '\n\n@@CRDETAILS_OPEN_' + idx + '@@\n\n';
     });
     text = text.replace(/<\/details>/gi, '\n\n@@CRDETAILS_CLOSE@@\n\n');
@@ -363,7 +380,7 @@
         });
       }
       listHtml += '<li id="cr-fn-' + num + '">' + renderedBody +
-        ' <a class="cr-fn-back" href="#cr-fnref-' + num + '" aria-label="返回正文">↩</a></li>';
+        ' <a class="cr-fn-back" href="#cr-fnref-' + num + '" aria-label="' + escapeHtml(rL('返回正文')) + '">↩</a></li>';
     }
     out += '\n<section class="cr-footnotes"><hr/><ol>' + listHtml + '</ol></section>';
     return out;
@@ -455,13 +472,13 @@
         bodyCodeHtml = '<pre><code class="hljs">' + highlighted + '</code></pre>';
       }
       var toggleHtml = shouldCollapse
-        ? '<button type="button" class="code-collapse-btn" data-total-lines="' + lineCount + '">展开全部 ' + lineCount + ' 行</button>'
+        ? '<button type="button" class="code-collapse-btn" data-total-lines="' + lineCount + '">' + escapeHtml(rLf('展开全部 {0} 行', [lineCount])) + '</button>'
         : '';
       return (
         '<div class="code-wrap' + (shouldCollapse ? ' is-collapsed' : '') + '">' +
         '<div class="code-header">' +
-        '<span class="code-lang">' + label + (lineCount >= 2 ? (' · ' + lineCount + ' 行') : '') + '</span>' +
-        '<button type="button" class="copy-btn" data-code="' + b64Code + '">复制</button>' +
+        '<span class="code-lang">' + label + (lineCount >= 2 ? (' · ' + escapeHtml(rLf('{0} 行', [lineCount]))) : '') + '</span>' +
+        '<button type="button" class="copy-btn" data-code="' + b64Code + '">' + escapeHtml(rL('复制')) + '</button>' +
         '</div>' +
         bodyCodeHtml +
         toggleHtml +
@@ -523,11 +540,11 @@
 
   function enhanceAlerts(container) {
     var labels = {
-      note: '说明 · NOTE',
-      tip: '提示 · TIP',
-      important: '重要 · IMPORTANT',
-      warning: '警告 · WARNING',
-      caution: '注意 · CAUTION'
+      note: rL('说明 · NOTE'),
+      tip: rL('提示 · TIP'),
+      important: rL('重要 · IMPORTANT'),
+      warning: rL('警告 · WARNING'),
+      caution: rL('注意 · CAUTION')
     };
     var blockquotes = container.querySelectorAll('blockquote');
     for (var i = 0; i < blockquotes.length; i++) {
@@ -576,7 +593,7 @@
       tocList.push({
         id: hid,
         level: Number(h.tagName.slice(1)),
-        text: title || ('章节 ' + (tocList.length + 1))
+        text: title || rLf('章节 {0}', [tocList.length + 1])
       });
     }
   }
@@ -658,7 +675,7 @@
           bridge().copyCode(text);
         }
         var old = btn.textContent;
-        btn.textContent = '已复制';
+        btn.textContent = rL('已复制');
         setTimeout(function () {
           btn.textContent = old;
         }, 1200);
@@ -673,7 +690,7 @@
         if (!wrap) return;
         var nowCollapsed = wrap.classList.toggle('is-collapsed');
         var total = this.getAttribute('data-total-lines') || '';
-        this.textContent = nowCollapsed ? ('展开全部 ' + total + ' 行') : '收起代码';
+        this.textContent = nowCollapsed ? rLf('展开全部 {0} 行', [total]) : rL('收起代码');
       });
     }
 
@@ -1028,7 +1045,7 @@
     var parseErr = doc.querySelector('parsererror');
     var svgEl = doc.documentElement;
     if (parseErr || !svgEl || (svgEl.localName || svgEl.tagName || '').toLowerCase() !== 'svg') {
-      return { ok: false, markup: '', natW: 0, natH: 0, elCount: 0, error: parseErr ? (parseErr.textContent || 'XML 解析失败').slice(0, 160) : '非有效 SVG 根节点' };
+      return { ok: false, markup: '', natW: 0, natH: 0, elCount: 0, error: parseErr ? (parseErr.textContent || rL('XML 解析失败')).slice(0, 160) : rL('非有效 SVG 根节点') };
     }
     sanitizeSvgElementTree(svgEl);
     var styleTags = svgEl.querySelectorAll('style');
@@ -1085,29 +1102,29 @@
     svgState.natH = info.natH;
     svgState.elCount = info.elCount;
 
-    var sizeText = (info.natW > 0 && info.natH > 0) ? (info.natW + ' × ' + info.natH) : '自适应尺寸';
+    var sizeText = (info.natW > 0 && info.natH > 0) ? (info.natW + ' × ' + info.natH) : rL('自适应尺寸');
     var byteText = formatByteCount(new TextEncoder().encode(currentRawText).length);
 
     var toolbarHtml = '<div class="fmt-toolbar svg-toolbar">' +
       '<div class="fmt-seg">' +
-      '<button type="button" class="fmt-chip' + (svgState.viewMode === 'preview' ? ' active' : '') + '" data-svg-mode="preview">图形预览</button>' +
-      '<button type="button" class="fmt-chip' + (svgState.viewMode === 'source' ? ' active' : '') + '" data-svg-mode="source">SVG 源码</button>' +
+      '<button type="button" class="fmt-chip' + (svgState.viewMode === 'preview' ? ' active' : '') + '" data-svg-mode="preview">' + escapeHtml(rL('图形预览')) + '</button>' +
+      '<button type="button" class="fmt-chip' + (svgState.viewMode === 'source' ? ' active' : '') + '" data-svg-mode="source">' + escapeHtml(rL('SVG 源码')) + '</button>' +
       '</div>' +
       (svgState.viewMode === 'preview'
         ? '<div class="fmt-seg">' +
-          '<button type="button" class="svg-bg-dot bg-checker' + (svgState.bg === 'checker' ? ' active' : '') + '" data-svg-bg="checker" title="棋盘格"></button>' +
-          '<button type="button" class="svg-bg-dot bg-light' + (svgState.bg === 'light' ? ' active' : '') + '" data-svg-bg="light" title="纯白"></button>' +
-          '<button type="button" class="svg-bg-dot bg-slate' + (svgState.bg === 'slate' ? ' active' : '') + '" data-svg-bg="slate" title="深灰"></button>' +
-          '<button type="button" class="svg-bg-dot bg-dark' + (svgState.bg === 'dark' ? ' active' : '') + '" data-svg-bg="dark" title="纯黑"></button>' +
+          '<button type="button" class="svg-bg-dot bg-checker' + (svgState.bg === 'checker' ? ' active' : '') + '" data-svg-bg="checker" title="' + escapeHtml(rL('透明棋盘格')) + '"></button>' +
+          '<button type="button" class="svg-bg-dot bg-light' + (svgState.bg === 'light' ? ' active' : '') + '" data-svg-bg="light" title="' + escapeHtml(rL('纯白')) + '"></button>' +
+          '<button type="button" class="svg-bg-dot bg-slate' + (svgState.bg === 'slate' ? ' active' : '') + '" data-svg-bg="slate" title="' + escapeHtml(rL('深灰')) + '"></button>' +
+          '<button type="button" class="svg-bg-dot bg-dark' + (svgState.bg === 'dark' ? ' active' : '') + '" data-svg-bg="dark" title="' + escapeHtml(rL('纯黑')) + '"></button>' +
           '</div>' +
           '<div class="fmt-seg">' +
           '<button type="button" class="fmt-btn" id="cr-svg-out">−</button>' +
           '<span class="fmt-meta" id="cr-svg-zoom-pct">' + Math.round(svgState.scale * 100) + '%</span>' +
           '<button type="button" class="fmt-btn" id="cr-svg-in">+</button>' +
-          '<button type="button" class="fmt-btn" id="cr-svg-fit">适应</button>' +
+          '<button type="button" class="fmt-btn" id="cr-svg-fit">' + escapeHtml(rL('适应')) + '</button>' +
           '</div>'
-        : '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">复制源码</button>') +
-      '<span class="fmt-meta">' + escapeHtml(sizeText) + (info.ok ? (' · ' + info.elCount + ' 元素') : '') + ' · ' + escapeHtml(byteText) + '</span>' +
+        : '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">' + escapeHtml(rL('复制源码')) + '</button>') +
+      '<span class="fmt-meta">' + escapeHtml(sizeText) + (info.ok ? (' · ' + escapeHtml(rLf('{0} 元素', [info.elCount]))) : '') + ' · ' + escapeHtml(byteText) + '</span>' +
       '</div>';
 
     if (svgState.viewMode === 'source') {
@@ -1121,14 +1138,14 @@
       }
     } else if (!info.ok) {
       container.innerHTML = toolbarHtml +
-        '<div class="fmt-error-box">SVG 解析失败：' + escapeHtml(info.error) + '</div>' +
+        '<div class="fmt-error-box">' + escapeHtml(rLf('SVG 解析失败：{0}', [info.error])) + '</div>' +
         '<div class="code-viewer-card">' + buildNumberedCodeHtml(currentRawText, 'xml') + '</div>';
     } else {
       container.innerHTML = toolbarHtml +
         '<div class="svg-stage bg-' + svgState.bg + '" id="cr-svg-stage">' +
         '<div class="svg-inner" id="cr-svg-inner">' + info.markup + '</div>' +
         '</div>' +
-        '<div class="svg-hint">双指无损缩放 · 单指拖动平移 · 双击放大 / 复位</div>';
+        '<div class="svg-hint">' + escapeHtml(rL('双指无损缩放 · 单指拖动平移 · 双击放大 / 复位')) + '</div>';
       applySvgTransform();
       bindSvgStageGestures();
     }
@@ -1272,7 +1289,7 @@
       var markup = svgState.sanitizedMarkup || sanitizeSvgMarkup(currentRawText).markup;
       if (!markup) {
         if (bridge() && typeof bridge().onSvgPngError === 'function') {
-          bridge().onSvgPngError('SVG 内容为空或解析失败');
+          bridge().onSvgPngError(rL('SVG 内容为空或解析失败'));
         }
         return;
       }
@@ -1315,13 +1332,13 @@
           }
         } catch (err) {
           if (bridge() && typeof bridge().onSvgPngError === 'function') {
-            bridge().onSvgPngError('绘制 PNG 失败: ' + String(err));
+            bridge().onSvgPngError(rLf('绘制 PNG 失败: {0}', [String(err)]));
           }
         }
       };
       img.onerror = function () {
         if (bridge() && typeof bridge().onSvgPngError === 'function') {
-          bridge().onSvgPngError('SVG 转光栅图像失败');
+          bridge().onSvgPngError(rL('SVG 转光栅图像失败'));
         }
       };
       img.src = 'data:image/svg+xml;base64,' + b64Svg;
@@ -1376,7 +1393,7 @@
         }
       }
       if (len > maxChildren) {
-        inner += '<div class="jt-more">... 其余 ' + (len - maxChildren) + ' 项已省略</div>';
+        inner += '<div class="jt-more">' + escapeHtml(rLf('... 其余 {0} 项已省略', [len - maxChildren])) + '</div>';
       }
       return '<details class="jt-node"' + openAttr + '><summary>' + labelPart +
         '<span class="jt-meta">' + escapeHtml(summaryMeta) + '</span></summary>' +
@@ -1436,19 +1453,19 @@
 
     var toolbar = '<div class="fmt-toolbar">' +
       '<span class="fmt-badge">' + escapeHtml(lang.toUpperCase()) + '</span>' +
-      '<span class="fmt-meta">' + linesCount + ' 行 · ' + escapeHtml(byteText) + '</span>' +
+      '<span class="fmt-meta">' + escapeHtml(rLf('{0} 行', [linesCount])) + ' · ' + escapeHtml(byteText) + '</span>' +
       '<div class="fmt-spacer"></div>' +
       (codeState.isJson && codeState.jsonValid
         ? '<div class="fmt-seg">' +
-          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'code' ? ' active' : '') + '" data-code-mode="code">原源码</button>' +
-          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'formatted' ? ' active' : '') + '" data-code-mode="formatted">格式化</button>' +
-          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'tree' ? ' active' : '') + '" data-code-mode="tree">折叠树</button>' +
+          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'code' ? ' active' : '') + '" data-code-mode="code">' + escapeHtml(rL('原源码')) + '</button>' +
+          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'formatted' ? ' active' : '') + '" data-code-mode="formatted">' + escapeHtml(rL('格式化')) + '</button>' +
+          '<button type="button" class="fmt-chip' + (codeState.viewMode === 'tree' ? ' active' : '') + '" data-code-mode="tree">' + escapeHtml(rL('折叠树')) + '</button>' +
           '</div>'
         : '') +
       (codeState.viewMode !== 'tree'
-        ? '<button type="button" class="fmt-btn' + (codeState.wrap ? ' active' : '') + '" id="cr-code-wrap">' + (codeState.wrap ? '取消换行' : '自动换行') + '</button>'
-        : '<button type="button" class="fmt-btn" id="cr-jt-expand">全展开</button><button type="button" class="fmt-btn" id="cr-jt-collapse">全收起</button>') +
-      '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">复制</button>' +
+        ? '<button type="button" class="fmt-btn' + (codeState.wrap ? ' active' : '') + '" id="cr-code-wrap">' + escapeHtml(rL(codeState.wrap ? '取消换行' : '自动换行')) + '</button>'
+        : '<button type="button" class="fmt-btn" id="cr-jt-expand">' + escapeHtml(rL('全展开')) + '</button><button type="button" class="fmt-btn" id="cr-jt-collapse">' + escapeHtml(rL('全收起')) + '</button>') +
+      '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">' + escapeHtml(rL('复制')) + '</button>' +
       '</div>';
 
     var bodyHtml = '';
@@ -1514,12 +1531,12 @@
 
     var toolbar = '<div class="fmt-toolbar">' +
       '<div class="fmt-seg">' +
-      '<button type="button" class="fmt-chip' + (txtState.mode === 'prose' ? ' active' : '') + '" data-txt-mode="prose">长文排版</button>' +
-      '<button type="button" class="fmt-chip' + (txtState.mode === 'mono' ? ' active' : '') + '" data-txt-mode="mono">等宽行号</button>' +
+      '<button type="button" class="fmt-chip' + (txtState.mode === 'prose' ? ' active' : '') + '" data-txt-mode="prose">' + escapeHtml(rL('长文排版')) + '</button>' +
+      '<button type="button" class="fmt-chip' + (txtState.mode === 'mono' ? ' active' : '') + '" data-txt-mode="mono">' + escapeHtml(rL('等宽行号')) + '</button>' +
       '</div>' +
-      '<span class="fmt-meta">' + lines.length + ' 行 · ' + escapeHtml(byteText) + '</span>' +
+      '<span class="fmt-meta">' + escapeHtml(rLf('{0} 行', [lines.length])) + ' · ' + escapeHtml(byteText) + '</span>' +
       '<div class="fmt-spacer"></div>' +
-      '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">复制全文</button>' +
+      '<button type="button" class="fmt-btn primary" id="cr-copy-raw-btn">' + escapeHtml(rL('复制全文')) + '</button>' +
       '</div>';
 
     if (txtState.mode === 'mono') {
@@ -1543,7 +1560,7 @@
           body += '<p class="txt-para">' + escapeHtml(line) + '</p>';
         }
       }
-      container.innerHTML = toolbar + '<div class="txt-prose">' + (body || '<div class="loading-tip">（空文本）</div>') + '</div>';
+      container.innerHTML = toolbar + '<div class="txt-prose">' + (body || '<div class="loading-tip">' + escapeHtml(rL('（空文本）')) + '</div>') + '</div>';
     }
 
     computeDocStats(container);
@@ -1666,7 +1683,7 @@
     var showCount = Math.min(indices.length, csvState.visibleLimit);
 
     if (statEl) {
-      statEl.textContent = indices.length + ' / ' + csvState.rows.length + ' 行 · ' + totalCols + ' 列';
+      statEl.textContent = rLf('{0} / {1} 行 · {2} 列', [indices.length, csvState.rows.length, totalCols]);
     }
 
     var thead = '<thead><tr><th class="csv-idx-col">#</th>';
@@ -1674,7 +1691,7 @@
       var indicator = '';
       if (csvState.sortCol === c && csvState.sortDir === 1) indicator = ' ▲';
       if (csvState.sortCol === c && csvState.sortDir === -1) indicator = ' ▼';
-      thead += '<th class="csv-sortable" data-csv-col="' + c + '">' + escapeHtml(headers[c] || ('列 ' + (c + 1))) + '<span class="csv-sort-ind">' + indicator + '</span></th>';
+      thead += '<th class="csv-sortable" data-csv-col="' + c + '">' + escapeHtml(headers[c] || rLf('列 {0}', [c + 1])) + '<span class="csv-sort-ind">' + indicator + '</span></th>';
     }
     thead += '</tr></thead>';
 
@@ -1690,7 +1707,7 @@
     tbody += '</tbody>';
 
     var moreBtn = showCount < indices.length
-      ? '<div class="csv-more-wrap"><button type="button" class="fmt-btn primary" id="cr-csv-more">加载更多 (+500 行，剩余 ' + (indices.length - showCount) + ' 行)</button></div>'
+      ? '<div class="csv-more-wrap"><button type="button" class="fmt-btn primary" id="cr-csv-more">' + escapeHtml(rLf('加载更多 (+500 行，剩余 {0} 行)', [indices.length - showCount])) + '</button></div>'
       : '';
 
     host.innerHTML = '<div class="csv-scroll"><table class="csv-table">' + thead + tbody + '</table></div>' + moreBtn;
@@ -1723,7 +1740,7 @@
     var isTsv = /\.tsv$/i.test(currentFileName || '');
     var parsed = parseDelimitedText(currentRawText, isTsv ? '\t' : ',');
     if (parsed.length === 0) {
-      container.innerHTML = '<div class="loading-tip">（空表格）</div>';
+      container.innerHTML = '<div class="loading-tip">' + escapeHtml(rL('（空表格）')) + '</div>';
       tocList = [];
       currentStats = { charCount: 0, wordCount: 0, readMinutes: 1, headingCount: 0 };
       notifyMetaReady();
@@ -1735,7 +1752,7 @@
     }
     var headers = [];
     for (var c = 0; c < maxCols; c++) {
-      headers.push(parsed[0][c] !== undefined ? parsed[0][c] : ('列 ' + (c + 1)));
+      headers.push(parsed[0][c] !== undefined ? parsed[0][c] : rLf('列 {0}', [c + 1]));
     }
     csvState.headers = headers;
     csvState.rows = parsed.slice(1);
@@ -1748,8 +1765,8 @@
     container.innerHTML = '<div class="fmt-toolbar csv-toolbar">' +
       '<span class="fmt-badge">' + (isTsv ? 'TSV' : 'CSV') + '</span>' +
       '<span class="fmt-meta" id="cr-csv-stat"></span>' +
-      '<input type="search" id="cr-csv-filter" class="csv-filter-input" placeholder="筛选表格行关键字..." />' +
-      '<button type="button" class="fmt-btn" id="cr-csv-reset">重置排序</button>' +
+      '<input type="search" id="cr-csv-filter" class="csv-filter-input" placeholder="' + escapeHtml(rL('筛选表格行关键字...')) + '" />' +
+      '<button type="button" class="fmt-btn" id="cr-csv-reset">' + escapeHtml(rL('重置排序')) + '</button>' +
       '</div>' +
       '<div id="cr-csv-table-host"></div>';
 
@@ -1839,16 +1856,16 @@
   function renderHtmlView(container) {
     var sanitized = sanitizeHtmlDocument(htmlState.rawHtml, htmlState.mode === 'styled');
     var toolbar = '<div class="fmt-toolbar">' +
-      '<span class="fmt-badge">离线安全模式 · 已禁用脚本</span>' +
+      '<span class="fmt-badge">' + escapeHtml(rL('离线安全模式 · 已禁用脚本')) + '</span>' +
       '<div class="fmt-spacer"></div>' +
       '<div class="fmt-seg">' +
-      '<button type="button" class="fmt-chip' + (htmlState.mode === 'reader' ? ' active' : '') + '" data-html-mode="reader">阅读排版</button>' +
-      '<button type="button" class="fmt-chip' + (htmlState.mode === 'styled' ? ' active' : '') + '" data-html-mode="styled">保留原样式</button>' +
+      '<button type="button" class="fmt-chip' + (htmlState.mode === 'reader' ? ' active' : '') + '" data-html-mode="reader">' + escapeHtml(rL('阅读排版')) + '</button>' +
+      '<button type="button" class="fmt-chip' + (htmlState.mode === 'styled' ? ' active' : '') + '" data-html-mode="styled">' + escapeHtml(rL('保留原样式')) + '</button>' +
       '</div>' +
       '</div>';
 
     var styleBlock = sanitized.styleCss ? ('<style class="cr-scoped-html-style">' + sanitized.styleCss + '</style>') : '';
-    container.innerHTML = toolbar + styleBlock + '<div class="html-sandbox-body">' + (sanitized.bodyHtml || '<div class="loading-tip">（空网页）</div>') + '</div>';
+    container.innerHTML = toolbar + styleBlock + '<div class="html-sandbox-body">' + (sanitized.bodyHtml || '<div class="loading-tip">' + escapeHtml(rL('（空网页）')) + '</div>') + '</div>';
     buildTocFromDom(container);
     computeDocStats(container);
     bindInteractions(container);
@@ -2017,9 +2034,9 @@
     var colors = ['yellow', 'green', 'blue', 'pink'];
     var html = '';
     for (var i = 0; i < colors.length; i++) {
-      html += '<button type="button" class="cr-sel-dot dot-' + colors[i] + '" data-hl-color="' + colors[i] + '" aria-label="高亮"></button>';
+      html += '<button type="button" class="cr-sel-dot dot-' + colors[i] + '" data-hl-color="' + colors[i] + '" aria-label="' + escapeHtml(rL('高亮')) + '"></button>';
     }
-    html += '<button type="button" class="cr-sel-note-btn" data-hl-note="1">写批注</button>';
+    html += '<button type="button" class="cr-sel-note-btn" data-hl-note="1">' + escapeHtml(rL('写批注')) + '</button>';
     bar.innerHTML = html;
     document.body.appendChild(bar);
 
@@ -2202,7 +2219,7 @@
       }
     }
     if (!excerpt) {
-      excerpt = currentFileName || '阅读位置';
+      excerpt = currentFileName || rL('阅读位置');
     }
     return JSON.stringify({
       scrollRatio: ratio,
@@ -2254,12 +2271,12 @@
     modal.id = 'cr-zoom-modal';
     modal.className = 'cr-zoom-modal';
     modal.innerHTML = '<div class="cr-zoom-bar">' +
-      '<span class="cr-zoom-title">' + escapeHtml(titleText || '全屏预览') + '</span>' +
+      '<span class="cr-zoom-title">' + escapeHtml(titleText || rL('全屏预览')) + '</span>' +
       '<button type="button" class="fmt-btn" id="cr-zm-out">−</button>' +
       '<span class="fmt-meta" id="cr-zoom-pct">100%</span>' +
       '<button type="button" class="fmt-btn" id="cr-zm-in">+</button>' +
-      '<button type="button" class="fmt-btn" id="cr-zm-fit">复位</button>' +
-      '<button type="button" class="fmt-btn primary" id="cr-zm-close">关闭</button>' +
+      '<button type="button" class="fmt-btn" id="cr-zm-fit">' + escapeHtml(rL('复位')) + '</button>' +
+      '<button type="button" class="fmt-btn primary" id="cr-zm-close">' + escapeHtml(rL('关闭')) + '</button>' +
       '</div>' +
       '<div class="cr-zoom-stage" id="cr-zoom-stage"><div class="cr-zoom-inner" id="cr-zoom-inner"></div></div>';
     document.body.appendChild(modal);
@@ -2354,12 +2371,12 @@
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cr-expand-btn';
-      btn.textContent = '全屏缩放';
+      btn.textContent = rL('全屏缩放');
       btn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         var wrap = this.closest('.mermaid-wrap');
         var svg = wrap ? wrap.querySelector('svg') : null;
-        if (svg) openFullscreenZoom(svg.cloneNode(true), 'Mermaid 图表');
+        if (svg) openFullscreenZoom(svg.cloneNode(true), rL('Mermaid 图表'));
       });
       mmdWraps[i].appendChild(btn);
     }
@@ -2370,12 +2387,12 @@
       var tbtn = document.createElement('button');
       tbtn.type = 'button';
       tbtn.className = 'cr-expand-btn';
-      tbtn.textContent = '全屏表格';
+      tbtn.textContent = rL('全屏表格');
       tbtn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         var wrap = this.closest('.table-wrap');
         var tbl = wrap ? wrap.querySelector('table') : null;
-        if (tbl) openFullscreenZoom(tbl.cloneNode(true), '表格全屏预览');
+        if (tbl) openFullscreenZoom(tbl.cloneNode(true), rL('表格全屏预览'));
       });
       tblWraps[j].appendChild(tbtn);
     }
@@ -2412,7 +2429,7 @@
     html = restoreWikilinksHtml(html, wikiCtx.tokens);
 
     var fmHtml = renderFrontmatterCard(fm.entries);
-    container.innerHTML = (fmHtml + html) || '<p class="loading-tip">（空文档）</p>';
+    container.innerHTML = (fmHtml + html) || '<p class="loading-tip">' + escapeHtml(rL('（空文档）')) + '</p>';
 
     enhanceTaskLists(container);
     enhanceAlerts(container);
@@ -2439,11 +2456,34 @@
     }
   };
 
+  window.crSetLang = function (lang, i18nJson) {
+    try {
+      i18nMap = (typeof i18nJson === 'string') ? JSON.parse(i18nJson) : (i18nJson || {});
+    } catch (e) {
+      i18nMap = {};
+    }
+    applyLangAttr(lang);
+    var oldBar = document.getElementById('cr-sel-bar');
+    if (oldBar && oldBar.parentNode) oldBar.parentNode.removeChild(oldBar);
+    var container = document.getElementById('md-content');
+    if (!container) return;
+    if (currentFormat === 'svg') renderSvgView(container);
+    else if (currentFormat === 'code') renderCodeView(container);
+    else if (currentFormat === 'txt') renderTxtView(container);
+    else if (currentFormat === 'csv') renderCsvView(container);
+    else if (currentFormat === 'html') renderHtmlView(container);
+    else if (currentRawText) renderMarkdownBody(currentRawText, container);
+  };
+
   window.crRender = function (payloadBase64) {
     try {
       var raw = decodeBase64Utf8(payloadBase64);
       var payload = JSON.parse(raw);
 
+      if (payload.i18n && typeof payload.i18n === 'object') {
+        i18nMap = payload.i18n;
+      }
+      applyLangAttr(payload.lang || 'zh-Hans');
       currentDocRelPath = payload.docRelPath || 'index.md';
       currentFileName = payload.fileName || currentDocRelPath || 'index.md';
       currentFormat = payload.format || 'md';

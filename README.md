@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.8.5` (`versionCode: 1000017`)** |
+| 当前版本 | **`v1.9.0` (`versionCode: 1000018`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.5 MB`**（`5,721,663` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.8 MB`**（`6,077,801` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -23,7 +23,7 @@
 | **云端双向同步** | 支持 **GitHub / Gitee / GitLab / Gitea**（PAT 硬件级加密托管、镜像加速、ETag/SHA 增量同步、索引范围切换）与 **WebDAV 网盘**（坚果云 / Alist / NAS / Nextcloud，支持 `PROPFIND / HEAD / GET / PUT` 双向回推与冲突副本保护） | `@kit.NetworkKit` + `@kit.RemoteCommunicationKit` + `@kit.Security.AssetStoreKit` |
 | **知识库与批注** | 全格式文内多点书签（含 PDF 页码书签）、4 色划线高亮与上下文锚定批注、一键汇总导出读书笔记 `.md`、YAML Frontmatter / `#标签` 聚合、自定义书架分组与 Obsidian `[[双链]]` / 反向链接面板 | `ArkWeb` 选区桥接 + `Preferences` (`SCHEMA_VERSION = 3`) |
 | **离线语音与后台播控** | 支持 Markdown / TXT / HTML 分段离线朗读、上下句/暂停/续播、`0.75x~2.0x` 倍速，直走系统媒体音量通道（`STREAM_USAGE_MUSIC`），并接入 **`AVSession` 锁屏/通知栏播控与 `audioPlayback` 后台长时任务** | `@kit.CoreSpeechKit` + `@kit.AVSessionKit` + `@kit.BackgroundTasksKit` |
-| **系统体验与隐私安全** | 浅/深色、暖纸感、豆沙护眼绿与 OLED 纯黑主题，自定义本地字体（`.ttf/.otf/.woff2`），Mermaid/宽表全屏双指缩放，横屏 50/50 分屏实时编辑与零权限相册插图，沉浸式阅读进度条，三档陀螺仪自动旋转，**生物识别/PIN 应用隐私锁**，**`PasteButton` 合规智能剪贴板识别**（Git 仓库 / 网页剪藏 / 笔记），以及 **`@kit.FormKit` 桌面服务卡片** | `@kit.UIDesignKit` + `@kit.UserAuthenticationKit` + `PasteButton` + `@kit.FormKit` |
+| **系统体验与隐私安全** | 浅/深色、暖纸感、豆沙护眼绿与 OLED 纯黑主题，**多语言国际化（跟随系统 + 简中 / 繁中 / English / 日本語 / 한국어 / العربية RTL / Deutsch / Italiano / Français）**，自定义本地字体（`.ttf/.otf/.woff2`），Mermaid/宽表全屏双指缩放，横屏 50/50 分屏实时编辑与零权限相册插图，沉浸式阅读进度条，三档陀螺仪自动旋转，**生物识别/PIN 应用隐私锁**，**`PasteButton` 合规智能剪贴板识别**（Git 仓库 / 网页剪藏 / 笔记），以及 **`@kit.FormKit` 桌面服务卡片** | `@kit.UIDesignKit` + `@kit.LocalizationKit` + `@kit.UserAuthenticationKit` + `PasteButton` + `@kit.FormKit` |
 | **导出、剪藏、备份与直开** | 离线导出 A4 PDF / SVG 高清 PNG / 原文件与系统分享、网页 URL 剪藏为离线 `.md`、整库 `.zip` 一键备份/恢复（自动剔除私有凭据与重置隐私锁）、系统文件管理多格式 `FileOpen` 直开 | `WebviewController.createPdf` + `@kit.ShareKit` + `@kit.CoreFileKit` |
 
 ---
@@ -61,6 +61,7 @@
 │       │   │   ├── TtsSessionManager.ets      # AVSession 锁屏播控与 audioPlayback 后台任务
 │       │   │   ├── AppLockService.ets         # @kit.UserAuthenticationKit 人脸/指纹/PIN 应用锁
 │       │   │   ├── ClipboardUtil.ts           # 智能剪贴板内容分类（Git 仓库 / 网页 / 笔记）
+│       │   │   ├── I18n.ets                   # 多语言引擎（跟随系统 + 9 语种切换 + RTL + 词典按需加载）
 │       │   │   └── WidgetRefreshService.ets   # 批量刷新桌面卡片并自动清理失效 formId
 │       │   └── views/
 │       │       ├── BookshelfTab.ets           # 统一全量书架、全文检索、分组/标签、新建、剪藏与 PasteButton
@@ -75,7 +76,10 @@
 │       └── resources/
 │           ├── base/profile/form_config.json    # 桌面服务卡片配置（2*2 / 2*4）
 │           ├── base/media/start_window_icon.png # 192×192 RGBA 超椭圆冷启动闪屏图标
-│           └── rawfile/reader/                  # index.html / reader.css / reader.js / vendor/
+│           ├── {zh_CN,zh_Hant,en,ja,ko,ar,de,it,fr}/element/string.json # 系统级多语言应用名与卡片描述
+│           └── rawfile/
+│               ├── i18n/                        # 8 份 507 键多语言 JSON 词典
+│               └── reader/                      # index.html / reader.css / reader.js / vendor/
 ├── assets/cloudread_icon_1024.png             # 独立导出 1024×1024 主图标
 ├── release/v1.2.1/                            # 发布清单、商店素材、隐私政策与 SHA256 校验（产物包已 gitignore）
 ├── scripts/                                   # 环境检查、CLT 初始化、低内存构建、签名与部署脚本
@@ -155,6 +159,20 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.9.0` (`versionCode: 1000018`) — 多语言国际化（跟随系统 + 9 语种自定义 + 阿拉伯语 RTL）
+- **核心多语言引擎（`I18n.ets` + `Models.ets` + `StorageService.ets`）**：
+  - 默认「跟随系统」，自动解析设备语言并支持自定义切换 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / العربية（RTL）/ Deutsch / Italiano / Français**（共 10 种模式）；
+  - 采用按需加载单份 `rawfile/i18n/<lang>.json` 词典策略，兼顾 4GB 低内存编译速度与包体精简（未切换语种零驻留内存）；
+  - `EntryAbility` 在 `onCreate` 阶段初始化词典、仅在 `loadContent` 后对非 `system` 模式调用 `setLanguage` 并同步 `i18n.System.setAppPreferredLanguage`；`system` 模式通过 `onConfigurationUpdate` 实时响应系统语言变化；
+  - `EntryFormAbility` 与 `WidgetCard` 同步支持多语言及阿拉伯语 RTL。
+- **系统级资源与全链路本地化**：
+  - 在 `AppScope/resources` 与 `entry/src/main/resources` 新增 9 组限定词目录（`zh_CN` / `zh_Hant` / `en` / `ja` / `ko` / `ar` / `de` / `it` / `fr`）的 `element/string.json`（保留 `base` 兜底）；
+  - 在全部 10 个视图、9 个业务服务、`WidgetCard` 及 `ArkWeb`（`reader.js` / `reader.css` / `index.html`）接入 `L()` / `Lf()` / `rL()` / `rLf()`，覆盖全部 **507** 个键（443 ArkTS + 64 Reader）；
+  - `SettingsTab.ets`「外观与阅读主题」新增「应用语言」入口与选单半模态，切换后免重启即时刷新全局 UI、WebView 与桌面卡片；
+  - 阿拉伯语界面启用 `Direction.Rtl` 与 `html[data-dir="rtl"]`，同时保持代码块、行号、KaTeX 公式、Mermaid 图表与 SVG 画布为 `LTR` 排布；离线 TTS 引擎语音参数维持 `'zh-CN'` 不变，避免无外语语音包设备朗读失败。
+- **版本与备份清单**：`app.json5` 递增至 `1000018 / "1.9.0"`，`BackupService.ets` 同步更新 `appVersion: '1.9.0'`。
+- **验证**：`node --check reader.js`、`resolveSystemLanguage` 断言自检通过（`I18N_RESOLVE_SELF_CHECK_OK`）；Python 校验确认全部 8 份词典 `507/507` 键全覆盖、0 空值、0 占位符偏差、64 个 `READER_I18N_KEYS` 全对齐及全部 10 组 `string.json` 键位一致；`make lint` 零缺陷；`make build` 成功（`21.2s`，总耗时 `0:23.19`，峰值 RSS `778.7 MiB`，`restool` 通过全部 10 组限定词目录）；`make sign` 成功，签名包 **`6,077,801` B (`5.8 MB`)**；当前未检测到 USB 设备（`[Empty]`），连接真机后执行 `make run` 即可原地覆盖升级。
 
 ### `v1.8.5` (`versionCode: 1000017`) — 全页面边界弹性回弹（UX 2.1.5.3.3）与四色高亮栏下方避让
 - **举一反三补齐全部可滚动容器边界动效**（对齐华为《通用应用 UX 体验标准》2.1.5.3.3）：

@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MD雲閱讀 Markdown 閱讀器"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "MD雲閱讀主入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MD雲閱讀"
+    },
+    {
+      "name": "EntryFormAbility_desc",
+      "value": "MD雲閱讀桌面服務卡片"
+    },
+    {
+      "name": "EntryFormAbility_label",
+      "value": "MD雲閱讀卡片"
+    },
+    {
+      "name": "widget_recent_display_name",
+      "value": "最近閱讀"
+    },
+    {
+      "name": "widget_recent_desc",
+      "value": "快速繼續閱讀最近文件或一鍵新建 Markdown"
+    }
+  ]
+}

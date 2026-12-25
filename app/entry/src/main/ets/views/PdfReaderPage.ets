@@ -1,8 +1,9 @@
 import { common } from '@kit.AbilityKit';
 import { pdfService, PdfView, pdfViewManager } from '@kit.PDFKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
-import { DocBookmark, DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings } from '../models/Models';
+import { DocBookmark, DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings, ResolvedLanguage } from '../models/Models';
 import { ExportService } from '../services/ExportService';
+import { L, Lf } from '../services/I18n';
 import { cloneSettings, StorageService } from '../services/StorageService';
 import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
 
@@ -86,6 +87,7 @@ export struct PdfReaderPage {
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') isLandscape: boolean = false;
+  @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
 
   @State doc: DocItem | undefined = undefined;
   @State settings: ReaderSettings = StorageService.getInstance().getSettings();
@@ -200,16 +202,16 @@ export struct PdfReaderPage {
         this.applyPdfDisplayOptions();
       } else if (parseRes === pdfService.ParseResult.PARSE_ERROR_PASSWORD) {
         this.needPassword = true;
-        this.passwordError = password.length > 0 ? '密码不正确，请重新输入' : '';
+        this.passwordError = password.length > 0 ? L('密码不正确，请重新输入', this.appLang) : '';
       } else if (parseRes === pdfService.ParseResult.PARSE_ERROR_FILE) {
-        this.loadErrorMsg = '无法读取 PDF 文件，文件可能已损坏或被移除';
+        this.loadErrorMsg = L('无法读取 PDF 文件，文件可能已损坏或被移除', this.appLang);
       } else if (parseRes === pdfService.ParseResult.PARSE_ERROR_FORMAT) {
-        this.loadErrorMsg = 'PDF 格式不受支持或文件头异常';
+        this.loadErrorMsg = L('PDF 格式不受支持或文件头异常', this.appLang);
       } else {
-        this.loadErrorMsg = `打开 PDF 失败（错误码 ${parseRes}）`;
+        this.loadErrorMsg = Lf('打开 PDF 失败（错误码 {0}）', [String(parseRes)], this.appLang);
       }
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : 'PDF 加载异常';
+      const msg: string = err instanceof Error ? err.message : L('PDF 加载异常', this.appLang);
       this.loadErrorMsg = msg;
     } finally {
       this.isLoading = false;
@@ -300,7 +302,7 @@ export struct PdfReaderPage {
     const bm: DocBookmark = {
       id: `pbm_${Date.now()}`,
       docId: this.doc.id,
-      label: this.newBookmarkLabel.trim().length > 0 ? this.newBookmarkLabel.trim() : `第 ${pageNum} 页书签`,
+      label: this.newBookmarkLabel.trim().length > 0 ? this.newBookmarkLabel.trim() : Lf('第 {0} 页书签', [String(pageNum)], this.appLang),
       excerpt: `${this.doc.title} · P${pageNum}/${Math.max(1, this.totalPages)}`,
       scrollRatio: Math.max(0, Math.min(1, ratio)),
       pageIndex: this.currentPageIndex,
@@ -309,7 +311,7 @@ export struct PdfReaderPage {
     StorageService.getInstance().addBookmark(bm);
     this.newBookmarkLabel = '';
     this.refreshUserBookmarks();
-    showToastMsg(this.getUIContext(), `已收藏第 ${pageNum} 页`);
+    showToastMsg(this.getUIContext(), Lf('已收藏第 {0} 页', [String(pageNum)], this.appLang));
   }
 
   private openTocSheet(): void {
@@ -332,10 +334,10 @@ export struct PdfReaderPage {
     let chosenIndex: number = -1;
     try {
       const res = await uiCtx.getPromptAction().showActionMenu({
-        title: '分享或另存 PDF',
+        title: L('分享或另存 PDF', this.appLang),
         buttons: [
-          { text: '系统分享 PDF 文档', color: '#0A59F7' },
-          { text: '另存 PDF 到文件管理', color: '#0A59F7' }
+          { text: L('系统分享 PDF 文档', this.appLang), color: '#0A59F7' },
+          { text: L('另存 PDF 到文件管理', this.appLang), color: '#0A59F7' }
         ]
       });
       chosenIndex = res.index;
@@ -349,12 +351,12 @@ export struct PdfReaderPage {
       } else if (chosenIndex === 1) {
         const saved: boolean = await ExportService.exportOriginalFileWithPicker(hostCtx, this.doc);
         if (saved) {
-          showToastMsg(uiCtx, 'PDF 已保存');
+          showToastMsg(uiCtx, L('PDF 已保存', this.appLang));
         }
       }
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : '操作失败';
-      showToastMsg(uiCtx, `导出或分享失败: ${msg}`);
+      const msg: string = err instanceof Error ? err.message : L('操作失败', this.appLang);
+      showToastMsg(uiCtx, Lf('导出或分享失败: {0}', [msg], this.appLang));
     }
   }
 
@@ -363,7 +365,7 @@ export struct PdfReaderPage {
       {
         content: {
           icon: $r('sys.symbol.list_bullet'),
-          label: '目录跳页',
+          label: L('目录跳页', this.appLang),
           action: () => {
             this.openTocSheet();
           }
@@ -372,7 +374,7 @@ export struct PdfReaderPage {
       {
         content: {
           icon: $r('sys.symbol.magnifyingglass'),
-          label: '搜索',
+          label: L('搜索', this.appLang),
           action: () => {
             this.showSearchBar = !this.showSearchBar;
             if (!this.showSearchBar) {
@@ -385,7 +387,7 @@ export struct PdfReaderPage {
       {
         content: {
           icon: $r('sys.symbol.slider_horizontal_2'),
-          label: '版式',
+          label: L('版式', this.appLang),
           action: () => {
             this.openStyleSheet();
           }
@@ -394,7 +396,7 @@ export struct PdfReaderPage {
       {
         content: {
           icon: $r('sys.symbol.share'),
-          label: '分享导出',
+          label: L('分享导出', this.appLang),
           action: () => {
             this.triggerExportOrShare();
           }
@@ -403,7 +405,7 @@ export struct PdfReaderPage {
       {
         content: {
           icon: this.doc?.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
-          label: '收藏',
+          label: L('收藏', this.appLang),
           action: () => {
             if (this.doc) {
               const nextFav: boolean = StorageService.getInstance().toggleFavorite(this.doc.id);
@@ -411,7 +413,7 @@ export struct PdfReaderPage {
               if (refreshed) {
                 this.doc = refreshed;
               }
-              showToastMsg(this.getUIContext(), nextFav ? '已加入收藏' : '已取消收藏');
+              showToastMsg(this.getUIContext(), L(nextFav ? '已加入收藏' : '已取消收藏', this.appLang));
             }
           }
         }
@@ -444,7 +446,7 @@ export struct PdfReaderPage {
     Column() {
       Column({ space: 12 }) {
         Row({ space: 8 }) {
-          Text(`目录与跳页 (${this.bookmarks.length})`)
+          Text(Lf('目录与跳页 ({0})', [String(this.bookmarks.length)], this.appLang))
             .fontSize(13)
             .fontWeight(this.tocTab === 'outline' ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.tocTab === 'outline' ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
@@ -457,7 +459,7 @@ export struct PdfReaderPage {
               this.tocTab = 'outline';
             })
 
-          Text(`我的书签 (${this.userBookmarks.length})`)
+          Text(Lf('我的书签 ({0})', [String(this.userBookmarks.length)], this.appLang))
             .fontSize(13)
             .fontWeight(this.tocTab === 'user' ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.tocTab === 'user' ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
@@ -475,7 +477,7 @@ export struct PdfReaderPage {
 
         if (this.tocTab === 'user') {
           Row({ space: 8 }) {
-            TextInput({ placeholder: '可选：页码书签备注', text: this.newBookmarkLabel })
+            TextInput({ placeholder: L('可选：页码书签备注', this.appLang), text: this.newBookmarkLabel })
               .layoutWeight(1)
               .height(36)
               .backgroundColor($r('sys.color.comp_background_list_card'))
@@ -483,7 +485,7 @@ export struct PdfReaderPage {
               .onChange((val: string) => {
                 this.newBookmarkLabel = val;
               })
-            Button(`收藏 P${this.currentPageIndex + 1}`)
+            Button(Lf('收藏 P{0}', [String(this.currentPageIndex + 1)], this.appLang))
               .height(36)
               .fontSize(12)
               .backgroundColor($r('sys.color.brand'))
@@ -499,7 +501,7 @@ export struct PdfReaderPage {
               SymbolGlyph($r('sys.symbol.bookmark'))
                 .fontSize(32)
                 .fontColor([$r('sys.color.icon_secondary')])
-              Text('暂无 PDF 书签，点击上方按钮收藏当前页码')
+              Text(L('暂无 PDF 书签，点击上方按钮收藏当前页码', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_tertiary'))
             }
@@ -563,12 +565,12 @@ export struct PdfReaderPage {
           }
         } else {
         Row() {
-          Text('PDF 目录与快速跳页')
+          Text(L('PDF 目录与快速跳页', this.appLang))
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
             .layoutWeight(1)
-          Text(`共 ${Math.max(1, this.totalPages)} 页`)
+          Text(Lf('共 {0} 页', [String(Math.max(1, this.totalPages))], this.appLang))
             .fontSize(13)
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -576,7 +578,7 @@ export struct PdfReaderPage {
 
         Column({ space: 10 }) {
           Row({ space: 8 }) {
-            Text('跳转至第')
+            Text(L('跳转至第', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             TextInput({ text: this.jumpPageInput })
@@ -589,11 +591,11 @@ export struct PdfReaderPage {
               .onChange((val: string) => {
                 this.jumpPageInput = val;
               })
-            Text(`/ ${Math.max(1, this.totalPages)} 页`)
+            Text(Lf('/ {0} 页', [String(Math.max(1, this.totalPages))], this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             Blank()
-            Button('跳转')
+            Button(L('跳转', this.appLang))
               .height(32)
               .fontSize(12)
               .backgroundColor($r('sys.color.brand'))
@@ -624,7 +626,7 @@ export struct PdfReaderPage {
         .backgroundColor($r('sys.color.comp_background_list_card'))
         .borderRadius(16)
 
-        Text(`书签目录 (${this.bookmarks.length})`)
+        Text(Lf('书签目录 ({0})', [String(this.bookmarks.length)], this.appLang))
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_secondary'))
@@ -635,7 +637,7 @@ export struct PdfReaderPage {
             SymbolGlyph($r('sys.symbol.book_open_fill'))
               .fontSize(32)
               .fontColor([$r('sys.color.icon_secondary')])
-            Text('该 PDF 未内置书签目录，可使用上方滑块快速跳页')
+            Text(L('该 PDF 未内置书签目录，可使用上方滑块快速跳页', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_tertiary'))
               .textAlign(TextAlign.Center)
@@ -696,18 +698,18 @@ export struct PdfReaderPage {
     Scroll() {
       Column() {
         Column({ space: 14 }) {
-          Text('PDF 阅读版式')
+          Text(L('PDF 阅读版式', this.appLang))
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('sys.color.font_primary'))
             .width('100%')
 
           Column({ space: 12 }) {
-            Text('页面缩放适应')
+            Text(L('页面缩放适应', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             Row({ space: 10 }) {
-              Button('适应宽度')
+              Button(L('适应宽度', this.appLang))
                 .layoutWeight(1)
                 .height(38)
                 .fontSize(13)
@@ -717,7 +719,7 @@ export struct PdfReaderPage {
                   this.pageFit = pdfService.PageFit.FIT_WIDTH;
                   this.applyPdfDisplayOptions();
                 })
-              Button('适应整页')
+              Button(L('适应整页', this.appLang))
                 .layoutWeight(1)
                 .height(38)
                 .fontSize(13)
@@ -731,11 +733,11 @@ export struct PdfReaderPage {
 
             Divider().color($r('sys.color.comp_divider'))
 
-            Text('页面布局')
+            Text(L('页面布局', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             Row({ space: 10 }) {
-              Button('单页视图')
+              Button(L('单页视图', this.appLang))
                 .layoutWeight(1)
                 .height(38)
                 .fontSize(13)
@@ -745,7 +747,7 @@ export struct PdfReaderPage {
                   this.pageLayout = pdfService.PageLayout.LAYOUT_SINGLE;
                   this.applyPdfDisplayOptions();
                 })
-              Button('双页视图')
+              Button(L('双页视图', this.appLang))
                 .layoutWeight(1)
                 .height(38)
                 .fontSize(13)
@@ -761,11 +763,11 @@ export struct PdfReaderPage {
 
             Row() {
               Column({ space: 2 }) {
-                Text('连续滚动浏览')
+                Text(L('连续滚动浏览', this.appLang))
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
-                Text('关闭后按整页翻页浏览')
+                Text(L('关闭后按整页翻页浏览', this.appLang))
                   .fontSize(12)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -783,13 +785,13 @@ export struct PdfReaderPage {
             Divider().color($r('sys.color.comp_divider'))
 
             Column({ space: 8 }) {
-              Text('屏幕旋转')
+              Text(L('屏幕旋转', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               Row({ space: 8 }) {
-                this.orientationChip('陀螺仪自动', 'sensor')
-                this.orientationChip('跟随系统', 'system')
-                this.orientationChip('锁定竖屏', 'portrait')
+                this.orientationChip(L('陀螺仪自动', this.appLang), 'sensor')
+                this.orientationChip(L('跟随系统', this.appLang), 'system')
+                this.orientationChip(L('锁定竖屏', this.appLang), 'portrait')
               }
               .width('100%')
             }
@@ -800,11 +802,11 @@ export struct PdfReaderPage {
 
             Row() {
               Column({ space: 2 }) {
-                Text('阅读时保持屏幕常亮')
+                Text(L('阅读时保持屏幕常亮', this.appLang))
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
-                Text('长文档精读时防止自动熄屏')
+                Text(L('长文档精读时防止自动熄屏', this.appLang))
                   .fontSize(12)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -851,7 +853,7 @@ export struct PdfReaderPage {
         Column() {
           if (this.showSearchBar) {
             Row({ space: 8 }) {
-              TextInput({ placeholder: '在 PDF 中搜索关键词...', text: this.searchKeyword })
+              TextInput({ placeholder: L('在 PDF 中搜索关键词...', this.appLang), text: this.searchKeyword })
                 .layoutWeight(1)
                 .height(36)
                 .onChange((val: string) => {
@@ -860,7 +862,7 @@ export struct PdfReaderPage {
                 .onSubmit(() => {
                   this.runPdfSearch();
                 })
-              Button('查找')
+              Button(L('查找', this.appLang))
                 .height(32)
                 .fontSize(12)
                 .backgroundColor($r('sys.color.brand'))
@@ -938,7 +940,7 @@ export struct PdfReaderPage {
                   .width(36)
                   .height(36)
                   .color($r('sys.color.brand'))
-                Text('正在加载原生 PDF 渲染引擎...')
+                Text(L('正在加载原生 PDF 渲染引擎...', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_secondary'))
               }
@@ -951,11 +953,11 @@ export struct PdfReaderPage {
                 SymbolGlyph($r('sys.symbol.lock'))
                   .fontSize(40)
                   .fontColor([$r('sys.color.icon_emphasize')])
-                Text('此 PDF 已加密保护')
+                Text(L('此 PDF 已加密保护', this.appLang))
                   .fontSize(17)
                   .fontWeight(FontWeight.Bold)
                   .fontColor($r('sys.color.font_primary'))
-                TextInput({ placeholder: '请输入文档打开密码', text: this.passwordInput })
+                TextInput({ placeholder: L('请输入文档打开密码', this.appLang), text: this.passwordInput })
                   .type(InputType.Password)
                   .width('82%')
                   .constraintSize({ maxWidth: 340 })
@@ -973,7 +975,7 @@ export struct PdfReaderPage {
                     .fontSize(12)
                     .fontColor($r('sys.color.alert'))
                 }
-                Button('解锁并打开')
+                Button(L('解锁并打开', this.appLang))
                   .width('82%')
                   .constraintSize({ maxWidth: 340 })
                   .height(42)
@@ -1024,7 +1026,7 @@ export struct PdfReaderPage {
             SymbolGlyph($r('sys.symbol.book_open_fill'))
               .fontSize(13)
               .fontColor([$r('sys.color.icon_emphasize')])
-            Text(`第 ${this.currentPageIndex + 1} / ${this.totalPages} 页`)
+            Text(Lf('第 {0} / {1} 页', [String(this.currentPageIndex + 1), String(this.totalPages)], this.appLang))
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
@@ -1058,6 +1060,7 @@ export struct PdfReaderPage {
       })
     }
     .titleMode(HdsNavDestinationTitleMode.MINI)
+    .direction(this.appLang === 'ar' ? Direction.Rtl : Direction.Ltr)
     .titleBar({
       avoidLayoutSafeArea: true,
       enableComponentSafeArea: true,
@@ -1095,7 +1098,7 @@ export struct PdfReaderPage {
       },
       content: {
         title: {
-          mainTitle: this.doc ? this.doc.title : 'PDF 阅读'
+          mainTitle: this.doc ? this.doc.title : L('PDF 阅读', this.appLang)
         },
         menu: {
           value: this.buildMenuItems()

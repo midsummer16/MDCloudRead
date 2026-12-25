@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "قارئ ماركداون MD CloudRead"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "المدخل الرئيسي لتطبيق MD CloudRead"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MD CloudRead"
+    },
+    {
+      "name": "EntryFormAbility_desc",
+      "value": "بطاقة الشاشة الرئيسية لتطبيق MD CloudRead"
+    },
+    {
+      "name": "EntryFormAbility_label",
+      "value": "بطاقة MD CloudRead"
+    },
+    {
+      "name": "widget_recent_display_name",
+      "value": "المستندات الأخيرة"
+    },
+    {
+      "name": "widget_recent_desc",
+      "value": "متابعة قراءة المستندات الأخيرة أو إنشاء ملف Markdown جديد بسرعة"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { OrientationModeSetting, ThemeModeSetting } from '../models/Models';
+import { L, Lf } from '../services/I18n';
 
 export const HDS_TITLE_BAR_HEIGHT_VP: number = 56;
 export const HDS_TAB_BAR_HEIGHT_VP: number = 56;
@@ -110,20 +111,20 @@ export function formatBytes(bytes: number): string {
 
 export function formatRelativeTime(ts: number): string {
   if (ts <= 0) {
-    return '尚未同步';
+    return L('尚未同步');
   }
   const diffSec: number = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 60) {
-    return '刚刚';
+    return L('刚刚');
   }
   const diffMin: number = Math.floor(diffSec / 60);
   if (diffMin < 60) {
-    return `${diffMin} 分钟前`;
+    return Lf('{0} 分钟前', [String(diffMin)]);
   }
   const diffHour: number = Math.floor(diffMin / 60);
   if (diffHour < 24) {
-    return `${diffHour} 小时前`;
+    return Lf('{0} 小时前', [String(diffHour)]);
   }
   const diffDay: number = Math.floor(diffHour / 24);
-  return `${diffDay} 天前`;
+  return Lf('{0} 天前', [String(diffDay)]);
 }

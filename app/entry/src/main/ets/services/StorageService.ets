@@ -16,6 +16,7 @@ import {
   WidgetCardPayload
 } from '../models/Models';
 import { detectFileFormat, extractDocTitle, extractMarkdownTags, getFormatBadgeLabel, resolveDocFormat } from './FileFormatUtil';
+import { isRtlLang, L, Lf } from './I18n';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadStorage';
@@ -142,7 +143,8 @@ export function createDefaultSettings(): ReaderSettings {
     codeLineNumbers: true,
     codeAutoCollapse: true,
     panguSpacing: false,
-    appLockEnabled: false
+    appLockEnabled: false,
+    languageMode: 'system'
   };
 }
 
@@ -162,7 +164,8 @@ export function cloneSettings(src: ReaderSettings): ReaderSettings {
     codeLineNumbers: src.codeLineNumbers ?? true,
     codeAutoCollapse: src.codeAutoCollapse ?? true,
     panguSpacing: src.panguSpacing ?? false,
-    appLockEnabled: src.appLockEnabled ?? false
+    appLockEnabled: src.appLockEnabled ?? false,
+    languageMode: src.languageMode ?? 'system'
   };
 }
 
@@ -371,7 +374,8 @@ export class StorageService {
       codeLineNumbers: raw.codeLineNumbers ?? defaults.codeLineNumbers,
       codeAutoCollapse: raw.codeAutoCollapse ?? defaults.codeAutoCollapse,
       panguSpacing: raw.panguSpacing ?? defaults.panguSpacing,
-      appLockEnabled: raw.appLockEnabled ?? defaults.appLockEnabled
+      appLockEnabled: raw.appLockEnabled ?? defaults.appLockEnabled,
+      languageMode: raw.languageMode ?? defaults.languageMode
     };
   }
 
@@ -1363,7 +1367,9 @@ export class StorageService {
     }
     const formatMeta = (doc: DocItem): string => {
       const badge: string = getFormatBadgeLabel(resolveDocFormat(doc), doc.fileName);
-      const prog: string = doc.scrollProgress > 0.01 ? `已读 ${Math.round(doc.scrollProgress * 100)}%` : '未读';
+      const prog: string = doc.scrollProgress > 0.01
+        ? Lf('已读 {0}%', [String(Math.round(doc.scrollProgress * 100))])
+        : L('未读');
       return `${badge} · ${prog}`;
     };
     return {
@@ -1376,7 +1382,12 @@ export class StorageService {
       item1Meta: picked.length > 1 ? formatMeta(picked[1]) : '',
       item2Id: picked.length > 2 ? picked[2].id : '',
       item2Title: picked.length > 2 ? picked[2].title : '',
-      item2Meta: picked.length > 2 ? formatMeta(picked[2]) : ''
+      item2Meta: picked.length > 2 ? formatMeta(picked[2]) : '',
+      appTitle: L('MD云阅读'),
+      newBtn: L('+ 新建'),
+      emptyTitle: L('暂无最近文档'),
+      emptyDesc: L('点击打开书架开始阅读'),
+      isRtl: isRtlLang()
     };
   }
 

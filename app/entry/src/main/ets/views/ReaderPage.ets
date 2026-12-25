@@ -15,6 +15,7 @@ import {
   ReaderNavParam,
   ReaderSettings,
   ReaderThemeMode,
+  ResolvedLanguage,
   TocItem
 } from '../models/Models';
 import { ExportService } from '../services/ExportService';
@@ -25,6 +26,7 @@ import {
   isTtsSupportedFormat,
   resolveDocFormat
 } from '../services/FileFormatUtil';
+import { getReaderI18nPayload, L, Lf } from '../services/I18n';
 import { ImportedFontInfo, ImportService } from '../services/ImportService';
 import { cloneSettings, StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
@@ -72,6 +74,8 @@ interface RenderPayload {
   codeLineNumbers?: boolean;
   codeAutoCollapse?: boolean;
   panguSpacing?: boolean;
+  lang?: string;
+  i18n?: Record<string, string>;
 }
 
 interface BookmarkContextPayload {
@@ -244,6 +248,7 @@ export struct ReaderPage {
   @StorageProp('leftAvoidVp') @Watch('onLayoutMetricsChanged') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') @Watch('onLayoutMetricsChanged') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') @Watch('onLayoutMetricsChanged') isLandscape: boolean = false;
+  @StorageProp('appLang') @Watch('onLanguageChanged') appLang: ResolvedLanguage = 'zh-Hans';
 
   @State doc: DocItem | undefined = undefined;
   @State settings: ReaderSettings = StorageService.getInstance().getSettings();
@@ -322,9 +327,9 @@ export struct ReaderPage {
         const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
         const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, code);
         pb.setData(data);
-        showToastMsg(this.getUIContext(), '代码已复制到剪贴板');
+        showToastMsg(this.getUIContext(), L('代码已复制到剪贴板', this.appLang));
       } catch {
-        showToastMsg(this.getUIContext(), '复制失败');
+        showToastMsg(this.getUIContext(), L('复制失败', this.appLang));
       }
     },
     (src: string, alt: string) => {
@@ -351,7 +356,7 @@ export struct ReaderPage {
         const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
         const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url);
         pb.setData(data);
-        showToastMsg(this.getUIContext(), `已复制外链: ${url}`);
+        showToastMsg(this.getUIContext(), Lf('已复制外链: {0}', [url], this.appLang));
       } catch {
         showToastMsg(this.getUIContext(), url);
       }
@@ -375,9 +380,9 @@ export struct ReaderPage {
         this.lastProgressRatio = nextDoc.scrollProgress;
         this.scrollProgressPct = Math.round(nextDoc.scrollProgress * 100);
         this.renderCurrentDoc();
-        showToastMsg(this.getUIContext(), `已跳转: ${nextDoc.title}`);
+        showToastMsg(this.getUIContext(), Lf('已跳转: {0}', [nextDoc.title], this.appLang));
       } else {
-        showToastMsg(this.getUIContext(), `未找到仓库文档: ${relPath}`);
+        showToastMsg(this.getUIContext(), Lf('未找到仓库文档: {0}', [relPath], this.appLang));
       }
     },
     (current: number, total: number) => {
@@ -389,7 +394,7 @@ export struct ReaderPage {
     },
     (msg: string) => {
       this.exporting = false;
-      showToastMsg(this.getUIContext(), `PNG 生成失败: ${msg}`);
+      showToastMsg(this.getUIContext(), Lf('PNG 生成失败: {0}', [msg], this.appLang));
     },
     (target: string, anchor: string) => {
       this.handleOpenWikiLink(target, anchor);
@@ -493,12 +498,12 @@ export struct ReaderPage {
     try {
       const relPath: string = await ImportService.importPhotoToDocDir(this.doc.baseDir);
       if (relPath.length > 0) {
-        this.insertMdSnippet(`![图片](${relPath})\n`, true);
+        this.insertMdSnippet(`![${L('图片', this.appLang)}](${relPath})\n`, true);
         this.scheduleLivePreview();
-        showToastMsg(this.getUIContext(), '图片已插入');
+        showToastMsg(this.getUIContext(), L('图片已插入', this.appLang));
       }
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : '插图失败';
+      const msg: string = err instanceof Error ? err.message : L('插图失败', this.appLang);
       showToastMsg(this.getUIContext(), msg);
     }
   }
@@ -509,6 +514,16 @@ export struct ReaderPage {
 
   onLayoutMetricsChanged(): void {
     this.pushStyleOnly(false);
+  }
+
+  onLanguageChanged(): void {
+    if (!this.webReady) {
+      return;
+    }
+    const i18nJson: string = JSON.stringify(JSON.stringify(getReaderI18nPayload()));
+    this.webController.runJavaScript(`window.crSetLang && window.crSetLang(${JSON.stringify(this.appLang)}, ${i18nJson})`).catch(() => {
+      // ignore language update error
+    });
   }
 
   private currentDocFormat(): DocFileFormat {
@@ -528,12 +543,12 @@ export struct ReaderPage {
       } else {
         const saved: boolean = await ExportService.exportBase64PngWithPicker(hostCtx, b64, this.doc.title);
         if (saved) {
-          showToastMsg(uiCtx, 'PNG 图片已保存');
+          showToastMsg(uiCtx, L('PNG 图片已保存', this.appLang));
         }
       }
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : '操作失败';
-      showToastMsg(uiCtx, `PNG 导出或分享失败: ${msg}`);
+      const msg: string = err instanceof Error ? err.message : L('操作失败', this.appLang);
+      showToastMsg(uiCtx, Lf('PNG 导出或分享失败: {0}', [msg], this.appLang));
     } finally {
       this.exporting = false;
     }
@@ -574,7 +589,7 @@ export struct ReaderPage {
     }
     const found: DocItem | undefined = StorageService.getInstance().findDocByWikiTarget(target);
     if (!found) {
-      showToastMsg(this.getUIContext(), `未找到双链文档: [[${target}]]`);
+      showToastMsg(this.getUIContext(), Lf('未找到双链文档: [[{0}]]', [target], this.appLang));
       return;
     }
     this.ttsService.stopAndRelease();
@@ -592,7 +607,7 @@ export struct ReaderPage {
     this.scrollProgressPct = Math.round(found.scrollProgress * 100);
     this.refreshMetaLists();
     this.renderCurrentDoc();
-    showToastMsg(this.getUIContext(), `双链跳转: ${found.title}`);
+    showToastMsg(this.getUIContext(), Lf('双链跳转: {0}', [found.title], this.appLang));
   }
 
   private handleSelectionAnnotate(jsonStr: string): void {
@@ -628,7 +643,7 @@ export struct ReaderPage {
         StorageService.getInstance().addAnnotation(ann);
         this.refreshMetaLists();
         this.pushAnnotationsToWeb();
-        showToastMsg(this.getUIContext(), '已添加高亮');
+        showToastMsg(this.getUIContext(), L('已添加高亮', this.appLang));
       }
     } catch {
       // ignore invalid selection JSON
@@ -681,7 +696,7 @@ export struct ReaderPage {
     }
     const labelText: string = this.newBookmarkLabel.trim().length > 0
       ? this.newBookmarkLabel.trim()
-      : `${Math.round(ratio * 100)}% 位置书签`;
+      : Lf('{0}% 位置书签', [String(Math.round(ratio * 100))], this.appLang);
     const bm: DocBookmark = {
       id: `bm_${Date.now()}`,
       docId: this.doc.id,
@@ -694,22 +709,22 @@ export struct ReaderPage {
     StorageService.getInstance().addBookmark(bm);
     this.newBookmarkLabel = '';
     this.refreshMetaLists();
-    showToastMsg(this.getUIContext(), '已添加书签');
+    showToastMsg(this.getUIContext(), L('已添加书签', this.appLang));
   }
 
   private exportAnnotationsToNote(): void {
     if (!this.doc || this.docAnnotations.length === 0) {
-      showToastMsg(this.getUIContext(), '当前文档暂无高亮批注');
+      showToastMsg(this.getUIContext(), L('当前文档暂无高亮批注', this.appLang));
       return;
     }
     const lines: Array<string> = [
       `---`,
-      `tags: [读书笔记, 批注]`,
+      `tags: [${L('读书笔记', this.appLang)}, ${L('批注', this.appLang)}]`,
       `---`,
       ``,
-      `# ${this.doc.title} · 划线批注汇总`,
+      `# ${this.doc.title} · ${L('划线批注汇总', this.appLang)}`,
       ``,
-      `> 来源文档：[[${this.doc.title}]]`,
+      `> ${L('来源文档：', this.appLang)}[[${this.doc.title}]]`,
       ``
     ];
     for (let i = 0; i < this.docAnnotations.length; i++) {
@@ -717,15 +732,15 @@ export struct ReaderPage {
       lines.push(`> ${a.quote}`);
       if (a.note.trim().length > 0) {
         lines.push(``);
-        lines.push(`**批注**：${a.note.trim()}`);
+        lines.push(`**${L('批注', this.appLang)}**：${a.note.trim()}`);
       }
       lines.push(``);
       lines.push(`---`);
       lines.push(``);
     }
-    const created: DocItem = StorageService.getInstance().createLocalDoc(`${this.doc.title}_读书笔记`, lines.join('\n'));
+    const created: DocItem = StorageService.getInstance().createLocalDoc(`${this.doc.title}_${L('读书笔记', this.appLang)}`, lines.join('\n'));
     this.showTocSheet = false;
-    showToastMsg(this.getUIContext(), `已导出：${created.title}`);
+    showToastMsg(this.getUIContext(), Lf('已导出：{0}', [created.title], this.appLang));
     const param: ReaderNavParam = { docId: created.id };
     this.navPathStack.pushPathByName('ReaderPage', param);
   }
@@ -767,7 +782,9 @@ export struct ReaderPage {
       customFontUrl: this.resolveCustomFontUrl(),
       codeLineNumbers: this.settings.codeLineNumbers ?? true,
       codeAutoCollapse: this.settings.codeAutoCollapse ?? true,
-      panguSpacing: this.settings.panguSpacing ?? false
+      panguSpacing: this.settings.panguSpacing ?? false,
+      lang: this.appLang,
+      i18n: getReaderI18nPayload()
     };
     const bytes: Uint8Array = this.textEncoder.encodeInto(JSON.stringify(payload));
     const b64: string = this.base64Helper.encodeToStringSync(bytes);
@@ -855,7 +872,7 @@ export struct ReaderPage {
       return;
     }
     if (this.isEditing) {
-      showToastMsg(this.getUIContext(), '请先退出编辑再开启朗读');
+      showToastMsg(this.getUIContext(), L('请先退出编辑再开启朗读', this.appLang));
       return;
     }
     let paragraphs: Array<string> = [];
@@ -889,7 +906,7 @@ export struct ReaderPage {
     if (ok) {
       this.showTtsBar = true;
     } else {
-      showToastMsg(this.getUIContext(), this.ttsService.getLastError() || '当前设备离线语音引擎暂不可用');
+      showToastMsg(this.getUIContext(), this.ttsService.getLastError() || L('当前设备离线语音引擎暂不可用', this.appLang));
     }
   }
 
@@ -914,7 +931,7 @@ export struct ReaderPage {
       return;
     }
     if (this.isEditing) {
-      showToastMsg(this.getUIContext(), '请先退出编辑再导出或分享');
+      showToastMsg(this.getUIContext(), L('请先退出编辑再导出或分享', this.appLang));
       return;
     }
     if (this.exporting) {
@@ -927,22 +944,22 @@ export struct ReaderPage {
     try {
       if (fmt === 'svg') {
         const res = await uiCtx.getPromptAction().showActionMenu({
-          title: '分享或导出 SVG 矢量图',
+          title: L('分享或导出 SVG 矢量图', this.appLang),
           buttons: [
-            { text: '导出为高清 PNG 图片', color: '#0A59F7' },
-            { text: '导出为 PDF 文档', color: '#0A59F7' },
-            { text: '系统分享 PNG 图片', color: '#0A59F7' },
-            { text: '系统分享原 SVG 文件', color: '#0A59F7' }
+            { text: L('导出为高清 PNG 图片', this.appLang), color: '#0A59F7' },
+            { text: L('导出为 PDF 文档', this.appLang), color: '#0A59F7' },
+            { text: L('系统分享 PNG 图片', this.appLang), color: '#0A59F7' },
+            { text: L('系统分享原 SVG 文件', this.appLang), color: '#0A59F7' }
           ]
         });
         chosenIndex = res.index;
       } else {
         const res = await uiCtx.getPromptAction().showActionMenu({
-          title: '分享或导出文档',
+          title: L('分享或导出文档', this.appLang),
           buttons: [
-            { text: '导出为 PDF 文档', color: '#0A59F7' },
-            { text: '系统分享 PDF', color: '#0A59F7' },
-            { text: `系统分享原文件 (${extLabel})`, color: '#0A59F7' }
+            { text: L('导出为 PDF 文档', this.appLang), color: '#0A59F7' },
+            { text: L('系统分享 PDF', this.appLang), color: '#0A59F7' },
+            { text: Lf('系统分享原文件 ({0})', [extLabel], this.appLang), color: '#0A59F7' }
           ]
         });
         chosenIndex = res.index;
@@ -956,24 +973,24 @@ export struct ReaderPage {
     try {
       if (fmt === 'svg') {
         if (chosenIndex === 0) {
-          showToastMsg(uiCtx, '正在渲染高清 PNG...');
+          showToastMsg(uiCtx, L('正在渲染高清 PNG...', this.appLang));
           this.webController.runJavaScript(`window.crRequestSvgPng(2, 'save')`).catch(() => {
             this.exporting = false;
-            showToastMsg(uiCtx, 'PNG 生成失败');
+            showToastMsg(uiCtx, L('PNG 生成失败', this.appLang));
           });
           return;
         }
         if (chosenIndex === 1) {
-          showToastMsg(uiCtx, '正在生成 PDF...');
+          showToastMsg(uiCtx, L('正在生成 PDF...', this.appLang));
           const saved: boolean = await ExportService.exportPdfWithPicker(hostCtx, this.webController, this.doc.title);
           if (saved) {
-            showToastMsg(uiCtx, 'PDF 导出成功');
+            showToastMsg(uiCtx, L('PDF 导出成功', this.appLang));
           }
         } else if (chosenIndex === 2) {
-          showToastMsg(uiCtx, '正在准备 PNG 分享...');
+          showToastMsg(uiCtx, L('正在准备 PNG 分享...', this.appLang));
           this.webController.runJavaScript(`window.crRequestSvgPng(2, 'share')`).catch(() => {
             this.exporting = false;
-            showToastMsg(uiCtx, 'PNG 生成失败');
+            showToastMsg(uiCtx, L('PNG 生成失败', this.appLang));
           });
           return;
         } else if (chosenIndex === 3) {
@@ -981,21 +998,21 @@ export struct ReaderPage {
         }
       } else {
         if (chosenIndex === 0) {
-          showToastMsg(uiCtx, '正在生成 PDF...');
+          showToastMsg(uiCtx, L('正在生成 PDF...', this.appLang));
           const saved: boolean = await ExportService.exportPdfWithPicker(hostCtx, this.webController, this.doc.title);
           if (saved) {
-            showToastMsg(uiCtx, 'PDF 导出成功');
+            showToastMsg(uiCtx, L('PDF 导出成功', this.appLang));
           }
         } else if (chosenIndex === 1) {
-          showToastMsg(uiCtx, '正在准备 PDF 分享...');
+          showToastMsg(uiCtx, L('正在准备 PDF 分享...', this.appLang));
           await ExportService.sharePdfFile(hostCtx, this.webController, this.doc);
         } else if (chosenIndex === 2) {
           await ExportService.shareOriginalFile(hostCtx, this.doc);
         }
       }
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : '操作失败';
-      showToastMsg(uiCtx, `导出或分享失败: ${msg}`);
+      const msg: string = err instanceof Error ? err.message : L('操作失败', this.appLang);
+      showToastMsg(uiCtx, Lf('导出或分享失败: {0}', [msg], this.appLang));
     } finally {
       this.exporting = false;
     }
@@ -1087,7 +1104,7 @@ export struct ReaderPage {
       items.push({
         content: {
           icon: $r('sys.symbol.list_bullet'),
-          label: '目录',
+          label: L('目录', this.appLang),
           action: () => {
             this.openTocSheet();
           }
@@ -1098,7 +1115,7 @@ export struct ReaderPage {
       items.push({
         content: {
           icon: $r('sys.symbol.speaker_wave_2'),
-          label: '朗读',
+          label: L('朗读', this.appLang),
           action: () => {
             this.toggleTtsReader();
           }
@@ -1109,7 +1126,7 @@ export struct ReaderPage {
       items.push({
         content: {
           icon: $r('sys.symbol.magnifyingglass'),
-          label: '搜索',
+          label: L('搜索', this.appLang),
           action: () => {
             this.showSearchBar = !this.showSearchBar;
             if (!this.showSearchBar) {
@@ -1126,7 +1143,7 @@ export struct ReaderPage {
       {
         content: {
           icon: $r('sys.symbol.slider_horizontal_2'),
-          label: '排版',
+          label: L('排版', this.appLang),
           action: () => {
             this.openStyleSheet();
           }
@@ -1135,7 +1152,7 @@ export struct ReaderPage {
       {
         content: {
           icon: $r('sys.symbol.share'),
-          label: '分享导出',
+          label: L('分享导出', this.appLang),
           action: () => {
             this.triggerExportOrShare();
           }
@@ -1144,7 +1161,7 @@ export struct ReaderPage {
       {
         content: {
           icon: this.doc?.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
-          label: '收藏',
+          label: L('收藏', this.appLang),
           action: () => {
             if (this.doc) {
               const nextFav: boolean = StorageService.getInstance().toggleFavorite(this.doc.id);
@@ -1152,7 +1169,7 @@ export struct ReaderPage {
               if (refreshed) {
                 this.doc = refreshed;
               }
-              showToastMsg(this.getUIContext(), nextFav ? '已加入收藏' : '已取消收藏');
+              showToastMsg(this.getUIContext(), L(nextFav ? '已加入收藏' : '已取消收藏', this.appLang));
             }
           }
         }
@@ -1163,7 +1180,7 @@ export struct ReaderPage {
       items.push({
         content: {
           icon: $r('sys.symbol.square_and_pencil'),
-          label: '编辑',
+          label: L('编辑', this.appLang),
           action: () => {
             if (!this.doc) {
               return;
@@ -1261,15 +1278,15 @@ export struct ReaderPage {
       Column() {
         Column({ space: 10 }) {
           Row({ space: 6 }) {
-            this.tocSheetTabChip(`目录(${this.tocItems.length})`, 'toc')
-            this.tocSheetTabChip(`书签(${this.docBookmarks.length})`, 'bookmarks')
-            this.tocSheetTabChip(`批注(${this.docAnnotations.length})`, 'annotations')
-            this.tocSheetTabChip(`双链(${this.backlinkDocs.length})`, 'backlinks')
+            this.tocSheetTabChip(Lf('目录({0})', [String(this.tocItems.length)], this.appLang), 'toc')
+            this.tocSheetTabChip(Lf('书签({0})', [String(this.docBookmarks.length)], this.appLang), 'bookmarks')
+            this.tocSheetTabChip(Lf('批注({0})', [String(this.docAnnotations.length)], this.appLang), 'annotations')
+            this.tocSheetTabChip(Lf('双链({0})', [String(this.backlinkDocs.length)], this.appLang), 'backlinks')
           }
           .width('100%')
 
           if (this.tocTab === 'toc' && this.docStats.wordCount > 0) {
-            Text(`约 ${this.docStats.wordCount} 字 · ${this.docStats.charCount} 字符 · 预计阅读 ${this.docStats.readMinutes} 分钟`)
+            Text(Lf('约 {0} 字 · {1} 字符 · 预计阅读 {2} 分钟', [String(this.docStats.wordCount), String(this.docStats.charCount), String(this.docStats.readMinutes)], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_secondary'))
               .width('100%')
@@ -1281,7 +1298,7 @@ export struct ReaderPage {
         if (this.tocTab === 'bookmarks') {
           Column({ space: 10 }) {
             Row({ space: 8 }) {
-              TextInput({ placeholder: '可选：书签备注名称', text: this.newBookmarkLabel })
+              TextInput({ placeholder: L('可选：书签备注名称', this.appLang), text: this.newBookmarkLabel })
                 .layoutWeight(1)
                 .height(36)
                 .backgroundColor($r('sys.color.comp_background_list_card'))
@@ -1289,7 +1306,7 @@ export struct ReaderPage {
                 .onChange((val: string) => {
                   this.newBookmarkLabel = val;
                 })
-              Button('加书签')
+              Button(L('加书签', this.appLang))
                 .height(36)
                 .fontSize(12)
                 .backgroundColor($r('sys.color.brand'))
@@ -1305,7 +1322,7 @@ export struct ReaderPage {
                 SymbolGlyph($r('sys.symbol.bookmark'))
                   .fontSize(32)
                   .fontColor([$r('sys.color.icon_secondary')])
-                Text('暂无文内书签，读到重点处点击「加书签」')
+                Text(L('暂无文内书签，读到重点处点击「加书签」', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -1376,7 +1393,7 @@ export struct ReaderPage {
         } else if (this.tocTab === 'annotations') {
           Column({ space: 10 }) {
             if (this.docAnnotations.length > 0) {
-              Button('一键汇总导出读书笔记 (.md)')
+              Button(L('一键汇总导出读书笔记 (.md)', this.appLang))
                 .width('100%')
                 .height(36)
                 .fontSize(13)
@@ -1392,7 +1409,7 @@ export struct ReaderPage {
                 SymbolGlyph($r('sys.symbol.pencil_line'))
                   .fontSize(32)
                   .fontColor([$r('sys.color.icon_secondary')])
-                Text('在正文中长按选中文字即可划线高亮或写批注')
+                Text(L('在正文中长按选中文字即可划线高亮或写批注', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_tertiary'))
                   .textAlign(TextAlign.Center)
@@ -1416,7 +1433,7 @@ export struct ReaderPage {
                           .maxLines(2)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                         if (ann.note.length > 0) {
-                          Text(`批注：${ann.note}`)
+                          Text(Lf('批注：{0}', [ann.note], this.appLang))
                             .fontSize(12)
                             .fontColor($r('sys.color.font_emphasize'))
                             .maxLines(2)
@@ -1463,7 +1480,7 @@ export struct ReaderPage {
           .padding({ left: 16, right: 16, bottom: 16 })
         } else if (this.tocTab === 'backlinks') {
           Column({ space: 8 }) {
-            Text('引用了本文档的 Markdown 文档（[[双链]]）')
+            Text(L('引用了本文档的 Markdown 文档（[[双链]]）', this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_secondary'))
               .width('100%')
@@ -1473,7 +1490,7 @@ export struct ReaderPage {
                 SymbolGlyph($r('sys.symbol.link'))
                   .fontSize(32)
                   .fontColor([$r('sys.color.icon_secondary')])
-                Text('暂无其他文档引用本文')
+                Text(L('暂无其他文档引用本文', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -1530,7 +1547,7 @@ export struct ReaderPage {
             SymbolGlyph($r('sys.symbol.list_bullet'))
               .fontSize(36)
               .fontColor([$r('sys.color.icon_secondary')])
-            Text('当前文档无标题层级')
+            Text(L('当前文档无标题层级', this.appLang))
               .fontSize(14)
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -1593,21 +1610,21 @@ export struct ReaderPage {
     Scroll() {
       Column() {
         Column({ space: 14 }) {
-          Text('阅读排版与护眼主题')
+          Text(L('阅读排版与护眼主题', this.appLang))
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('sys.color.font_primary'))
             .width('100%')
 
           Column({ space: 12 }) {
-            Text('阅读配色')
+            Text(L('阅读配色', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             Row({ space: 6 }) {
-              this.readerThemeChip('跟随系统', 'auto')
-              this.readerThemeChip('暖纸感', 'paper')
-              this.readerThemeChip('护眼绿', 'green')
-              this.readerThemeChip('OLED纯黑', 'oled')
+              this.readerThemeChip(L('跟随系统', this.appLang), 'auto')
+              this.readerThemeChip(L('暖纸感', this.appLang), 'paper')
+              this.readerThemeChip(L('护眼绿', this.appLang), 'green')
+              this.readerThemeChip(L('OLED纯黑', this.appLang), 'oled')
             }
             .width('100%')
 
@@ -1615,10 +1632,10 @@ export struct ReaderPage {
 
             Row({ space: 8 }) {
               Column({ space: 2 }) {
-                Text('正文字体')
+                Text(L('正文字体', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_secondary'))
-                Text(this.settings.customFontName && this.settings.customFontName.length > 0 ? this.settings.customFontName : '系统默认字体')
+                Text(this.settings.customFontName && this.settings.customFontName.length > 0 ? this.settings.customFontName : L('系统默认字体', this.appLang))
                   .fontSize(13)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
@@ -1628,7 +1645,7 @@ export struct ReaderPage {
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
 
-              Button('导入字体')
+              Button(L('导入字体', this.appLang))
                 .height(30)
                 .fontSize(12)
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -1643,16 +1660,16 @@ export struct ReaderPage {
                       next.customFontName = info.displayName;
                       this.settings = next;
                       this.pushStyleOnly();
-                      showToastMsg(this.getUIContext(), `已应用字体：${info.displayName}`);
+                      showToastMsg(this.getUIContext(), Lf('已应用字体：{0}', [info.displayName], this.appLang));
                     }
                   } catch (err) {
-                    const msg: string = err instanceof Error ? err.message : '导入字体失败';
+                    const msg: string = err instanceof Error ? err.message : L('导入字体失败', this.appLang);
                     showToastMsg(this.getUIContext(), msg);
                   }
                 })
 
               if (this.settings.customFontFile && this.settings.customFontFile.length > 0) {
-                Button('恢复')
+                Button(L('恢复', this.appLang))
                   .height(30)
                   .fontSize(12)
                   .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -1671,13 +1688,13 @@ export struct ReaderPage {
             Divider().color($r('sys.color.comp_divider'))
 
             Column({ space: 8 }) {
-              Text('屏幕旋转')
+              Text(L('屏幕旋转', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               Row({ space: 8 }) {
-                this.orientationChip('陀螺仪自动', 'sensor')
-                this.orientationChip('跟随系统', 'system')
-                this.orientationChip('锁定竖屏', 'portrait')
+                this.orientationChip(L('陀螺仪自动', this.appLang), 'sensor')
+                this.orientationChip(L('跟随系统', this.appLang), 'system')
+                this.orientationChip(L('锁定竖屏', this.appLang), 'portrait')
               }
               .width('100%')
             }
@@ -1688,11 +1705,11 @@ export struct ReaderPage {
 
             Row() {
               Column({ space: 2 }) {
-                Text('阅读时保持屏幕常亮')
+                Text(L('阅读时保持屏幕常亮', this.appLang))
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
-                Text('长文档精读时防止自动熄屏')
+                Text(L('长文档精读时防止自动熄屏', this.appLang))
                   .fontSize(12)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -1713,7 +1730,7 @@ export struct ReaderPage {
             Divider().color($r('sys.color.comp_divider'))
 
             Row() {
-              Text('代码块显示行号')
+              Text(L('代码块显示行号', this.appLang))
                 .fontSize(14)
                 .fontColor($r('sys.color.font_primary'))
                 .layoutWeight(1)
@@ -1729,7 +1746,7 @@ export struct ReaderPage {
             .width('100%')
 
             Row() {
-              Text('长代码自动折叠 (>25行)')
+              Text(L('长代码自动折叠 (>25行)', this.appLang))
                 .fontSize(14)
                 .fontColor($r('sys.color.font_primary'))
                 .layoutWeight(1)
@@ -1745,7 +1762,7 @@ export struct ReaderPage {
             .width('100%')
 
             Row() {
-              Text('中英文混排自动加空格')
+              Text(L('中英文混排自动加空格', this.appLang))
                 .fontSize(14)
                 .fontColor($r('sys.color.font_primary'))
                 .layoutWeight(1)
@@ -1767,7 +1784,7 @@ export struct ReaderPage {
 
           Column({ space: 12 }) {
             Row() {
-              Text(`字号大小: ${this.settings.fontSize} px`)
+              Text(Lf('字号大小: {0} px', [String(this.settings.fontSize)], this.appLang))
                 .fontSize(14)
                 .fontColor($r('sys.color.font_primary'))
               Blank()
@@ -1779,7 +1796,7 @@ export struct ReaderPage {
               })
 
             Row() {
-              Text(`行距倍数: ${this.settings.lineHeight.toFixed(1)}`)
+              Text(Lf('行距倍数: {0}', [this.settings.lineHeight.toFixed(1)], this.appLang))
                 .fontSize(14)
                 .fontColor($r('sys.color.font_primary'))
               Blank()
@@ -1791,7 +1808,7 @@ export struct ReaderPage {
               })
 
             Row() {
-              Text(`左右边距: ${this.settings.marginX} px`)
+              Text(Lf('左右边距: {0} px', [String(this.settings.marginX)], this.appLang))
                 .fontSize(14)
                 .fontColor($r('sys.color.font_primary'))
               Blank()
@@ -1830,7 +1847,7 @@ export struct ReaderPage {
         Column() {
           if (this.showSearchBar && !this.isEditing) {
             Row({ space: 8 }) {
-              TextInput({ placeholder: '文内搜索关键词...', text: this.searchKeyword })
+              TextInput({ placeholder: L('文内搜索关键词...', this.appLang), text: this.searchKeyword })
                 .layoutWeight(1)
                 .height(36)
                 .onChange((val: string) => {
@@ -1899,13 +1916,13 @@ export struct ReaderPage {
               Column({ space: this.isLandscape ? 6 : 10 }) {
                 Row({ space: 10 }) {
                   Text(this.isLandscape && this.currentDocFormat() === 'md'
-                    ? '分屏编辑 · 右侧实时预览'
-                    : `轻量编辑模式 (${getFormatBadgeLabel(this.currentDocFormat(), this.doc?.fileName)})`)
+                    ? L('分屏编辑 · 右侧实时预览', this.appLang)
+                    : Lf('轻量编辑模式 ({0})', [getFormatBadgeLabel(this.currentDocFormat(), this.doc?.fileName)], this.appLang))
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_secondary'))
                     .layoutWeight(1)
-                  Button('取消')
+                  Button(L('取消', this.appLang))
                     .height(30)
                     .fontSize(13)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -1918,7 +1935,7 @@ export struct ReaderPage {
                       this.isEditing = false;
                       this.renderCurrentDoc();
                     })
-                  Button('保存并预览')
+                  Button(L('保存并预览', this.appLang))
                     .height(30)
                     .fontSize(13)
                     .backgroundColor($r('sys.color.brand'))
@@ -1931,9 +1948,9 @@ export struct ReaderPage {
                         this.renderCurrentDoc();
                         if (refreshed && refreshed.sourceType === 'webdav') {
                           const pushRes = await WebDavSyncService.pushSingleDoc(refreshed);
-                          showToastMsg(this.getUIContext(), pushRes.success ? pushRes.message : `本地已保存（${pushRes.message}）`);
+                          showToastMsg(this.getUIContext(), pushRes.success ? pushRes.message : Lf('本地已保存（{0}）', [pushRes.message], this.appLang));
                         } else {
-                          showToastMsg(this.getUIContext(), '文档已保存');
+                          showToastMsg(this.getUIContext(), L('文档已保存', this.appLang));
                         }
                       }
                     })
@@ -1943,7 +1960,7 @@ export struct ReaderPage {
                 if (this.currentDocFormat() === 'md') {
                   Scroll() {
                     Row({ space: 6 }) {
-                      Button('插图')
+                      Button(L('插图', this.appLang))
                         .height(28)
                         .fontSize(12)
                         .padding({ left: 10, right: 10 })
@@ -1955,7 +1972,7 @@ export struct ReaderPage {
                         })
 
                       ForEach(MD_QUICK_ACTIONS, (act: MdQuickAction) => {
-                        Button(act.label)
+                        Button(L(act.label, this.appLang))
                           .height(28)
                           .fontSize(12)
                           .padding({ left: 10, right: 10 })
@@ -1968,7 +1985,7 @@ export struct ReaderPage {
                           })
                       }, (act: MdQuickAction) => act.label)
 
-                      Button('日期')
+                      Button(L('日期', this.appLang))
                         .height(28)
                         .fontSize(12)
                         .padding({ left: 10, right: 10 })
@@ -2246,7 +2263,7 @@ export struct ReaderPage {
           Column() {
             Column({ space: 12 }) {
               Row() {
-                Text(this.editingAnnId.length > 0 ? '编辑高亮与批注' : '添加划线批注')
+                Text(L(this.editingAnnId.length > 0 ? '编辑高亮与批注' : '添加划线批注', this.appLang))
                   .fontSize(16)
                   .fontWeight(FontWeight.Bold)
                   .fontColor($r('sys.color.font_primary'))
@@ -2276,7 +2293,7 @@ export struct ReaderPage {
                 .borderRadius(10)
 
               Row({ space: 12 }) {
-                Text('颜色')
+                Text(L('颜色', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_secondary'))
                 this.noteColorDot('yellow')
@@ -2286,7 +2303,7 @@ export struct ReaderPage {
               }
               .width('100%')
 
-              TextArea({ placeholder: '写下你的思考或批注（可留空仅高亮）...', text: this.noteDraftText })
+              TextArea({ placeholder: L('写下你的思考或批注（可留空仅高亮）...', this.appLang), text: this.noteDraftText })
                 .height(92)
                 .fontSize(14)
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -2297,7 +2314,7 @@ export struct ReaderPage {
 
               Row({ space: 10 }) {
                 if (this.editingAnnId.length > 0) {
-                  Button('删除高亮')
+                  Button(L('删除高亮', this.appLang))
                     .height(38)
                     .fontSize(13)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -2309,7 +2326,7 @@ export struct ReaderPage {
                       this.pushAnnotationsToWeb();
                     })
                 }
-                Button('保存')
+                Button(L('保存', this.appLang))
                   .layoutWeight(1)
                   .height(38)
                   .fontSize(13)
@@ -2336,7 +2353,7 @@ export struct ReaderPage {
                     this.showNoteOverlay = false;
                     this.refreshMetaLists();
                     this.pushAnnotationsToWeb();
-                    showToastMsg(this.getUIContext(), '批注已保存');
+                    showToastMsg(this.getUIContext(), L('批注已保存', this.appLang));
                   })
               }
               .width('100%')
@@ -2369,6 +2386,7 @@ export struct ReaderPage {
       })
     }
     .titleMode(HdsNavDestinationTitleMode.MINI)
+    .direction(this.appLang === 'ar' ? Direction.Rtl : Direction.Ltr)
     .hideTitleBar(this.immersiveMode && !this.isEditing, true)
     .titleBar({
       avoidLayoutSafeArea: true,
@@ -2407,7 +2425,7 @@ export struct ReaderPage {
       },
       content: {
         title: {
-          mainTitle: this.doc ? this.doc.title : '阅读'
+          mainTitle: this.doc ? this.doc.title : L('阅读', this.appLang)
         },
         menu: {
           value: this.buildMenuItems()

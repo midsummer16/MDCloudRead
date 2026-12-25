@@ -1,9 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, RepoNavParam, ShelfFolder, WebDavConfig } from '../models/Models';
+import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, RepoNavParam, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
 import { classifyClipboardText, ClipboardIntent } from '../services/ClipboardUtil';
 import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
+import { L, Lf } from '../services/I18n';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { WebClipperService } from '../services/WebClipperService';
@@ -42,6 +43,7 @@ export struct BookshelfTab {
   @StorageProp('openNewDocSeq') @Watch('onExternalNewDocTrigger') openNewDocSeq: number = 0;
   @StorageProp('openWebClipSeq') @Watch('onExternalClipTrigger') openWebClipSeq: number = 0;
   @StorageProp('hasClipboardData') hasClipboardData: boolean = false;
+  @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
 
   @State docs: Array<DocItem> = [];
   @State cloudFolders: Array<CloudFolderCardItem> = [];
@@ -111,17 +113,17 @@ export struct BookshelfTab {
     }
     const url: string = this.clipUrlInput.trim();
     if (url.length === 0) {
-      showToastMsg(this.getUIContext(), '请输入网页 URL');
+      showToastMsg(this.getUIContext(), L('请输入网页 URL', this.appLang));
       return;
     }
     this.clipping = true;
     try {
       const created: DocItem = await WebClipperService.clipUrlToLocalDoc(url);
       this.showClipSheet = false;
-      showToastMsg(this.getUIContext(), `已剪藏：${created.title}`);
+      showToastMsg(this.getUIContext(), Lf('已剪藏：{0}', [created.title], this.appLang));
       this.openReader(created);
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : '剪藏失败';
+      const msg: string = err instanceof Error ? err.message : L('剪藏失败', this.appLang);
       showToastMsg(this.getUIContext(), msg);
     } finally {
       this.clipping = false;
@@ -145,7 +147,7 @@ export struct BookshelfTab {
 
   private confirmCreateNewDoc(): void {
     const trimmed: string = this.newDocTitle.trim();
-    const finalTitle: string = trimmed.length > 0 ? trimmed : '未命名文档';
+    const finalTitle: string = trimmed.length > 0 ? trimmed : L('未命名文档', this.appLang);
     const initialBody: string = this.buildTemplateContent(finalTitle, this.newDocTemplate);
     const created: DocItem = StorageService.getInstance().createLocalDoc(finalTitle, initialBody);
     this.showNewDocSheet = false;
@@ -155,7 +157,7 @@ export struct BookshelfTab {
   private async handleSmartPaste(result: PasteButtonOnClickResult): Promise<void> {
     const uiCtx: UIContext = this.getUIContext();
     if (result !== PasteButtonOnClickResult.SUCCESS) {
-      showToastMsg(uiCtx, '未获取到剪贴板授权');
+      showToastMsg(uiCtx, L('未获取到剪贴板授权', this.appLang));
       return;
     }
     try {
@@ -164,26 +166,27 @@ export struct BookshelfTab {
       const text: string = data.getPrimaryText() ?? '';
       const intent: ClipboardIntent | null = classifyClipboardText(text);
       if (!intent) {
-        showToastMsg(uiCtx, '剪贴板为空或暂无文本内容');
+        showToastMsg(uiCtx, L('剪贴板为空或暂无文本内容', this.appLang));
         return;
       }
       if (intent.kind === 'git_repo') {
         AppStorage.setOrCreate('pendingPrefillRepoUrl', intent.text);
         const prevSeq: number = AppStorage.get<number>('openAddRepoSeq') ?? 0;
         AppStorage.setOrCreate('openAddRepoSeq', prevSeq + 1);
-        showToastMsg(uiCtx, '已识别 Git 仓库链接，请确认同步配置');
+        showToastMsg(uiCtx, L('已识别 Git 仓库链接，请确认同步配置', this.appLang));
       } else if (intent.kind === 'web_url') {
         this.showNewDocSheet = false;
         this.clipUrlInput = intent.text;
         this.showClipSheet = true;
-        showToastMsg(uiCtx, '已识别网页链接，可直接剪藏');
+        showToastMsg(uiCtx, L('已识别网页链接，可直接剪藏', this.appLang));
       } else {
-        const created: DocItem = StorageService.getInstance().createLocalDoc(intent.title, intent.text);
-        showToastMsg(uiCtx, `已从剪贴板新建：${created.title}`);
+        const clipTitle: string = intent.title === '剪贴板笔记' ? L('剪贴板笔记', this.appLang) : intent.title;
+        const created: DocItem = StorageService.getInstance().createLocalDoc(clipTitle, intent.text);
+        showToastMsg(uiCtx, Lf('已从剪贴板新建：{0}', [created.title], this.appLang));
         this.openReader(created);
       }
     } catch {
-      showToastMsg(uiCtx, '读取剪贴板失败');
+      showToastMsg(uiCtx, L('读取剪贴板失败', this.appLang));
     }
   }
 
@@ -335,10 +338,10 @@ export struct BookshelfTab {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const added: Array<DocItem> = await ImportService.importSupportedFiles(ctx);
       if (added.length > 0) {
-        showToastMsg(this.getUIContext(), `已导入 ${added.length} 份文档`);
+        showToastMsg(this.getUIContext(), Lf('已导入 {0} 份文档', [String(added.length)], this.appLang));
       }
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : '导入失败';
+      const msg: string = err instanceof Error ? err.message : L('导入失败', this.appLang);
       showToastMsg(this.getUIContext(), msg);
     } finally {
       this.importing = false;
@@ -354,12 +357,12 @@ export struct BookshelfTab {
       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const added: Array<DocItem> = await ImportService.importZipPackage(ctx);
       if (added.length > 0) {
-        showToastMsg(this.getUIContext(), `已解压并导入 ${added.length} 份文档`);
+        showToastMsg(this.getUIContext(), Lf('已解压并导入 {0} 份文档', [String(added.length)], this.appLang));
       } else {
-        showToastMsg(this.getUIContext(), 'ZIP 包中未发现支持的文档');
+        showToastMsg(this.getUIContext(), L('ZIP 包中未发现支持的文档', this.appLang));
       }
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : 'ZIP 导入失败';
+      const msg: string = err instanceof Error ? err.message : L('ZIP 导入失败', this.appLang);
       showToastMsg(this.getUIContext(), msg);
     } finally {
       this.importing = false;
@@ -378,21 +381,21 @@ export struct BookshelfTab {
 
   private sourceLabel(doc: DocItem): string {
     if (doc.sourceType === 'builtin') {
-      return '内置示例';
+      return L('内置示例', this.appLang);
     }
     if (doc.sourceType === 'github') {
       const repo: RepoConfig | undefined = StorageService.getInstance().getRepoById(doc.repoId);
       if (repo) {
         return repo.name.length > 12 ? GitHubSyncService.getProviderLabel(repo.provider) : repo.name;
       }
-      return 'Git 仓库';
+      return L('Git 仓库', this.appLang);
     }
     if (doc.sourceType === 'webdav') {
       const dav: WebDavConfig | undefined = doc.webdavId ? StorageService.getInstance().getWebDavById(doc.webdavId) : undefined;
       const base: string = dav ? (dav.name.length > 12 ? 'WebDAV' : dav.name) : 'WebDAV';
-      return doc.localModified ? `${base} · 待同步` : base;
+      return doc.localModified ? `${base} · ${L('待同步', this.appLang)}` : base;
     }
-    return '本地';
+    return L('本地', this.appLang);
   }
 
   @Builder
@@ -470,7 +473,7 @@ export struct BookshelfTab {
           SymbolGlyph($r('sys.symbol.plus_square'))
             .fontSize(15)
             .fontColor([$r('sys.color.icon_on_primary')])
-          Text('新建 .md')
+          Text(L('新建 .md', this.appLang))
             .fontSize(compact ? 12 : 13)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_on_primary'))
@@ -489,7 +492,7 @@ export struct BookshelfTab {
           SymbolGlyph($r('sys.symbol.doc_text'))
             .fontSize(15)
             .fontColor([$r('sys.color.icon_emphasize')])
-          Text('导入文档')
+          Text(L('导入文档', this.appLang))
             .fontSize(compact ? 12 : 13)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_emphasize'))
@@ -509,7 +512,7 @@ export struct BookshelfTab {
           SymbolGlyph($r('sys.symbol.doc_zipper'))
             .fontSize(15)
             .fontColor([$r('sys.color.icon_emphasize')])
-          Text('导入 .zip')
+          Text(L('导入 .zip', this.appLang))
             .fontSize(compact ? 12 : 13)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_emphasize'))
@@ -532,17 +535,17 @@ export struct BookshelfTab {
     Scroll() {
       Column() {
         Column({ space: 14 }) {
-          Text('新建本地 Markdown 文档')
+          Text(L('新建本地 Markdown 文档', this.appLang))
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('sys.color.font_primary'))
             .width('100%')
 
           Column({ space: 8 }) {
-            Text('文档标题')
+            Text(L('文档标题', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
-            TextInput({ placeholder: '输入文档标题，如 会议纪要 / 学习笔记', text: this.newDocTitle })
+            TextInput({ placeholder: L('输入文档标题，如 会议纪要 / 学习笔记', this.appLang), text: this.newDocTitle })
               .height(42)
               .backgroundColor($r('sys.color.comp_background_list_card'))
               .borderRadius(12)
@@ -554,13 +557,13 @@ export struct BookshelfTab {
           .alignItems(HorizontalAlign.Start)
 
           Column({ space: 8 }) {
-            Text('初始模板')
+            Text(L('初始模板', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             Row({ space: 8 }) {
-              this.templateChip('空白笔记', 'blank')
-              this.templateChip('待办清单', 'todo')
-              this.templateChip('技术文档', 'tech')
+              this.templateChip(L('空白笔记', this.appLang), 'blank')
+              this.templateChip(L('待办清单', this.appLang), 'todo')
+              this.templateChip(L('技术文档', this.appLang), 'tech')
             }
             .width('100%')
           }
@@ -568,7 +571,7 @@ export struct BookshelfTab {
           .alignItems(HorizontalAlign.Start)
 
           Row({ space: 10 }) {
-            Button('取消')
+            Button(L('取消', this.appLang))
               .layoutWeight(1)
               .height(42)
               .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -576,7 +579,7 @@ export struct BookshelfTab {
               .onClick(() => {
                 this.showNewDocSheet = false;
               })
-            Button('创建并开始编辑')
+            Button(L('创建并开始编辑', this.appLang))
               .layoutWeight(2)
               .height(42)
               .backgroundColor($r('sys.color.brand'))
@@ -610,13 +613,13 @@ export struct BookshelfTab {
     Scroll() {
       Column() {
         Column({ space: 14 }) {
-          Text('网页剪藏为离线 Markdown')
+          Text(L('网页剪藏为离线 Markdown', this.appLang))
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('sys.color.font_primary'))
             .width('100%')
 
-          Text('输入技术博客或文档网页链接，自动提取标题与正文并保存为本地离线 .md')
+          Text(L('输入技术博客或文档网页链接，自动提取标题与正文并保存为本地离线 .md', this.appLang))
             .fontSize(12)
             .fontColor($r('sys.color.font_secondary'))
             .width('100%')
@@ -633,7 +636,7 @@ export struct BookshelfTab {
             })
 
           Row({ space: 10 }) {
-            Button('取消')
+            Button(L('取消', this.appLang))
               .layoutWeight(1)
               .height(42)
               .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -641,7 +644,7 @@ export struct BookshelfTab {
               .onClick(() => {
                 this.showClipSheet = false;
               })
-            Button(this.clipping ? '正在剪藏...' : '抓取并保存')
+            Button(L(this.clipping ? '正在剪藏...' : '抓取并保存', this.appLang))
               .layoutWeight(2)
               .height(42)
               .backgroundColor($r('sys.color.brand'))
@@ -674,18 +677,19 @@ export struct BookshelfTab {
   private async openAssignFolderMenu(doc: DocItem): Promise<void> {
     if (this.folders.length === 0) {
       this.showNewFolderBar = true;
-      showToastMsg(this.getUIContext(), '请先创建一个自定义分组');
+      showToastMsg(this.getUIContext(), L('请先创建一个自定义分组', this.appLang));
       return;
     }
     const uiCtx: UIContext = this.getUIContext();
     try {
       let chosen: number = -1;
-      const title: string = `移动「${doc.title.slice(0, 12)}」至分组`;
+      const title: string = Lf('移动「{0}」至分组', [doc.title.slice(0, 12)], this.appLang);
+      const removeLabel: string = L('移出当前分组', this.appLang);
       if (this.folders.length === 1) {
         const res = await uiCtx.getPromptAction().showActionMenu({
           title: title,
           buttons: [
-            { text: '移出当前分组', color: '#5C6270' },
+            { text: removeLabel, color: '#5C6270' },
             { text: this.folders[0].name, color: '#0A59F7' }
           ]
         });
@@ -694,7 +698,7 @@ export struct BookshelfTab {
         const res = await uiCtx.getPromptAction().showActionMenu({
           title: title,
           buttons: [
-            { text: '移出当前分组', color: '#5C6270' },
+            { text: removeLabel, color: '#5C6270' },
             { text: this.folders[0].name, color: '#0A59F7' },
             { text: this.folders[1].name, color: '#0A59F7' }
           ]
@@ -704,7 +708,7 @@ export struct BookshelfTab {
         const res = await uiCtx.getPromptAction().showActionMenu({
           title: title,
           buttons: [
-            { text: '移出当前分组', color: '#5C6270' },
+            { text: removeLabel, color: '#5C6270' },
             { text: this.folders[0].name, color: '#0A59F7' },
             { text: this.folders[1].name, color: '#0A59F7' },
             { text: this.folders[2].name, color: '#0A59F7' }
@@ -715,7 +719,7 @@ export struct BookshelfTab {
         const res = await uiCtx.getPromptAction().showActionMenu({
           title: title,
           buttons: [
-            { text: '移出当前分组', color: '#5C6270' },
+            { text: removeLabel, color: '#5C6270' },
             { text: this.folders[0].name, color: '#0A59F7' },
             { text: this.folders[1].name, color: '#0A59F7' },
             { text: this.folders[2].name, color: '#0A59F7' },
@@ -726,11 +730,11 @@ export struct BookshelfTab {
       }
       if (chosen === 0) {
         StorageService.getInstance().assignDocFolder(doc.id, '');
-        showToastMsg(uiCtx, '已移出分组');
+        showToastMsg(uiCtx, L('已移出分组', this.appLang));
       } else if (chosen > 0 && chosen - 1 < this.folders.length) {
         const target: ShelfFolder = this.folders[chosen - 1];
         StorageService.getInstance().assignDocFolder(doc.id, target.id);
-        showToastMsg(uiCtx, `已移至「${target.name}」`);
+        showToastMsg(uiCtx, Lf('已移至「{0}」', [target.name], this.appLang));
       }
     } catch {
       // cancelled
@@ -769,7 +773,7 @@ export struct BookshelfTab {
       .margin({ left: 8 })
       .onClick(() => {
         StorageService.getInstance().deleteLocalDoc(doc.id);
-        showToastMsg(this.getUIContext(), '已移除文档');
+        showToastMsg(this.getUIContext(), L('已移除文档', this.appLang));
       })
     }
   }
@@ -782,7 +786,7 @@ export struct BookshelfTab {
         Column({ space: this.isLandscape ? 10 : 12 }) {
           if (this.isLandscape) {
             Row({ space: 10 }) {
-              Search({ value: this.searchKeyword, placeholder: '搜索标题，或切换全文检索...' })
+              Search({ value: this.searchKeyword, placeholder: L('搜索标题，或切换全文检索...', this.appLang) })
                 .height(38)
                 .layoutWeight(1)
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -794,7 +798,7 @@ export struct BookshelfTab {
             }
             .width('100%')
           } else {
-            Search({ value: this.searchKeyword, placeholder: '搜索标题，或切换全文检索...' })
+            Search({ value: this.searchKeyword, placeholder: L('搜索标题，或切换全文检索...', this.appLang) })
               .height(40)
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onChange((val: string) => {
@@ -805,11 +809,11 @@ export struct BookshelfTab {
 
           if (this.searchKeyword.trim().length > 0) {
             Row({ space: 8 }) {
-              this.searchScopeChip('按标题', 'title')
-              this.searchScopeChip('搜全文 (本地+GitHub)', 'fulltext')
+              this.searchScopeChip(L('按标题', this.appLang), 'title')
+              this.searchScopeChip(L('搜全文 (本地+GitHub)', this.appLang), 'fulltext')
               if (this.searchScope === 'fulltext') {
                 Blank()
-                Text(`${this.fullTextHits.length} 篇命中`)
+                Text(Lf('{0} 篇命中', [String(this.fullTextHits.length)], this.appLang))
                   .fontSize(12)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -819,11 +823,11 @@ export struct BookshelfTab {
 
           Scroll() {
             Row({ space: 8 }) {
-              this.filterChip('全部', 'all')
-              this.filterChip('本地', 'local')
-              this.filterChip('云端', 'cloud')
-              this.filterChip('最近', 'recent')
-              this.filterChip('收藏', 'favorite')
+              this.filterChip(L('全部', this.appLang), 'all')
+              this.filterChip(L('本地', this.appLang), 'local')
+              this.filterChip(L('云端', this.appLang), 'cloud')
+              this.filterChip(L('最近', this.appLang), 'recent')
+              this.filterChip(L('收藏', this.appLang), 'favorite')
             }
           }
           .align(Alignment.Start)
@@ -835,12 +839,12 @@ export struct BookshelfTab {
           if (this.showFormatFilterBar) {
             Scroll() {
               Row({ space: 6 }) {
-                this.formatFilterChip('全部格式', 'all')
+                this.formatFilterChip(L('全部格式', this.appLang), 'all')
                 this.formatFilterChip('MD', 'md')
                 this.formatFilterChip('SVG', 'svg')
                 this.formatFilterChip('PDF', 'pdf')
-                this.formatFilterChip('代码文本', 'codetext')
-                this.formatFilterChip('表格网页', 'tableweb')
+                this.formatFilterChip(L('代码文本', this.appLang), 'codetext')
+                this.formatFilterChip(L('表格网页', this.appLang), 'tableweb')
               }
             }
             .align(Alignment.Start)
@@ -852,7 +856,7 @@ export struct BookshelfTab {
 
           Scroll() {
             Row({ space: 6 }) {
-              Text('+ 分组')
+              Text(L('+ 分组', this.appLang))
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.brand'))
@@ -902,7 +906,7 @@ export struct BookshelfTab {
 
           if (this.showNewFolderBar) {
             Row({ space: 8 }) {
-              TextInput({ placeholder: '输入新分组名称...', text: this.newFolderName })
+              TextInput({ placeholder: L('输入新分组名称...', this.appLang), text: this.newFolderName })
                 .layoutWeight(1)
                 .height(34)
                 .backgroundColor($r('sys.color.comp_background_list_card'))
@@ -910,7 +914,7 @@ export struct BookshelfTab {
                 .onChange((val: string) => {
                   this.newFolderName = val;
                 })
-              Button('创建')
+              Button(L('创建', this.appLang))
                 .height(34)
                 .fontSize(12)
                 .backgroundColor($r('sys.color.brand'))
@@ -934,7 +938,7 @@ export struct BookshelfTab {
             SymbolGlyph($r('sys.symbol.text_clipboard'))
               .fontSize(15)
               .fontColor([this.hasClipboardData ? $r('sys.color.brand') : $r('sys.color.icon_secondary')])
-            Text(this.hasClipboardData ? '检测到剪贴板内容 · 智能识别链接或笔记' : '智能粘贴 · 识别网页剪藏 / Git 仓库 / 笔记')
+            Text(L(this.hasClipboardData ? '检测到剪贴板内容 · 智能识别链接或笔记' : '智能粘贴 · 识别网页剪藏 / Git 仓库 / 笔记', this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_secondary'))
               .maxLines(1)
@@ -968,11 +972,11 @@ export struct BookshelfTab {
               SymbolGlyph($r('sys.symbol.magnifyingglass'))
                 .fontSize(44)
                 .fontColor([$r('sys.color.icon_secondary')])
-              Text('未在文档正文或标题中找到匹配')
+              Text(L('未在文档正文或标题中找到匹配', this.appLang))
                 .fontSize(15)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_primary'))
-              Text('已扫描所有本地文档与已同步的 GitHub 仓库文档')
+              Text(L('已扫描所有本地文档与已同步的 GitHub 仓库文档', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_tertiary'))
                 .textAlign(TextAlign.Center)
@@ -1020,7 +1024,7 @@ export struct BookshelfTab {
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .layoutWeight(1)
-                  Text(hit.matchCount > 0 ? `命中 ${hit.matchCount} 处` : '标题匹配')
+                  Text(hit.matchCount > 0 ? Lf('命中 {0} 处', [String(hit.matchCount)], this.appLang) : L('标题匹配', this.appLang))
                     .fontSize(11)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.brand'))
@@ -1056,11 +1060,11 @@ export struct BookshelfTab {
             SymbolGlyph($r('sys.symbol.book_pages'))
               .fontSize(48)
               .fontColor([$r('sys.color.icon_secondary')])
-            Text(this.searchKeyword ? '未找到匹配的文档' : '暂无文档')
+            Text(L(this.searchKeyword ? '未找到匹配的文档' : '暂无文档', this.appLang))
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text('点击上方按钮导入 .md / .svg / .pdf / 代码 / CSV / HTML 或 .zip 包，或前往「云同步」拉取仓库')
+            Text(L('点击上方按钮导入 .md / .svg / .pdf / 代码 / CSV / HTML 或 .zip 包，或前往「云同步」拉取仓库', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_tertiary'))
               .textAlign(TextAlign.Center)
@@ -1115,12 +1119,12 @@ export struct BookshelfTab {
                     .padding({ left: 5, right: 5, top: 2, bottom: 2 })
                     .borderRadius(5)
 
-                  Text(`${folder.docCount} 份文档`)
+                  Text(Lf('{0} 份文档', [String(folder.docCount)], this.appLang))
                     .fontSize(12)
                     .fontColor($r('sys.color.font_secondary'))
 
                   if (folder.subDirCount > 0) {
-                    Text(`${folder.subDirCount} 个子目录`)
+                    Text(Lf('{0} 个子目录', [String(folder.subDirCount)], this.appLang))
                       .fontSize(12)
                       .fontColor($r('sys.color.font_tertiary'))
                   }
@@ -1198,7 +1202,7 @@ export struct BookshelfTab {
                     .fontColor($r('sys.color.font_tertiary'))
 
                   if (doc.scrollProgress > 0.01) {
-                    Text(`已读 ${Math.round(doc.scrollProgress * 100)}%`)
+                    Text(Lf('已读 {0}%', [String(Math.round(doc.scrollProgress * 100))], this.appLang))
                       .fontSize(12)
                       .fontColor($r('sys.color.font_secondary'))
                   } else if (doc.lastReadAt > 0) {

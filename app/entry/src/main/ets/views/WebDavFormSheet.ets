@@ -1,4 +1,5 @@
-import { RepoIndexMode, SyncResult, WebDavConfig } from '../models/Models';
+import { RepoIndexMode, ResolvedLanguage, SyncResult, WebDavConfig } from '../models/Models';
+import { L } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
@@ -26,6 +27,7 @@ export struct WebDavFormSheet {
 
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
+  @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
 
   aboutToAppear(): void {
     if (this.editConfig) {
@@ -44,7 +46,7 @@ export struct WebDavFormSheet {
     const cleanServer: string = this.serverUrlInput.trim().replace(/\/+$/, '');
     const cleanPathRaw: string = this.remotePathInput.trim();
     const cleanPath: string = cleanPathRaw.length === 0 ? '/' : (cleanPathRaw.startsWith('/') ? cleanPathRaw : `/${cleanPathRaw}`);
-    const fallbackName: string = cleanServer.replace(/^https?:\/\//i, '').split('/')[0] || 'WebDAV 网盘';
+    const fallbackName: string = cleanServer.replace(/^https?:\/\//i, '').split('/')[0] || L('WebDAV 网盘', this.appLang);
     return {
       id: id,
       name: this.nameInput.trim().length > 0 ? this.nameInput.trim() : fallbackName,
@@ -64,7 +66,7 @@ export struct WebDavFormSheet {
 
   private async handleTest(): Promise<void> {
     if (!this.serverUrlInput.trim()) {
-      showToastMsg(this.getUIContext(), '请先输入服务器地址');
+      showToastMsg(this.getUIContext(), L('请先输入服务器地址', this.appLang));
       return;
     }
     this.testing = true;
@@ -86,7 +88,7 @@ export struct WebDavFormSheet {
   private async handleSave(): Promise<void> {
     const cleanServer: string = this.serverUrlInput.trim();
     if (!/^https?:\/\//i.test(cleanServer)) {
-      showToastMsg(this.getUIContext(), '请输入完整的 http:// 或 https:// 服务器地址');
+      showToastMsg(this.getUIContext(), L('请输入完整的 http:// 或 https:// 服务器地址', this.appLang));
       return;
     }
     this.saving = true;
@@ -100,7 +102,7 @@ export struct WebDavFormSheet {
       StorageService.getInstance().saveWebDavConfig(nextCfg);
       this.onSaved(nextCfg, isNew);
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : '保存失败';
+      const msg: string = err instanceof Error ? err.message : L('保存失败', this.appLang);
       showToastMsg(this.getUIContext(), msg);
     } finally {
       this.saving = false;
@@ -154,19 +156,19 @@ export struct WebDavFormSheet {
   build() {
     Column() {
       Row() {
-        Button('取消')
+        Button(L('取消', this.appLang))
           .buttonStyle(ButtonStyleMode.TEXTUAL)
           .fontColor($r('sys.color.font_secondary'))
           .onClick(() => {
             this.onCancel();
           })
-        Text(this.editConfig ? '编辑 WebDAV 网盘' : '添加 WebDAV 网盘')
+        Text(L(this.editConfig ? '编辑 WebDAV 网盘' : '添加 WebDAV 网盘', this.appLang))
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('sys.color.font_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center)
-        Button(this.saving ? '保存中' : '保存')
+        Button(L(this.saving ? '保存中' : '保存', this.appLang))
           .buttonStyle(ButtonStyleMode.TEXTUAL)
           .fontColor($r('sys.color.font_emphasize'))
           .enabled(!this.saving)
@@ -181,21 +183,21 @@ export struct WebDavFormSheet {
         Column() {
           Column({ space: 14 }) {
             Column({ space: 8 }) {
-              Text('服务器地址 *（支持坚果云 / Alist / NAS / Nextcloud）')
+              Text(L('服务器地址 *（支持坚果云 / Alist / NAS / Nextcloud）', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
-              TextInput({ placeholder: '例如: https://dav.jianguoyun.com/dav/', text: this.serverUrlInput })
+              TextInput({ placeholder: L('例如: https://dav.jianguoyun.com/dav/', this.appLang), text: this.serverUrlInput })
                 .onChange((val: string) => {
                   this.serverUrlInput = val;
                 })
               Row({ space: 8 }) {
-                this.presetChip('坚果云', 'https://dav.jianguoyun.com/dav/', '/notes')
-                this.presetChip('Alist 示例', 'http://192.168.1.2:5244/dav/', '/')
+                this.presetChip(L('坚果云', this.appLang), 'https://dav.jianguoyun.com/dav/', '/notes')
+                this.presetChip(L('Alist 示例', this.appLang), 'http://192.168.1.2:5244/dav/', '/')
               }
 
               Row({ space: 10 }) {
                 Column({ space: 6 }) {
-                  Text('远端目录')
+                  Text(L('远端目录', this.appLang))
                     .fontSize(13)
                     .fontColor($r('sys.color.font_secondary'))
                   TextInput({ placeholder: '/notes', text: this.remotePathInput })
@@ -207,10 +209,10 @@ export struct WebDavFormSheet {
                 .alignItems(HorizontalAlign.Start)
 
                 Column({ space: 6 }) {
-                  Text('展示名称')
+                  Text(L('展示名称', this.appLang))
                     .fontSize(13)
                     .fontColor($r('sys.color.font_secondary'))
-                  TextInput({ placeholder: '如 我的坚果云', text: this.nameInput })
+                  TextInput({ placeholder: L('如 我的坚果云', this.appLang), text: this.nameInput })
                     .onChange((val: string) => {
                       this.nameInput = val;
                     })
@@ -226,15 +228,15 @@ export struct WebDavFormSheet {
             .borderRadius(20)
 
             Column({ space: 10 }) {
-              Text('账号与密码（AssetStore 硬件加密托管）')
+              Text(L('账号与密码（AssetStore 硬件加密托管）', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
-              TextInput({ placeholder: '用户名 / 邮箱', text: this.usernameInput })
+              TextInput({ placeholder: L('用户名 / 邮箱', this.appLang), text: this.usernameInput })
                 .onChange((val: string) => {
                   this.usernameInput = val;
                 })
               TextInput({
-                placeholder: this.editConfig ? '已加密保存，留空则保持原密码' : '应用专用密码（坚果云请在安全选项生成）',
+                placeholder: this.editConfig ? L('已加密保存，留空则保持原密码', this.appLang) : L('应用专用密码（坚果云请在安全选项生成）', this.appLang),
                 text: this.passwordInput
               })
                 .type(InputType.Password)
@@ -243,7 +245,7 @@ export struct WebDavFormSheet {
                 })
 
               Row({ space: 10 }) {
-                Button(this.testing ? '测试中...' : '测试连接')
+                Button(L(this.testing ? '测试中...' : '测试连接', this.appLang))
                   .height(34)
                   .fontSize(13)
                   .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -268,23 +270,23 @@ export struct WebDavFormSheet {
             .borderRadius(20)
 
             Column({ space: 10 }) {
-              Text('索引范围')
+              Text(L('索引范围', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               Row({ space: 8 }) {
-                this.indexModeChip('文档与图纸', 'docs')
-                this.indexModeChip('含源代码与配置', 'all')
+                this.indexModeChip(L('文档与图纸', this.appLang), 'docs')
+                this.indexModeChip(L('含源代码与配置', this.appLang), 'all')
               }
 
               Divider().color($r('sys.color.comp_divider'))
 
               Row() {
                 Column({ space: 2 }) {
-                  Text('双向自动同步')
+                  Text(L('双向自动同步', this.appLang))
                     .fontSize(15)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_primary'))
-                  Text('拉取远端更新，并自动推送手机端编辑内容')
+                  Text(L('拉取远端更新，并自动推送手机端编辑内容', this.appLang))
                     .fontSize(12)
                     .fontColor($r('sys.color.font_tertiary'))
                 }
@@ -299,14 +301,14 @@ export struct WebDavFormSheet {
 
               if (this.autoSync) {
                 Row({ space: 8 }) {
-                  this.intervalChip('30分钟', 30)
-                  this.intervalChip('2小时', 120)
-                  this.intervalChip('6小时', 360)
-                  this.intervalChip('24小时', 1440)
+                  this.intervalChip(L('30分钟', this.appLang), 30)
+                  this.intervalChip(L('2小时', this.appLang), 120)
+                  this.intervalChip(L('6小时', this.appLang), 360)
+                  this.intervalChip(L('24小时', this.appLang), 1440)
                 }
 
                 Row() {
-                  Text('仅在 Wi-Fi 下自动同步')
+                  Text(L('仅在 Wi-Fi 下自动同步', this.appLang))
                     .fontSize(14)
                     .fontColor($r('sys.color.font_primary'))
                     .layoutWeight(1)
@@ -340,6 +342,7 @@ export struct WebDavFormSheet {
     }
     .width('100%')
     .height('100%')
+    .direction(this.appLang === 'ar' ? Direction.Rtl : Direction.Ltr)
     .backgroundColor($r('sys.color.background_secondary'))
   }
 }

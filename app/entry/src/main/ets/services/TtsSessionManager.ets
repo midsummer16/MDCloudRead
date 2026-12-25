@@ -2,6 +2,7 @@ import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { L } from './I18n';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadTtsSess';
@@ -27,8 +28,8 @@ export class TtsSessionManager {
       this.session = sess;
       const meta: avSession.AVMetadata = {
         assetId: 'cloudread_tts',
-        title: title.length > 0 ? title : 'MD云阅读',
-        artist: 'MD云阅读 · 离线朗读'
+        title: title.length > 0 ? title : L('MD云阅读'),
+        artist: L('MD云阅读 · 离线朗读')
       };
       await sess.setAVMetadata(meta);
       sess.on('play', () => {

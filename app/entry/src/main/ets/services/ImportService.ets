@@ -12,6 +12,7 @@ import {
   inferExtensionFromMime,
   isIndexableForRepoMode
 } from './FileFormatUtil';
+import { L } from './I18n';
 import { StorageService } from './StorageService';
 
 const DOMAIN: number = 0x0000;
@@ -158,11 +159,11 @@ export class ImportService {
     const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 20;
     options.fileSuffixFilters = [
-      ALL_SUPPORTED_SUFFIX_FILTER,
-      'SVG 矢量图 (.svg)|.svg',
-      'PDF 文档 (.pdf)|.pdf',
+      `${L('全部支持文档 (.md,.svg,.pdf,.txt,.csv,.html,.json...)')}${ALL_SUPPORTED_SUFFIX_FILTER.slice(ALL_SUPPORTED_SUFFIX_FILTER.indexOf('|'))}`,
+      `${L('SVG 矢量图 (.svg)')}|.svg`,
+      `${L('PDF 文档 (.pdf)')}|.pdf`,
       'Markdown (.md, .markdown)|.md,.markdown',
-      '表格与网页 (.csv, .tsv, .html)|.csv,.tsv,.html,.htm'
+      `${L('表格与网页 (.csv, .tsv, .html)')}|.csv,.tsv,.html,.htm`
     ];
 
     const uris: Array<string> = await docPicker.select(options);
@@ -221,7 +222,7 @@ export class ImportService {
     const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
     const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 1;
-    options.fileSuffixFilters = ['ZIP 文档包 (.zip)|.zip'];
+    options.fileSuffixFilters = [`${L('ZIP 文档包 (.zip)')}|.zip`];
 
     const uris: Array<string> = await docPicker.select(options);
     if (!uris || uris.length === 0) {
@@ -315,7 +316,7 @@ export class ImportService {
     const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
     const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 1;
-    options.fileSuffixFilters = ['字体文件 (.ttf, .otf, .woff2)|.ttf,.otf,.woff2'];
+    options.fileSuffixFilters = [`${L('字体文件 (.ttf, .otf, .woff2)')}|.ttf,.otf,.woff2`];
 
     const uris: Array<string> = await docPicker.select(options);
     if (!uris || uris.length === 0) {

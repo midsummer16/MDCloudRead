@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MD CloudRead 마크다운 리더"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "MD CloudRead 메인 진입점"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MD CloudRead"
+    },
+    {
+      "name": "EntryFormAbility_desc",
+      "value": "MD CloudRead 홈 위젯"
+    },
+    {
+      "name": "EntryFormAbility_label",
+      "value": "MD CloudRead 카드"
+    },
+    {
+      "name": "widget_recent_display_name",
+      "value": "최근 문서"
+    },
+    {
+      "name": "widget_recent_desc",
+      "value": "최근 문서를 빠르게 이어 읽거나 새 Markdown 작성"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { DocItem, ReaderSettings } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
+import { applyAppLanguage, initI18n } from '../services/I18n';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
@@ -30,6 +31,7 @@ export default class EntryAbility extends UIAbility {
     const storage: StorageService = StorageService.getInstance();
     storage.init(this.context);
     const settings: ReaderSettings = storage.getSettings();
+    initI18n(this.context, settings.languageMode, this.context.config?.language);
     applyAppColorMode(this.context, settings.themeMode);
     AppStorage.setOrCreate('isAppLocked', settings.appLockEnabled ?? false);
     AppStorage.setOrCreate('isAppLockPrompting', false);
@@ -223,6 +225,10 @@ export default class EntryAbility extends UIAbility {
         this.updateAvoidAreas(this.mainWindow);
         this.updateWindowMetrics(this.mainWindow);
       }
+      const curSettings: ReaderSettings = StorageService.getInstance().getSettings();
+      if (curSettings.languageMode && curSettings.languageMode !== 'system') {
+        applyAppLanguage(this.context, curSettings.languageMode, true);
+      }
       hilog.info(DOMAIN, TAG, '%{public}s', 'Succeeded in loading pages/Index');
     });
   }
@@ -233,6 +239,12 @@ export default class EntryAbility extends UIAbility {
       const isDark: boolean = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
       AppStorage.setOrCreate('isDarkMode', isDark);
       syncSystemBarAppearance(isDark);
+    }
+    if ((settings.languageMode ?? 'system') === 'system' && newConfig.language) {
+      initI18n(this.context, 'system', newConfig.language);
+      WidgetRefreshService.refreshAllForms().catch(() => {
+        // ignore widget refresh failure
+      });
     }
   }
 

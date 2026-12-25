@@ -1230,3 +1230,21 @@ mark.cr-hl-pulse {
   width: auto;
   height: auto;
 }
+
+/* ====== RTL support (Arabic UI) while preserving LTR for code & math ====== */
+html[data-dir="rtl"] .cr-sel-bar,
+html[data-dir="rtl"] .fmt-toolbar,
+html[data-dir="rtl"] .cr-zoom-toolbar,
+html[data-dir="rtl"] .frontmatter-card {
+  direction: rtl;
+}
+
+html[data-dir="rtl"] pre,
+html[data-dir="rtl"] code,
+html[data-dir="rtl"] .cr-code-grid,
+html[data-dir="rtl"] .katex,
+html[data-dir="rtl"] .mermaid-wrap,
+html[data-dir="rtl"] .svg-stage {
+  direction: ltr;
+  text-align: left;
+}

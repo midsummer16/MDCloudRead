@@ -1,5 +1,6 @@
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { DocItem } from '../models/Models';
+import { L, Lf } from './I18n';
 import { StorageService } from './StorageService';
 
 const MAX_HTML_BYTES: number = 3 * 1024 * 1024;
@@ -76,7 +77,7 @@ function htmlToMarkdown(html: string, sourceUrl: string): string {
     })
     .replace(/<img\b[^>]*src=["']([^"']+)["'][^>]*>/gi, (m: string, src: string) => {
       const altMatch: RegExpMatchArray | null = m.match(/alt=["']([^"']*)["']/i);
-      const alt: string = altMatch ? altMatch[1].trim() : '图片';
+      const alt: string = altMatch ? altMatch[1].trim() : L('图片');
       return `\n\n![${alt}](${resolveAbsUrl(decodeEntities(src), sourceUrl)})\n\n`;
     })
     .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m: string, href: string, inner: string) => {
@@ -114,7 +115,7 @@ export class WebClipperService {
   static async clipUrlToLocalDoc(rawUrl: string): Promise<DocItem> {
     let url: string = rawUrl.trim();
     if (url.length === 0) {
-      throw new Error('请输入网页 URL');
+      throw new Error(L('请输入网页 URL'));
     }
     if (!/^https?:\/\//i.test(url)) {
       url = `https://${url}`;
@@ -138,10 +139,10 @@ export class WebClipperService {
       const req: rcp.Request = new rcp.Request(url, 'GET', headers);
       const res: rcp.Response = await session.fetch(req);
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw new Error(`抓取网页失败 (HTTP ${res.statusCode})`);
+        throw new Error(Lf('抓取网页失败 (HTTP {0})', [String(res.statusCode)]));
       }
       if (res.body && res.body.byteLength > MAX_HTML_BYTES) {
-        throw new Error('网页体积超过 3 MB，暂不支持剪藏');
+        throw new Error(L('网页体积超过 3 MB，暂不支持剪藏'));
       }
       htmlText = res.toString() ?? '';
     } finally {
@@ -149,13 +150,13 @@ export class WebClipperService {
     }
 
     if (htmlText.trim().length === 0) {
-      throw new Error('网页返回内容为空');
+      throw new Error(L('网页返回内容为空'));
     }
 
     const titleMatch: RegExpMatchArray | null = htmlText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const title: string = titleMatch
       ? decodeEntities(titleMatch[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()).slice(0, 70)
-      : '网页剪藏';
+      : L('网页剪藏');
     const bodyMd: string = htmlToMarkdown(htmlText, url);
 
     const now: Date = new Date();
@@ -164,7 +165,7 @@ export class WebClipperService {
     const d: string = String(now.getDate()).padStart(2, '0');
     const finalMd: string =
       `---\ntitle: "${title.replace(/"/g, '\\"')}"\nsource: "${url}"\nclipped_at: ${y}-${m}-${d}\n---\n\n` +
-      `# ${title}\n\n> 原文来源：${url}\n\n${bodyMd || '（未能提取到正文文本）'}\n`;
+      `# ${title}\n\n> ${L('原文来源：')}${url}\n\n${bodyMd || L('（未能提取到正文文本）')}\n`;
 
     return StorageService.getInstance().createLocalDoc(title, finalMd);
   }

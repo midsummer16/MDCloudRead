@@ -1,5 +1,6 @@
-import { GitProviderType, ParsedGitHubRepo, RepoConfig, RepoIndexMode } from '../models/Models';
+import { GitProviderType, ParsedGitHubRepo, RepoConfig, RepoIndexMode, ResolvedLanguage } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
+import { L } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { showToastMsg } from './ThemeHelper';
@@ -27,6 +28,7 @@ export struct RepoFormSheet {
   @State saving: boolean = false;
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
+  @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
 
   aboutToAppear(): void {
     if (this.editRepo) {
@@ -58,7 +60,7 @@ export struct RepoFormSheet {
   private async handleSave(): Promise<void> {
     const parsed: ParsedGitHubRepo | null = GitHubSyncService.parseRepoInput(this.repoUrlInput, this.provider);
     if (!parsed) {
-      showToastMsg(this.getUIContext(), '请输入有效的仓库地址或 owner/repo');
+      showToastMsg(this.getUIContext(), L('请输入有效的仓库地址或 owner/repo', this.appLang));
       return;
     }
     const finalProvider: GitProviderType = parsed.provider ?? this.provider;
@@ -98,7 +100,7 @@ export struct RepoFormSheet {
         if (this.patInput.trim().length > 0) {
           await TokenVaultService.saveToken(repoId, this.patInput.trim());
         } else if (isNew) {
-          showToastMsg(this.getUIContext(), '私有仓库请填写 GitHub PAT 令牌');
+          showToastMsg(this.getUIContext(), L('私有仓库请填写 GitHub PAT 令牌', this.appLang));
           this.saving = false;
           return;
         }
@@ -109,7 +111,7 @@ export struct RepoFormSheet {
       StorageService.getInstance().saveRepo(nextRepo);
       this.onSaved(nextRepo, isNew);
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : '保存失败';
+      const msg: string = err instanceof Error ? err.message : L('保存失败', this.appLang);
       showToastMsg(this.getUIContext(), msg);
     } finally {
       this.saving = false;
@@ -174,19 +176,19 @@ export struct RepoFormSheet {
   build() {
     Column() {
       Row() {
-        Button('取消')
+        Button(L('取消', this.appLang))
           .buttonStyle(ButtonStyleMode.TEXTUAL)
           .fontColor($r('sys.color.font_secondary'))
           .onClick(() => {
             this.onCancel();
           })
-        Text(this.editRepo ? '编辑 Git 仓库' : '添加 Git 仓库')
+        Text(L(this.editRepo ? '编辑 Git 仓库' : '添加 Git 仓库', this.appLang))
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('sys.color.font_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Center)
-        Button(this.saving ? '保存中' : '保存')
+        Button(L(this.saving ? '保存中' : '保存', this.appLang))
           .buttonStyle(ButtonStyleMode.TEXTUAL)
           .fontColor($r('sys.color.font_emphasize'))
           .enabled(!this.saving)
@@ -201,7 +203,7 @@ export struct RepoFormSheet {
         Column() {
           Column({ space: 14 }) {
           Column({ space: 8 }) {
-            Text('仓库平台')
+            Text(L('仓库平台', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             Row({ space: 8 }) {
@@ -212,11 +214,11 @@ export struct RepoFormSheet {
             }
 
             if (this.provider === 'gitlab' || this.provider === 'gitea') {
-              Text('实例地址 (可选，自建平台填写)')
+              Text(L('实例地址 (可选，自建平台填写)', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               TextInput({
-                placeholder: this.provider === 'gitlab' ? '默认 https://gitlab.com' : '默认 https://gitea.com',
+                placeholder: this.provider === 'gitlab' ? L('默认 https://gitlab.com', this.appLang) : L('默认 https://gitea.com', this.appLang),
                 text: this.baseUrlInput
               })
                 .onChange((val: string) => {
@@ -224,10 +226,10 @@ export struct RepoFormSheet {
                 })
             }
 
-            Text('仓库地址或 owner/repo *')
+            Text(L('仓库地址或 owner/repo *', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
-            TextInput({ placeholder: '例如: https://gitee.com/owner/repo 或 owner/repo', text: this.repoUrlInput })
+            TextInput({ placeholder: L('例如: https://gitee.com/owner/repo 或 owner/repo', this.appLang), text: this.repoUrlInput })
               .onChange((val: string) => {
                 this.repoUrlInput = val;
                 const autoParsed: ParsedGitHubRepo | null = GitHubSyncService.parseRepoInput(val, this.provider);
@@ -241,7 +243,7 @@ export struct RepoFormSheet {
 
             Row({ space: 10 }) {
               Column({ space: 6 }) {
-                Text('分支')
+                Text(L('分支', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_secondary'))
                 TextInput({ placeholder: 'main', text: this.branchInput })
@@ -253,10 +255,10 @@ export struct RepoFormSheet {
               .alignItems(HorizontalAlign.Start)
 
               Column({ space: 6 }) {
-                Text('子目录 (可选)')
+                Text(L('子目录 (可选)', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_secondary'))
-                TextInput({ placeholder: '如 docs', text: this.subPathInput })
+                TextInput({ placeholder: L('如 docs', this.appLang), text: this.subPathInput })
                   .onChange((val: string) => {
                     this.subPathInput = val;
                   })
@@ -265,10 +267,10 @@ export struct RepoFormSheet {
               .alignItems(HorizontalAlign.Start)
             }
 
-            Text('展示名称 (可选)')
+            Text(L('展示名称 (可选)', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
-            TextInput({ placeholder: '默认使用 owner/repo', text: this.displayNameInput })
+            TextInput({ placeholder: L('默认使用 owner/repo', this.appLang), text: this.displayNameInput })
               .onChange((val: string) => {
                 this.displayNameInput = val;
               })
@@ -282,11 +284,11 @@ export struct RepoFormSheet {
           Column({ space: 10 }) {
             Row() {
               Column({ space: 2 }) {
-                Text('私有仓库鉴权 (AssetStore 加密)')
+                Text(L('私有仓库鉴权 (AssetStore 加密)', this.appLang))
                   .fontSize(15)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
-                Text('PAT 令牌仅存于鸿蒙系统密钥库，不写入配置文件')
+                Text(L('PAT 令牌仅存于鸿蒙系统密钥库，不写入配置文件', this.appLang))
                   .fontSize(12)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -301,7 +303,7 @@ export struct RepoFormSheet {
 
             if (this.isPrivate) {
               TextInput({
-                placeholder: this.editRepo?.isPrivate ? '已安全托管，留空则保持原 Token' : '输入 github_pat_... 或 ghp_...',
+                placeholder: this.editRepo?.isPrivate ? L('已安全托管，留空则保持原 Token', this.appLang) : L('输入 github_pat_... 或 ghp_...', this.appLang),
                 text: this.patInput
               })
                 .type(InputType.Password)
@@ -313,15 +315,15 @@ export struct RepoFormSheet {
             if (this.provider === 'github') {
               Divider().color($r('sys.color.comp_divider'))
 
-              Text('下载加速镜像前缀 (仅 GitHub 公开库生效)')
+              Text(L('下载加速镜像前缀 (仅 GitHub 公开库生效)', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
-              TextInput({ placeholder: '留空直连 GitHub，例如 https://ghfast.top/', text: this.mirrorInput })
+              TextInput({ placeholder: L('留空直连 GitHub，例如 https://ghfast.top/', this.appLang), text: this.mirrorInput })
                 .onChange((val: string) => {
                   this.mirrorInput = val;
                 })
               Row({ space: 8 }) {
-                this.mirrorPresetChip('直连 GitHub', '')
+                this.mirrorPresetChip(L('直连 GitHub', this.appLang), '')
                 this.mirrorPresetChip('ghfast.top', 'https://ghfast.top/')
                 this.mirrorPresetChip('gh-proxy.com', 'https://gh-proxy.com/')
               }
@@ -329,15 +331,15 @@ export struct RepoFormSheet {
 
             Divider().color($r('sys.color.comp_divider'))
 
-            Text('仓库索引范围')
+            Text(L('仓库索引范围', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
-            Text('默认仅索引 MD / SVG / PDF / TXT / CSV / HTML，避免代码库污染书架')
+            Text(L('默认仅索引 MD / SVG / PDF / TXT / CSV / HTML，避免代码库污染书架', this.appLang))
               .fontSize(11)
               .fontColor($r('sys.color.font_tertiary'))
             Row({ space: 8 }) {
-              this.indexModeChip('文档与图纸', 'docs')
-              this.indexModeChip('含源代码与配置', 'all')
+              this.indexModeChip(L('文档与图纸', this.appLang), 'docs')
+              this.indexModeChip(L('含源代码与配置', this.appLang), 'all')
             }
             .width('100%')
           }
@@ -350,11 +352,11 @@ export struct RepoFormSheet {
           Column({ space: 10 }) {
             Row() {
               Column({ space: 2 }) {
-                Text('自动拉取更新')
+                Text(L('自动拉取更新', this.appLang))
                   .fontSize(15)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
-                Text('打开或切回应用时按冷却间隔检测新提交')
+                Text(L('打开或切回应用时按冷却间隔检测新提交', this.appLang))
                   .fontSize(12)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -368,18 +370,18 @@ export struct RepoFormSheet {
             .width('100%')
 
             if (this.autoSync) {
-              Text('检测间隔')
+              Text(L('检测间隔', this.appLang))
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               Row({ space: 8 }) {
-                this.intervalChip('30分钟', 30)
-                this.intervalChip('2小时', 120)
-                this.intervalChip('6小时', 360)
-                this.intervalChip('24小时', 1440)
+                this.intervalChip(L('30分钟', this.appLang), 30)
+                this.intervalChip(L('2小时', this.appLang), 120)
+                this.intervalChip(L('6小时', this.appLang), 360)
+                this.intervalChip(L('24小时', this.appLang), 1440)
               }
 
               Row() {
-                Text('仅在 Wi-Fi 下自动同步')
+                Text(L('仅在 Wi-Fi 下自动同步', this.appLang))
                   .fontSize(14)
                   .fontColor($r('sys.color.font_primary'))
                   .layoutWeight(1)
@@ -413,6 +415,7 @@ export struct RepoFormSheet {
     }
     .width('100%')
     .height('100%')
+    .direction(this.appLang === 'ar' ? Direction.Rtl : Direction.Ltr)
     .backgroundColor($r('sys.color.background_secondary'))
   }
 }

@@ -1,5 +1,6 @@
-import { RepoConfig, RepoNavParam, SyncResult, WebDavConfig } from '../models/Models';
+import { RepoConfig, RepoNavParam, ResolvedLanguage, SyncResult, WebDavConfig } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
+import { L, Lf } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
@@ -18,6 +19,7 @@ export struct GitHubTab {
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') isLandscape: boolean = false;
+  @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
 
   @State repos: Array<RepoConfig> = [];
   @State webdavs: Array<WebDavConfig> = [];
@@ -95,7 +97,7 @@ export struct GitHubTab {
       editRepo: this.editingRepo,
       onSaved: (saved: RepoConfig, isNew: boolean) => {
         this.showFormSheet = false;
-        showToastMsg(this.getUIContext(), isNew ? '已添加仓库，开始拉取...' : '仓库配置已更新');
+        showToastMsg(this.getUIContext(), L(isNew ? '已添加仓库，开始拉取...' : '仓库配置已更新', this.appLang));
         this.triggerSyncRepo(saved);
       },
       onCancel: () => {
@@ -110,7 +112,7 @@ export struct GitHubTab {
       editConfig: this.editingWebDav,
       onSaved: (saved: WebDavConfig, isNew: boolean) => {
         this.showWebDavSheet = false;
-        showToastMsg(this.getUIContext(), isNew ? '已添加 WebDAV，开始同步...' : 'WebDAV 配置已更新');
+        showToastMsg(this.getUIContext(), L(isNew ? '已添加 WebDAV，开始同步...' : 'WebDAV 配置已更新', this.appLang));
         this.triggerSyncWebDav(saved);
       },
       onCancel: () => {
@@ -134,7 +136,7 @@ export struct GitHubTab {
     .onClick(() => {
       StorageService.getInstance().deleteRepo(repo.id);
       TokenVaultService.removeToken(repo.id);
-      showToastMsg(this.getUIContext(), `已移除仓库 ${repo.name}`);
+      showToastMsg(this.getUIContext(), Lf('已移除仓库 {0}', [repo.name], this.appLang));
     })
   }
 
@@ -153,7 +155,7 @@ export struct GitHubTab {
     .onClick(() => {
       StorageService.getInstance().deleteWebDavConfig(cfg.id);
       TokenVaultService.removeWebDavPassword(cfg.id);
-      showToastMsg(this.getUIContext(), `已移除网盘 ${cfg.name}`);
+      showToastMsg(this.getUIContext(), Lf('已移除网盘 {0}', [cfg.name], this.appLang));
     })
   }
 
@@ -168,7 +170,7 @@ export struct GitHubTab {
                   SymbolGlyph($r('sys.symbol.plus'))
                     .fontSize(15)
                     .fontColor([$r('sys.color.icon_on_primary')])
-                  Text('Git 仓库')
+                  Text(L('Git 仓库', this.appLang))
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_on_primary'))
@@ -207,7 +209,7 @@ export struct GitHubTab {
                     SymbolGlyph($r('sys.symbol.arrow_clockwise'))
                       .fontSize(15)
                       .fontColor([$r('sys.color.icon_emphasize')])
-                    Text('全同步')
+                    Text(L('全同步', this.appLang))
                       .fontSize(13)
                       .fontWeight(FontWeight.Medium)
                       .fontColor($r('sys.color.font_emphasize'))
@@ -217,11 +219,11 @@ export struct GitHubTab {
                 .backgroundColor($r('sys.color.comp_background_list_card'))
                 .borderRadius(16)
                 .onClick(async () => {
-                  showToastMsg(this.getUIContext(), '开始同步所有云端源...');
+                  showToastMsg(this.getUIContext(), L('开始同步所有云端源...', this.appLang));
                   const gitMsg: string = this.repos.length > 0 ? await GitHubSyncService.syncAllManual() : '';
                   const davMsg: string = this.webdavs.length > 0 ? await WebDavSyncService.syncAllManual() : '';
                   const summary: string = [gitMsg, davMsg].filter((s: string) => s.length > 0).join('；');
-                  showToastMsg(this.getUIContext(), summary || '全部同步完成');
+                  showToastMsg(this.getUIContext(), summary || L('全部同步完成', this.appLang));
                 })
               }
             }
@@ -236,11 +238,11 @@ export struct GitHubTab {
                 SymbolGlyph($r('sys.symbol.cloud'))
                   .fontSize(48)
                   .fontColor([$r('sys.color.icon_secondary')])
-                Text('尚未配置云端同步源')
+                Text(L('尚未配置云端同步源', this.appLang))
                   .fontSize(16)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
-                Text('支持 GitHub / Gitee / GitLab / Gitea 仓库，以及 WebDAV（坚果云 / Alist / NAS / Nextcloud）双向同步；同步后的所有文档也会直接显示在书架中')
+                Text(L('支持 GitHub / Gitee / GitLab / Gitea 仓库，以及 WebDAV（坚果云 / Alist / NAS / Nextcloud）双向同步；同步后的所有文档也会直接显示在书架中', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_tertiary'))
                   .textAlign(TextAlign.Center)
@@ -254,7 +256,7 @@ export struct GitHubTab {
 
           if (this.webdavs.length > 0) {
             ListItem() {
-              Text('WebDAV 网盘（双向同步）')
+              Text(L('WebDAV 网盘（双向同步）', this.appLang))
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_secondary'))
@@ -314,14 +316,14 @@ export struct GitHubTab {
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
                       Row({ space: 10 }) {
-                        Text(`${cfg.docCount} 份文档`)
+                        Text(Lf('{0} 份文档', [String(cfg.docCount)], this.appLang))
                           .fontSize(12)
                           .fontColor($r('sys.color.font_tertiary'))
                         Text(formatRelativeTime(cfg.lastSyncAt))
                           .fontSize(12)
                           .fontColor($r('sys.color.font_tertiary'))
                         if (cfg.autoSync) {
-                          Text(cfg.wifiOnly ? 'Wi-Fi 双向' : '双向自动')
+                          Text(L(cfg.wifiOnly ? 'Wi-Fi 双向' : '双向自动', this.appLang))
                             .fontSize(11)
                             .fontColor($r('sys.color.confirm'))
                         }
@@ -368,7 +370,7 @@ export struct GitHubTab {
                   .width('100%')
 
                   if (cfg.lastError.length > 0) {
-                    Text(`最近异常: ${GitHubSyncService.formatSyncError(cfg.lastError)}`)
+                    Text(Lf('最近异常: {0}', [GitHubSyncService.formatSyncError(cfg.lastError)], this.appLang))
                       .fontSize(12)
                       .fontColor($r('sys.color.warning'))
                       .maxLines(2)
@@ -391,7 +393,7 @@ export struct GitHubTab {
 
           if (this.repos.length > 0) {
             ListItem() {
-              Text('Git 仓库（GitHub / Gitee / GitLab / Gitea）')
+              Text(L('Git 仓库（GitHub / Gitee / GitLab / Gitea）', this.appLang))
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_secondary'))
@@ -444,7 +446,7 @@ export struct GitHubTab {
                           .borderRadius(5)
 
                         if (repo.isPrivate) {
-                          Text('私有')
+                          Text(L('私有', this.appLang))
                             .fontSize(10)
                             .fontColor($r('sys.color.font_emphasize'))
                             .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -460,14 +462,14 @@ export struct GitHubTab {
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
                       Row({ space: 10 }) {
-                        Text(`${repo.docCount} 份文档`)
+                        Text(Lf('{0} 份文档', [String(repo.docCount)], this.appLang))
                           .fontSize(12)
                           .fontColor($r('sys.color.font_tertiary'))
                         Text(formatRelativeTime(repo.lastSyncAt))
                           .fontSize(12)
                           .fontColor($r('sys.color.font_tertiary'))
                         if (repo.autoSync) {
-                          Text(repo.wifiOnly ? 'Wi-Fi 自动' : '自动同步')
+                          Text(L(repo.wifiOnly ? 'Wi-Fi 自动' : '自动同步', this.appLang))
                             .fontSize(11)
                             .fontColor($r('sys.color.confirm'))
                         }
@@ -514,7 +516,7 @@ export struct GitHubTab {
                   .width('100%')
 
                   if (repo.lastError.length > 0) {
-                    Text(`最近异常: ${GitHubSyncService.formatSyncError(repo.lastError)}`)
+                    Text(Lf('最近异常: {0}', [GitHubSyncService.formatSyncError(repo.lastError)], this.appLang))
                       .fontSize(12)
                       .fontColor($r('sys.color.warning'))
                       .maxLines(2)

@@ -5,6 +5,7 @@ import { rcp } from '@kit.RemoteCommunicationKit';
 import { DocFileFormat, DocItem, RepoIndexMode, SyncResult, WebDavConfig } from '../models/Models';
 import { detectFileFormat, extractDocTitle, extractMarkdownTags, getMimeByFormat, isIndexableForRepoMode } from './FileFormatUtil';
 import { GitHubSyncService } from './GitHubSyncService';
+import { L, Lf } from './I18n';
 import { isAllowedAssetFileName } from './ImportService';
 import { StorageService } from './StorageService';
 import { TokenVaultService } from './TokenVaultService';
@@ -193,7 +194,7 @@ export class WebDavSyncService {
 
   static async testConnection(cfg: WebDavConfig, password: string): Promise<SyncResult> {
     if (!cfg.serverUrl.trim()) {
-      return { success: false, updated: false, docCount: 0, message: '请输入 WebDAV 服务器地址' };
+      return { success: false, updated: false, docCount: 0, message: L('请输入 WebDAV 服务器地址') };
     }
     const targetUrl: string = joinServerAndPath(cfg.serverUrl, cfg.remotePath);
     const headers: rcp.RequestHeaders = {
@@ -207,15 +208,15 @@ export class WebDavSyncService {
     try {
       const res: DavHttpResponse = await rcpFetch(targetUrl, 'PROPFIND', headers, body);
       if (res.statusCode === 207 || (res.statusCode >= 200 && res.statusCode < 300)) {
-        return { success: true, updated: false, docCount: 0, message: `连接成功 (HTTP ${res.statusCode})` };
+        return { success: true, updated: false, docCount: 0, message: Lf('连接成功 (HTTP {0})', [String(res.statusCode)]) };
       }
       if (res.statusCode === 401 || res.statusCode === 403) {
-        return { success: false, updated: false, docCount: 0, message: `认证失败 (HTTP ${res.statusCode})，请检查用户名与应用密码` };
+        return { success: false, updated: false, docCount: 0, message: Lf('认证失败 (HTTP {0})，请检查用户名与应用密码', [String(res.statusCode)]) };
       }
-      return { success: false, updated: false, docCount: 0, message: `连接返回异常状态 HTTP ${res.statusCode}` };
+      return { success: false, updated: false, docCount: 0, message: Lf('连接返回异常状态 HTTP {0}', [String(res.statusCode)]) };
     } catch (err) {
       const msg: string = GitHubSyncService.formatSyncError(err as Object);
-      return { success: false, updated: false, docCount: 0, message: `连接失败: ${msg}` };
+      return { success: false, updated: false, docCount: 0, message: Lf('连接失败: {0}', [msg]) };
     }
   }
 
@@ -241,7 +242,7 @@ export class WebDavSyncService {
     }
     const res: DavHttpResponse = await rcpFetch(propUrl, 'PROPFIND', propHeaders, body);
     if (res.statusCode !== 207 && !(res.statusCode >= 200 && res.statusCode < 300)) {
-      throw new Error(`PROPFIND 失败 (HTTP ${res.statusCode})`);
+      throw new Error(Lf('PROPFIND 失败 (HTTP {0})', [String(res.statusCode)]));
     }
     const entries: Array<DavEntry> = parsePropfindXml(res.bodyText, propUrl);
     for (let i = 0; i < entries.length && outFiles.length < MAX_FILES; i++) {
@@ -260,12 +261,12 @@ export class WebDavSyncService {
 
   static async pushSingleDoc(doc: DocItem): Promise<SyncResult> {
     if (doc.sourceType !== 'webdav' || !doc.webdavId || !doc.remoteHref) {
-      return { success: false, updated: false, docCount: 0, message: '非 WebDAV 文档' };
+      return { success: false, updated: false, docCount: 0, message: L('非 WebDAV 文档') };
     }
     const storage: StorageService = StorageService.getInstance();
     const cfg: WebDavConfig | undefined = storage.getWebDavById(doc.webdavId);
     if (!cfg) {
-      return { success: false, updated: false, docCount: 0, message: '未找到对应的 WebDAV 配置' };
+      return { success: false, updated: false, docCount: 0, message: L('未找到对应的 WebDAV 配置') };
     }
     const password: string = await TokenVaultService.getWebDavPassword(cfg.id);
     const origin: string = extractOrigin(cfg.serverUrl.trim());
@@ -294,7 +295,7 @@ export class WebDavSyncService {
               success: false,
               updated: false,
               docCount: 1,
-              message: '远端文件已被其他设备更新，已保留远端副本冲突备份，请手动合并'
+              message: L('远端文件已被其他设备更新，已保留远端副本冲突备份，请手动合并')
             };
           }
         } catch {
@@ -312,25 +313,25 @@ export class WebDavSyncService {
       const putRes: DavHttpResponse = await rcpFetch(targetUrl, 'PUT', putHeaders, content);
       if (putRes.statusCode >= 200 && putRes.statusCode < 300) {
         storage.updateDocSyncMeta(doc.id, putRes.etag || doc.remoteEtag || '', false);
-        return { success: true, updated: true, docCount: 1, message: '已保存并同步回 WebDAV' };
+        return { success: true, updated: true, docCount: 1, message: L('已保存并同步回 WebDAV') };
       }
-      return { success: false, updated: false, docCount: 0, message: `推送失败 (HTTP ${putRes.statusCode})` };
+      return { success: false, updated: false, docCount: 0, message: Lf('推送失败 (HTTP {0})', [String(putRes.statusCode)]) };
     } catch (err) {
       const msg: string = GitHubSyncService.formatSyncError(err as Object);
-      return { success: false, updated: false, docCount: 0, message: `推送失败: ${msg}` };
+      return { success: false, updated: false, docCount: 0, message: Lf('推送失败: {0}', [msg]) };
     }
   }
 
   static async syncWebDav(cfg: WebDavConfig, force: boolean): Promise<SyncResult> {
     if (WebDavSyncService.syncingIds.has(cfg.id)) {
-      return { success: false, updated: false, docCount: cfg.docCount, message: '该 WebDAV 正在同步中' };
+      return { success: false, updated: false, docCount: cfg.docCount, message: L('该 WebDAV 正在同步中') };
     }
     WebDavSyncService.syncingIds.add(cfg.id);
     const storage: StorageService = StorageService.getInstance();
     const settings = storage.getSettings();
     try {
       if (!force && (cfg.wifiOnly || settings.globalWifiOnly) && !GitHubSyncService.isWifiConnected()) {
-        return { success: false, updated: false, docCount: cfg.docCount, message: '已跳过：当前非 Wi-Fi 网络' };
+        return { success: false, updated: false, docCount: cfg.docCount, message: L('已跳过：当前非 Wi-Fi 网络') };
       }
       const password: string = await TokenVaultService.getWebDavPassword(cfg.id);
       const authHeaders: rcp.RequestHeaders = {};
@@ -461,7 +462,7 @@ export class WebDavSyncService {
         success: true,
         updated: downloadedCount > 0 || pushedCount > 0,
         docCount: nextDocs.length,
-        message: `WebDAV 同步完成：${nextDocs.length} 份（拉取 ${downloadedCount}，推送 ${pushedCount}）`
+        message: Lf('WebDAV 同步完成：{0} 份（拉取 {1}，推送 {2}）', [String(nextDocs.length), String(downloadedCount), String(pushedCount)])
       };
     } catch (err) {
       const msg: string = GitHubSyncService.formatSyncError(err as Object);
@@ -489,7 +490,7 @@ export class WebDavSyncService {
         updated += 1;
       }
     }
-    return `WebDAV：${updated} 个有更新` + (failed > 0 ? `，${failed} 个失败` : '');
+    return Lf('WebDAV：{0} 个有更新', [String(updated)]) + (failed > 0 ? Lf('，{0} 个失败', [String(failed)]) : '');
   }
 
   static async autoSyncDueWebDavs(): Promise<void> {

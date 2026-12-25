@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { DocAnnotation, DocBookmark, DocItem, ReaderSettings, RepoConfig, ShelfFolder, WebDavConfig } from '../models/Models';
+import { L, Lf } from './I18n';
 import { StorageService } from './StorageService';
 
 interface BackupManifest {
@@ -132,7 +133,7 @@ export class BackupService {
 
       const manifest: BackupManifest = {
         schemaVersion: 3,
-        appVersion: '1.8.5',
+        appVersion: '1.9.0',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),
@@ -153,7 +154,7 @@ export class BackupService {
       const savePicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
       const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
       options.newFileNames = [`MDCloudRead_Backup_${stamp}.zip`];
-      options.fileSuffixChoices = ['ZIP 备份包 (.zip)|.zip'];
+      options.fileSuffixChoices = [`${L('ZIP 备份包 (.zip)')}|.zip`];
 
       const uris: Array<string> = await savePicker.save(options);
       if (!uris || uris.length === 0) {
@@ -178,7 +179,7 @@ export class BackupService {
     const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
     const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 1;
-    options.fileSuffixFilters = ['ZIP 备份包 (.zip)|.zip'];
+    options.fileSuffixFilters = [`${L('ZIP 备份包 (.zip)')}|.zip`];
 
     const uris: Array<string> = await docPicker.select(options);
     if (!uris || uris.length === 0) {
@@ -207,7 +208,7 @@ export class BackupService {
       }
       const manifestPath: string = `${rootDir}/manifest.json`;
       if (!fileIo.accessSync(manifestPath)) {
-        throw new Error('备份包缺少 manifest.json，请确认是 MD云阅读导出的备份');
+        throw new Error(L('备份包缺少 manifest.json，请确认是 MD云阅读导出的备份'));
       }
       const rawJson: string = fileIo.readTextSync(manifestPath);
       const manifest: BackupManifest = JSON.parse(rawJson) as BackupManifest;
@@ -266,7 +267,7 @@ export class BackupService {
         Array.isArray(manifest.folders) ? manifest.folders : undefined
       );
 
-      return `已恢复 ${restoredDocs.length} 份文档、${repos.length} 个 Git 仓、${webdavs.length} 个 WebDAV（私有凭据需重填）`;
+      return Lf('已恢复 {0} 份文档、{1} 个 Git 仓、{2} 个 WebDAV（私有凭据需重填）', [String(restoredDocs.length), String(repos.length), String(webdavs.length)]);
     } finally {
       storage.removeDirRecursive(extractDir);
       try {

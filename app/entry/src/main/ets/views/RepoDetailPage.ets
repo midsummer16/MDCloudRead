@@ -1,7 +1,8 @@
 import { BlurStrategy, HdsNavDestination, HdsNavDestinationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
-import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, SyncResult, WebDavConfig } from '../models/Models';
+import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, ResolvedLanguage, SyncResult, WebDavConfig } from '../models/Models';
 import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
+import { L, Lf } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { formatBytes, formatRelativeTime, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
@@ -17,6 +18,7 @@ export struct RepoDetailPage {
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') isLandscape: boolean = false;
+  @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
 
   @State repoId: string = '';
   @State webdavId: string = '';
@@ -161,14 +163,14 @@ export struct RepoDetailPage {
                     .fontColor($r('sys.color.font_primary'))
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(`共 ${this.allDocs.length} 份文档 · ${formatRelativeTime(this.webdav ? this.webdav.lastSyncAt : (this.repo ? this.repo.lastSyncAt : 0))}`)
+                  Text(Lf('共 {0} 份文档 · {1}', [String(this.allDocs.length), formatRelativeTime(this.webdav ? this.webdav.lastSyncAt : (this.repo ? this.repo.lastSyncAt : 0))], this.appLang))
                     .fontSize(12)
                     .fontColor($r('sys.color.font_secondary'))
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
 
-                Button(this.syncing ? '同步中' : '立即同步')
+                Button(L(this.syncing ? '同步中' : '立即同步', this.appLang))
                   .fontSize(12)
                   .height(32)
                   .backgroundColor($r('sys.color.brand'))
@@ -184,7 +186,7 @@ export struct RepoDetailPage {
               .borderRadius(18)
             }
 
-            Search({ value: this.searchKeyword, placeholder: '在仓库中搜索文档...' })
+            Search({ value: this.searchKeyword, placeholder: L('在仓库中搜索文档...', this.appLang) })
               .height(40)
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onChange((val: string) => {
@@ -193,11 +195,11 @@ export struct RepoDetailPage {
 
             if (this.searchKeyword.trim().length === 0) {
               Row({ space: 8 }) {
-                this.modeChip('目录浏览', 'tree')
-                this.modeChip('全部平铺', 'flat')
+                this.modeChip(L('目录浏览', this.appLang), 'tree')
+                this.modeChip(L('全部平铺', this.appLang), 'flat')
                 if (this.viewMode === 'tree' && this.currentDirPath.length > 0) {
                   Blank()
-                  Button('返回上级')
+                  Button(L('返回上级', this.appLang))
                     .type(ButtonType.Normal)
                     .fontSize(12)
                     .height(28)
@@ -212,7 +214,7 @@ export struct RepoDetailPage {
               .width('100%')
 
               if (this.viewMode === 'tree') {
-                Text(`路径: /${this.currentDirPath}`)
+                Text(Lf('路径: /{0}', [this.currentDirPath], this.appLang))
                   .fontSize(12)
                   .fontColor($r('sys.color.font_tertiary'))
                   .width('100%')
@@ -230,7 +232,7 @@ export struct RepoDetailPage {
               SymbolGlyph($r('sys.symbol.folder'))
                 .fontSize(44)
                 .fontColor([$r('sys.color.icon_secondary')])
-              Text('仓库中暂无支持的文档')
+              Text(L('仓库中暂无支持的文档', this.appLang))
                 .fontSize(15)
                 .fontColor($r('sys.color.font_secondary'))
             }
@@ -265,7 +267,7 @@ export struct RepoDetailPage {
                   }
                   .width('100%')
                   Text(doc.scrollProgress > 0.01
-                    ? `${doc.relativePath} · ${formatBytes(doc.fileSize)} · 已读 ${Math.round(doc.scrollProgress * 100)}%`
+                    ? `${doc.relativePath} · ${formatBytes(doc.fileSize)} · ${Lf('已读 {0}%', [String(Math.round(doc.scrollProgress * 100))], this.appLang)}`
                     : `${doc.relativePath} · ${formatBytes(doc.fileSize)}`)
                     .fontSize(12)
                     .fontColor($r('sys.color.font_tertiary'))
@@ -330,9 +332,9 @@ export struct RepoDetailPage {
                   }
                   .width('100%')
                   Text(node.isDir
-                    ? `${node.childCount} 份文档`
+                    ? Lf('{0} 份文档', [String(node.childCount)], this.appLang)
                     : (node.doc && node.doc.scrollProgress > 0.01
-                      ? `${node.name} · ${formatBytes(node.doc.fileSize)} · 已读 ${Math.round(node.doc.scrollProgress * 100)}%`
+                      ? `${node.name} · ${formatBytes(node.doc.fileSize)} · ${Lf('已读 {0}%', [String(Math.round(node.doc.scrollProgress * 100))], this.appLang)}`
                       : `${node.name} · ${formatBytes(node.doc ? node.doc.fileSize : 0)}`))
                     .fontSize(12)
                     .fontColor($r('sys.color.font_tertiary'))
@@ -394,6 +396,7 @@ export struct RepoDetailPage {
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .titleMode(HdsNavDestinationTitleMode.MINI)
+    .direction(this.appLang === 'ar' ? Direction.Rtl : Direction.Ltr)
     .bindToScrollable([this.scroller])
     .titleBar({
       avoidLayoutSafeArea: true,
@@ -432,14 +435,14 @@ export struct RepoDetailPage {
       },
       content: {
         title: {
-          mainTitle: this.webdav ? this.webdav.name : (this.repo ? this.repo.name : '目录浏览')
+          mainTitle: this.webdav ? this.webdav.name : (this.repo ? this.repo.name : L('目录浏览', this.appLang))
         },
         menu: {
           value: [
             {
               content: {
                 icon: $r('sys.symbol.arrow_clockwise'),
-                label: '同步',
+                label: L('同步', this.appLang),
                 action: () => {
                   this.triggerSync();
                 }

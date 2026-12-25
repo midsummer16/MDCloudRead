@@ -1,6 +1,7 @@
 import { asset } from '@kit.AssetStoreKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { L } from './I18n';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadToken';
@@ -34,7 +35,7 @@ export class TokenVaultService {
       hilog.info(DOMAIN, TAG, 'Saved secret alias=%{public}s', alias);
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'Failed to save secret alias=%{public}s: %{public}s', alias, JSON.stringify(err));
-      throw new Error('保存安全凭据失败');
+      throw new Error(L('保存安全凭据失败'));
     }
   }
 

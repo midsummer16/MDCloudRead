@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MD CloudRead Markdown リーダー"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "MD CloudRead メインエントリー"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MD CloudRead"
+    },
+    {
+      "name": "EntryFormAbility_desc",
+      "value": "MD CloudRead ホームウィジェット"
+    },
+    {
+      "name": "EntryFormAbility_label",
+      "value": "MD CloudRead カード"
+    },
+    {
+      "name": "widget_recent_display_name",
+      "value": "最近読んだ文書"
+    },
+    {
+      "name": "widget_recent_desc",
+      "value": "最近の文書をすぐに再開、または新規 Markdown を作成"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { systemShare } from '@kit.ShareKit';
 import { DocItem } from '../models/Models';
 import { getFileExtension, getShareUtd, resolveDocFormat } from './FileFormatUtil';
+import { L, Lf } from './I18n';
 import { StorageService } from './StorageService';
 
 export class ExportService {
@@ -52,7 +53,7 @@ export class ExportService {
     const savePicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
     const saveOptions: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
     saveOptions.newFileNames = [`${ExportService.sanitizeFileName(docTitle)}.pdf`];
-    saveOptions.fileSuffixChoices = ['PDF 文档 (.pdf)|.pdf'];
+    saveOptions.fileSuffixChoices = [`${L('PDF 文档 (.pdf)')}|.pdf`];
 
     const uris: Array<string> = await savePicker.save(saveOptions);
     if (!uris || uris.length === 0) {
@@ -91,7 +92,7 @@ export class ExportService {
     const savePicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
     const saveOptions: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
     saveOptions.newFileNames = [finalName];
-    saveOptions.fileSuffixChoices = [`文档 (${ext})|${ext}`];
+    saveOptions.fileSuffixChoices = [`${Lf('文档 ({0})', [ext])}|${ext}`];
 
     const uris: Array<string> = await savePicker.save(saveOptions);
     if (!uris || uris.length === 0) {
@@ -129,7 +130,7 @@ export class ExportService {
     const savePicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
     const saveOptions: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
     saveOptions.newFileNames = [`${ExportService.sanitizeFileName(docTitle)}.png`];
-    saveOptions.fileSuffixChoices = ['PNG 图片 (.png)|.png'];
+    saveOptions.fileSuffixChoices = [`${L('PNG 图片 (.png)')}|.png`];
 
     const uris: Array<string> = await savePicker.save(saveOptions);
     if (!uris || uris.length === 0) {
@@ -156,7 +157,7 @@ export class ExportService {
       utd: uniformTypeDescriptor.UniformDataType.PNG,
       uri: pngUri,
       title: `${doc.title}.png`,
-      description: `${doc.title} · MD云阅读导出`
+      description: Lf('{0} · MD云阅读导出', [doc.title])
     };
     const data: systemShare.SharedData = new systemShare.SharedData(record);
     const controller: systemShare.ShareController = new systemShare.ShareController(data);
@@ -183,7 +184,7 @@ export class ExportService {
       utd: uniformTypeDescriptor.UniformDataType.PDF,
       uri: pdfUri,
       title: `${doc.title}.pdf`,
-      description: `${doc.title} · MD云阅读导出`
+      description: Lf('{0} · MD云阅读导出', [doc.title])
     };
     const data: systemShare.SharedData = new systemShare.SharedData(record);
     const controller: systemShare.ShareController = new systemShare.ShareController(data);

@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { textToSpeech } from '@kit.CoreSpeechKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { L, Lf } from './I18n';
 import { TtsSessionManager } from './TtsSessionManager';
 
 const DOMAIN: number = 0x0000;
@@ -187,7 +188,7 @@ export class TtsService {
           this.lastError = `${errorCode}: ${errorMessage}`;
           this.notifyStatus();
           if (this.errorListener) {
-            this.errorListener(`语音朗读异常 (${errorCode}): ${errorMessage}`);
+            this.errorListener(Lf('语音朗读异常 ({0}): {1}', [String(errorCode), errorMessage]));
           }
         }
       }
@@ -234,7 +235,7 @@ export class TtsService {
       this.lastError = err instanceof Error ? err.message : 'TTS speak failed';
       this.notifyStatus();
       if (this.errorListener) {
-        this.errorListener('离线语音播报调用失败');
+        this.errorListener(L('离线语音播报调用失败'));
       }
     }
   }
@@ -243,7 +244,7 @@ export class TtsService {
     this.lastError = '';
     const builtChunks: Array<string> = TtsService.splitToChunks(paragraphs);
     if (builtChunks.length === 0) {
-      this.lastError = '当前文档没有可朗读的正文文本';
+      this.lastError = L('当前文档没有可朗读的正文文本');
       return false;
     }
     try {
@@ -261,7 +262,7 @@ export class TtsService {
       this.notifyStatus();
       this.speakCurrentChunk();
       if (ctx) {
-        this.sessionMgr.startSession(ctx, title ?? 'MD云阅读', {
+        this.sessionMgr.startSession(ctx, title ?? L('MD云阅读'), {
           onPlay: () => {
             this.resume().catch(() => {
               // ignore resume error
@@ -296,7 +297,7 @@ export class TtsService {
       this.engine = undefined;
       this.isPlaying = false;
       this.isPaused = false;
-      this.lastError = '当前设备离线语音引擎暂不可用';
+      this.lastError = L('当前设备离线语音引擎暂不可用');
       this.notifyStatus();
       return false;
     }
