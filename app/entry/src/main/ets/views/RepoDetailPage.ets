@@ -1,8 +1,9 @@
 import { BlurStrategy, HdsNavDestination, HdsNavDestinationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
-import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, SyncResult } from '../models/Models';
+import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, SyncResult, WebDavConfig } from '../models/Models';
 import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { StorageService } from '../services/StorageService';
+import { WebDavSyncService } from '../services/WebDavSyncService';
 import { formatBytes, formatRelativeTime, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
 
 @Component
@@ -18,7 +19,9 @@ export struct RepoDetailPage {
   @StorageProp('isLandscape') isLandscape: boolean = false;
 
   @State repoId: string = '';
+  @State webdavId: string = '';
   @State repo: RepoConfig | undefined = undefined;
+  @State webdav: WebDavConfig | undefined = undefined;
   @State allDocs: Array<DocItem> = [];
   @State currentDirPath: string = '';
   @State viewMode: 'tree' | 'flat' = 'tree';
@@ -26,16 +29,35 @@ export struct RepoDetailPage {
   @State syncing: boolean = false;
 
   refreshData(): void {
+    const storage: StorageService = StorageService.getInstance();
+    if (this.webdavId.length > 0) {
+      this.webdav = storage.getWebDavById(this.webdavId);
+      this.allDocs = storage.getWebDavDocs(this.webdavId);
+      return;
+    }
     if (!this.repoId) {
       return;
     }
-    const storage: StorageService = StorageService.getInstance();
     this.repo = storage.getRepoById(this.repoId);
     this.allDocs = storage.getRepoDocs(this.repoId);
   }
 
   private async triggerSync(): Promise<void> {
-    if (!this.repo || this.syncing) {
+    if (this.syncing) {
+      return;
+    }
+    if (this.webdav) {
+      this.syncing = true;
+      try {
+        const res: SyncResult = await WebDavSyncService.syncWebDav(this.webdav, true);
+        showToastMsg(this.getUIContext(), res.message);
+        this.refreshData();
+      } finally {
+        this.syncing = false;
+      }
+      return;
+    }
+    if (!this.repo) {
       return;
     }
     this.syncing = true;
@@ -128,21 +150,25 @@ export struct RepoDetailPage {
       List({ scroller: this.scroller, space: 10 }) {
         ListItem() {
           Column({ space: 10 }) {
-            if (this.repo) {
+            if (this.repo || this.webdav) {
               Row({ space: 10 }) {
                 Column({ space: 4 }) {
-                  Text(`${this.repo.owner}/${this.repo.repo} · ${this.repo.branch}`)
+                  Text(this.webdav
+                    ? `${this.webdav.serverUrl}${this.webdav.remotePath}`
+                    : `${GitHubSyncService.getProviderLabel(this.repo?.provider)} · ${this.repo?.owner}/${this.repo?.repo} · ${this.repo?.branch}`)
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_primary'))
-                  Text(`共 ${this.allDocs.length} 份文档 · ${formatRelativeTime(this.repo.lastSyncAt)}`)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(`共 ${this.allDocs.length} 份文档 · ${formatRelativeTime(this.webdav ? this.webdav.lastSyncAt : (this.repo ? this.repo.lastSyncAt : 0))}`)
                     .fontSize(12)
                     .fontColor($r('sys.color.font_secondary'))
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
 
-                Button(this.syncing ? '同步中' : '立即拉取')
+                Button(this.syncing ? '同步中' : '立即同步')
                   .fontSize(12)
                   .height(32)
                   .backgroundColor($r('sys.color.brand'))
@@ -372,7 +398,7 @@ export struct RepoDetailPage {
       },
       content: {
         title: {
-          mainTitle: this.repo ? this.repo.name : '仓库目录'
+          mainTitle: this.webdav ? this.webdav.name : (this.repo ? this.repo.name : '目录浏览')
         },
         menu: {
           value: [
@@ -391,7 +417,11 @@ export struct RepoDetailPage {
     })
     .onReady((ctx: NavDestinationContext) => {
       const param: RepoNavParam | undefined = ctx.pathInfo.param as RepoNavParam | undefined;
-      if (param && param.repoId) {
+      if (param && param.webdavId) {
+        this.webdavId = param.webdavId;
+        StorageService.getInstance().markWebDavRead(this.webdavId);
+        this.refreshData();
+      } else if (param && param.repoId) {
         this.repoId = param.repoId;
         StorageService.getInstance().markRepoRead(this.repoId);
         this.refreshData();

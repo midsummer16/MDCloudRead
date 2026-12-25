@@ -1,11 +1,13 @@
 import { common } from '@kit.AbilityKit';
-import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam } from '../models/Models';
+import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, WebDavConfig } from '../models/Models';
 import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
+import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
+import { WebClipperService } from '../services/WebClipperService';
 import { formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
 
-type FilterKind = 'all' | 'recent' | 'favorite';
+type FilterKind = 'all' | 'local' | 'cloud' | 'recent' | 'favorite';
 
 type FormatFilterKind = 'all' | 'md' | 'svg' | 'pdf' | 'codetext' | 'tableweb';
 
@@ -16,6 +18,7 @@ export struct BookshelfTab {
   navPathStack: NavPathStack = new NavPathStack();
   scroller: Scroller = new Scroller();
   private lastHandledNewDocSeq: number = 0;
+  private lastHandledClipSeq: number = 0;
 
   @StorageProp('dataRevision') @Watch('reloadDocs') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
@@ -24,6 +27,7 @@ export struct BookshelfTab {
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('openNewDocSeq') @Watch('onExternalNewDocTrigger') openNewDocSeq: number = 0;
+  @StorageProp('openWebClipSeq') @Watch('onExternalClipTrigger') openWebClipSeq: number = 0;
 
   @State docs: Array<DocItem> = [];
   @State fullTextHits: Array<FullTextSearchHit> = [];
@@ -34,11 +38,15 @@ export struct BookshelfTab {
   @State searchKeyword: string = '';
   @State importing: boolean = false;
   @State showNewDocSheet: boolean = false;
+  @State showClipSheet: boolean = false;
+  @State clipUrlInput: string = '';
+  @State clipping: boolean = false;
   @State newDocTitle: string = '';
   @State newDocTemplate: NewDocTemplate = 'blank';
 
   aboutToAppear(): void {
     this.lastHandledNewDocSeq = this.openNewDocSeq;
+    this.lastHandledClipSeq = this.openWebClipSeq;
     this.reloadDocs();
   }
 
@@ -49,10 +57,47 @@ export struct BookshelfTab {
     }
   }
 
+  onExternalClipTrigger(): void {
+    if (this.openWebClipSeq > this.lastHandledClipSeq) {
+      this.lastHandledClipSeq = this.openWebClipSeq;
+      this.openClipSheet();
+    }
+  }
+
   openNewDocSheet(): void {
+    this.showClipSheet = false;
     this.newDocTitle = '';
     this.newDocTemplate = 'blank';
     this.showNewDocSheet = true;
+  }
+
+  openClipSheet(): void {
+    this.showNewDocSheet = false;
+    this.clipUrlInput = '';
+    this.showClipSheet = true;
+  }
+
+  private async confirmWebClip(): Promise<void> {
+    if (this.clipping) {
+      return;
+    }
+    const url: string = this.clipUrlInput.trim();
+    if (url.length === 0) {
+      showToastMsg(this.getUIContext(), '请输入网页 URL');
+      return;
+    }
+    this.clipping = true;
+    try {
+      const created: DocItem = await WebClipperService.clipUrlToLocalDoc(url);
+      this.showClipSheet = false;
+      showToastMsg(this.getUIContext(), `已剪藏：${created.title}`);
+      this.openReader(created);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : '剪藏失败';
+      showToastMsg(this.getUIContext(), msg);
+    } finally {
+      this.clipping = false;
+    }
   }
 
   private buildTemplateContent(title: string, tpl: NewDocTemplate): string {
@@ -89,12 +134,16 @@ export struct BookshelfTab {
     }
 
     let list: Array<DocItem> = [];
-    if (this.filterKind === 'recent') {
+    if (this.filterKind === 'local') {
+      list = storage.getLocalDocs();
+    } else if (this.filterKind === 'cloud') {
+      list = storage.getCloudDocs();
+    } else if (this.filterKind === 'recent') {
       list = storage.getRecentDocs();
     } else if (this.filterKind === 'favorite') {
       list = storage.getFavoriteDocs();
     } else {
-      list = storage.getLocalDocs();
+      list = storage.getAllShelfDocs();
     }
     const fmtSet: Set<DocFileFormat> = new Set<DocFileFormat>();
     for (let i = 0; i < list.length; i++) {
@@ -179,7 +228,16 @@ export struct BookshelfTab {
       return '内置示例';
     }
     if (doc.sourceType === 'github') {
-      return 'GitHub';
+      const repo: RepoConfig | undefined = StorageService.getInstance().getRepoById(doc.repoId);
+      if (repo) {
+        return repo.name.length > 12 ? GitHubSyncService.getProviderLabel(repo.provider) : repo.name;
+      }
+      return 'Git 仓库';
+    }
+    if (doc.sourceType === 'webdav') {
+      const dav: WebDavConfig | undefined = doc.webdavId ? StorageService.getInstance().getWebDavById(doc.webdavId) : undefined;
+      const base: string = dav ? (dav.name.length > 12 ? 'WebDAV' : dav.name) : 'WebDAV';
+      return doc.localModified ? `${base} · 待同步` : base;
     }
     return '本地';
   }
@@ -394,8 +452,73 @@ export struct BookshelfTab {
   }
 
   @Builder
+  private clipSheetBuilder() {
+    Scroll() {
+      Column() {
+        Column({ space: 14 }) {
+          Text('网页剪藏为离线 Markdown')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('sys.color.font_primary'))
+            .width('100%')
+
+          Text('输入技术博客或文档网页链接，自动提取标题与正文并保存为本地离线 .md')
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+            .width('100%')
+
+          TextInput({ placeholder: 'https://example.com/article', text: this.clipUrlInput })
+            .height(42)
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(12)
+            .onChange((val: string) => {
+              this.clipUrlInput = val;
+            })
+            .onSubmit(() => {
+              this.confirmWebClip();
+            })
+
+          Row({ space: 10 }) {
+            Button('取消')
+              .layoutWeight(1)
+              .height(42)
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
+              .fontColor($r('sys.color.font_primary'))
+              .onClick(() => {
+                this.showClipSheet = false;
+              })
+            Button(this.clipping ? '正在剪藏...' : '抓取并保存')
+              .layoutWeight(2)
+              .height(42)
+              .backgroundColor($r('sys.color.brand'))
+              .fontColor($r('sys.color.font_on_primary'))
+              .enabled(!this.clipping)
+              .onClick(() => {
+                this.confirmWebClip();
+              })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 620 })
+        .padding({
+          left: Math.max(18, this.leftAvoidVp + 12),
+          right: Math.max(18, this.rightAvoidVp + 12),
+          top: 18,
+          bottom: 28
+        })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Center)
+    }
+    .width('100%')
+    .scrollBar(BarState.Off)
+    .backgroundColor($r('sys.color.background_secondary'))
+  }
+
+  @Builder
   private swipeDeleteAction(doc: DocItem) {
-    if (doc.sourceType !== 'github') {
+    if (doc.sourceType === 'local' || doc.sourceType === 'builtin') {
       Button() {
         SymbolGlyph($r('sys.symbol.trash'))
           .fontSize(20)
@@ -414,6 +537,7 @@ export struct BookshelfTab {
   }
 
   build() {
+    Stack() {
     Column() {
       List({ scroller: this.scroller, space: 10 }) {
       ListItem() {
@@ -455,11 +579,17 @@ export struct BookshelfTab {
             .width('100%')
           }
 
-          Row({ space: 8 }) {
-            this.filterChip('全部本地', 'all')
-            this.filterChip('最近阅读', 'recent')
-            this.filterChip('我的收藏', 'favorite')
+          Scroll() {
+            Row({ space: 8 }) {
+              this.filterChip('全部', 'all')
+              this.filterChip('本地', 'local')
+              this.filterChip('云端', 'cloud')
+              this.filterChip('最近', 'recent')
+              this.filterChip('收藏', 'favorite')
+            }
           }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
           .width('100%')
 
           if (this.showFormatFilterBar) {
@@ -702,6 +832,19 @@ export struct BookshelfTab {
       backgroundColor: $r('sys.color.background_secondary'),
       onDisappear: () => {
         this.showNewDocSheet = false;
+      }
+    })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('sys.color.background_secondary'))
+    .bindSheet($$this.showClipSheet, this.clipSheetBuilder(), {
+      height: this.isLandscape ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
+      dragBar: true,
+      showClose: true,
+      backgroundColor: $r('sys.color.background_secondary'),
+      onDisappear: () => {
+        this.showClipSheet = false;
       }
     })
   }

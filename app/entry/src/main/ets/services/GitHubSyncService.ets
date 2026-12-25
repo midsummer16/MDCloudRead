@@ -2,7 +2,7 @@ import { zlib } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { connection, http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DocItem, ParsedGitHubRepo, ReaderSettings, RepoConfig, SyncResult } from '../models/Models';
+import { DocItem, GitProviderType, ParsedGitHubRepo, ReaderSettings, RepoConfig, SyncResult } from '../models/Models';
 import { scanAndPrunePackageDir } from './ImportService';
 import { StorageService } from './StorageService';
 import { TokenVaultService } from './TokenVaultService';
@@ -11,8 +11,9 @@ const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadGitHub';
 const MAX_ZIP_BYTES: number = 50 * 1024 * 1024;
 
-interface GitHubCommitPayload {
+interface GitCommitPayload {
   sha?: string;
+  id?: string;
 }
 
 interface HttpFetchResult {
@@ -25,20 +26,55 @@ interface HttpFetchResult {
 export class GitHubSyncService {
   private static syncingIds: Set<string> = new Set<string>();
 
-  static parseRepoInput(raw: string): ParsedGitHubRepo | null {
+  static getProviderLabel(provider?: GitProviderType): string {
+    if (provider === 'gitee') return 'Gitee';
+    if (provider === 'gitlab') return 'GitLab';
+    if (provider === 'gitea') return 'Gitea';
+    return 'GitHub';
+  }
+
+  static parseRepoInput(raw: string, preferredProvider?: GitProviderType): ParsedGitHubRepo | null {
     let text: string = raw.trim();
     text = text.replace(/\.git$/i, '').replace(/\/+$/, '');
-    const ghPrefix: RegExp = /^https?:\/\/(www\.)?github\.com\//i;
-    if (ghPrefix.test(text)) {
-      text = text.replace(ghPrefix, '');
+    let detectedProvider: GitProviderType = preferredProvider ?? 'github';
+    let detectedBaseUrl: string = '';
+
+    const fullUrlMatch: RegExpMatchArray | null = text.match(/^(https?:\/\/[^/]+)\/(.+)$/i);
+    if (fullUrlMatch) {
+      const origin: string = fullUrlMatch[1];
+      const hostLower: string = GitHubSyncService.extractHost(origin);
+      text = fullUrlMatch[2];
+      if (hostLower.includes('github.com')) {
+        detectedProvider = 'github';
+      } else if (hostLower.includes('gitee.com')) {
+        detectedProvider = 'gitee';
+      } else if (hostLower.includes('gitlab.com')) {
+        detectedProvider = 'gitlab';
+        detectedBaseUrl = origin;
+      } else if (hostLower.includes('gitlab')) {
+        detectedProvider = 'gitlab';
+        detectedBaseUrl = origin;
+      } else if (hostLower.includes('gitea') || hostLower.includes('forgejo')) {
+        detectedProvider = 'gitea';
+        detectedBaseUrl = origin;
+      } else if (preferredProvider === 'gitlab' || preferredProvider === 'gitea') {
+        detectedProvider = preferredProvider;
+        detectedBaseUrl = origin;
+      }
     }
+
     const parts: Array<string> = text.split('/').filter((s: string) => s.length > 0);
     if (parts.length < 2) {
       return null;
     }
+    if (parts[0] === 'blob' || parts[0] === 'tree') {
+      return null;
+    }
     return {
       owner: parts[0],
-      repo: parts[1]
+      repo: parts[1],
+      provider: detectedProvider,
+      baseUrl: detectedBaseUrl
     };
   }
 
@@ -154,18 +190,66 @@ export class GitHubSyncService {
     }
   }
 
-  private static buildDownloadUrl(repo: RepoConfig, defaultMirror: string): string {
+  private static buildCommitUrl(repo: RepoConfig, token: string): string {
+    const provider: GitProviderType = repo.provider ?? 'github';
     const branch: string = repo.branch.trim() || 'main';
-    if (repo.isPrivate) {
-      return `https://api.github.com/repos/${repo.owner}/${repo.repo}/zipball/${encodeURIComponent(branch)}`;
+    const encBranch: string = encodeURIComponent(branch);
+    if (provider === 'gitee') {
+      const base: string = `https://gitee.com/api/v5/repos/${repo.owner}/${repo.repo}/commits/${encBranch}`;
+      return (repo.isPrivate && token.length > 0) ? `${base}?access_token=${encodeURIComponent(token)}` : base;
     }
-    const rawZipUrl: string = `https://github.com/${repo.owner}/${repo.repo}/archive/refs/heads/${encodeURIComponent(branch)}.zip`;
+    if (provider === 'gitlab') {
+      const root: string = (repo.baseUrl && repo.baseUrl.trim().length > 0 ? repo.baseUrl.trim() : 'https://gitlab.com').replace(/\/+$/, '');
+      const projId: string = encodeURIComponent(`${repo.owner}/${repo.repo}`);
+      return `${root}/api/v4/projects/${projId}/repository/commits/${encBranch}`;
+    }
+    if (provider === 'gitea') {
+      const root: string = (repo.baseUrl && repo.baseUrl.trim().length > 0 ? repo.baseUrl.trim() : 'https://gitea.com').replace(/\/+$/, '');
+      return `${root}/api/v1/repos/${repo.owner}/${repo.repo}/commits?sha=${encBranch}&limit=1`;
+    }
+    return `https://api.github.com/repos/${repo.owner}/${repo.repo}/commits/${encBranch}`;
+  }
+
+  private static buildDownloadUrl(repo: RepoConfig, defaultMirror: string, token: string): string {
+    const provider: GitProviderType = repo.provider ?? 'github';
+    const branch: string = repo.branch.trim() || 'main';
+    const encBranch: string = encodeURIComponent(branch);
+    if (provider === 'gitee') {
+      const zip: string = `https://gitee.com/${repo.owner}/${repo.repo}/repository/archive/${encBranch}.zip`;
+      return (repo.isPrivate && token.length > 0) ? `${zip}?access_token=${encodeURIComponent(token)}` : zip;
+    }
+    if (provider === 'gitlab') {
+      const root: string = (repo.baseUrl && repo.baseUrl.trim().length > 0 ? repo.baseUrl.trim() : 'https://gitlab.com').replace(/\/+$/, '');
+      const projId: string = encodeURIComponent(`${repo.owner}/${repo.repo}`);
+      return `${root}/api/v4/projects/${projId}/repository/archive.zip?sha=${encBranch}`;
+    }
+    if (provider === 'gitea') {
+      const root: string = (repo.baseUrl && repo.baseUrl.trim().length > 0 ? repo.baseUrl.trim() : 'https://gitea.com').replace(/\/+$/, '');
+      return `${root}/${repo.owner}/${repo.repo}/archive/${encBranch}.zip`;
+    }
+    if (repo.isPrivate) {
+      return `https://api.github.com/repos/${repo.owner}/${repo.repo}/zipball/${encBranch}`;
+    }
+    const rawZipUrl: string = `https://github.com/${repo.owner}/${repo.repo}/archive/refs/heads/${encBranch}.zip`;
     const mirror: string = (repo.mirrorPrefix || defaultMirror).trim();
     if (mirror.length === 0) {
       return rawZipUrl;
     }
     const prefix: string = mirror.endsWith('/') ? mirror : `${mirror}/`;
     return `${prefix}${rawZipUrl}`;
+  }
+
+  private static applyAuthHeader(headers: Record<string, string>, provider: GitProviderType, token: string): void {
+    if (token.length === 0) {
+      return;
+    }
+    if (provider === 'gitlab') {
+      headers['PRIVATE-TOKEN'] = token;
+    } else if (provider === 'gitea') {
+      headers['Authorization'] = `token ${token}`;
+    } else if (provider === 'github') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
   }
 
   private static resolveExtractedContentRoot(extractRoot: string, subPath: string): string {
@@ -215,16 +299,19 @@ export class GitHubSyncService {
         return { success: false, updated: false, docCount: repo.docCount, message: repo.lastError };
       }
 
+      const provider: GitProviderType = repo.provider ?? 'github';
+      const providerLabel: string = GitHubSyncService.getProviderLabel(provider);
       const branch: string = repo.branch.trim() || 'main';
-      const commitUrl: string = `https://api.github.com/repos/${repo.owner}/${repo.repo}/commits/${encodeURIComponent(branch)}`;
+      const commitUrl: string = GitHubSyncService.buildCommitUrl(repo, token);
       const apiHeaders: Record<string, string> = {
         'User-Agent': 'CloudRead-HarmonyOS',
-        'Accept': 'application/vnd.github+json'
+        'Accept': 'application/json'
       };
-      if (token.length > 0) {
-        apiHeaders['Authorization'] = `Bearer ${token}`;
+      if (provider === 'github') {
+        apiHeaders['Accept'] = 'application/vnd.github+json';
       }
-      if (!force && repo.lastEtag.length > 0) {
+      GitHubSyncService.applyAuthHeader(apiHeaders, provider, token);
+      if (!force && repo.lastEtag.length > 0 && provider === 'github') {
         apiHeaders['If-None-Match'] = repo.lastEtag;
       }
 
@@ -238,8 +325,21 @@ export class GitHubSyncService {
         return { success: true, updated: false, docCount: repo.docCount, message: '已是最新版本 (304)' };
       }
       if (checkRes.statusCode === 200) {
-        const parsed: GitHubCommitPayload = JSON.parse(checkRes.textData) as GitHubCommitPayload;
-        const remoteSha: string = parsed.sha ?? '';
+        let remoteSha: string = '';
+        try {
+          const parsedRaw: Object = JSON.parse(checkRes.textData) as Object;
+          if (Array.isArray(parsedRaw)) {
+            const arr: Array<GitCommitPayload> = parsedRaw as Array<GitCommitPayload>;
+            if (arr.length > 0) {
+              remoteSha = arr[0].sha ?? arr[0].id ?? '';
+            }
+          } else {
+            const obj: GitCommitPayload = parsedRaw as GitCommitPayload;
+            remoteSha = obj.sha ?? obj.id ?? '';
+          }
+        } catch {
+          remoteSha = '';
+        }
         const respEtag: string = GitHubSyncService.getHeaderCaseInsensitive(checkRes.headers, 'etag');
         if (respEtag.length > 0) {
           nextEtag = respEtag;
@@ -255,7 +355,7 @@ export class GitHubSyncService {
           nextSha = remoteSha;
         }
       } else if (checkRes.statusCode === 401 || checkRes.statusCode === 403) {
-        const msg: string = `GitHub 鉴权或限流失败 (HTTP ${checkRes.statusCode})`;
+        const msg: string = `${providerLabel} 鉴权或限流失败 (HTTP ${checkRes.statusCode})`;
         repo.lastError = msg;
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: msg };
@@ -267,13 +367,15 @@ export class GitHubSyncService {
       }
 
       // Download Zipball
-      const zipUrl: string = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix);
+      const zipUrl: string = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix, token);
       const dlHeaders: Record<string, string> = {
         'User-Agent': 'CloudRead-HarmonyOS'
       };
       if (repo.isPrivate && token.length > 0) {
-        dlHeaders['Authorization'] = `Bearer ${token}`;
-        dlHeaders['Accept'] = 'application/vnd.github+json';
+        GitHubSyncService.applyAuthHeader(dlHeaders, provider, token);
+        if (provider === 'github') {
+          dlHeaders['Accept'] = 'application/vnd.github+json';
+        }
       }
 
       const dlRes: HttpFetchResult = await GitHubSyncService.requestUrl(zipUrl, dlHeaders, true);
@@ -336,7 +438,7 @@ export class GitHubSyncService {
   static async syncAllManual(): Promise<string> {
     const repos: Array<RepoConfig> = StorageService.getInstance().getRepos();
     if (repos.length === 0) {
-      return '暂无已配置的 GitHub 仓库';
+      return '暂无已配置的 Git 仓库';
     }
     let updatedCount: number = 0;
     let failCount: number = 0;

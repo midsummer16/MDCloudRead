@@ -9,11 +9,12 @@ import {
   HdsTabsController,
   ScrollEffectType
 } from '@kit.UIDesignKit';
-import { DocItem, ReaderNavParam, RepoConfig } from '../models/Models';
+import { DocItem, ReaderNavParam, RepoConfig, WebDavConfig } from '../models/Models';
 import { resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
+import { WebDavSyncService } from '../services/WebDavSyncService';
 import { BookshelfTab } from '../views/BookshelfTab';
 import { GitHubTab } from '../views/GitHubTab';
 import { PdfReaderPage } from '../views/PdfReaderPage';
@@ -22,6 +23,7 @@ import { RepoDetailPage } from '../views/RepoDetailPage';
 import { RepoFormSheet } from '../views/RepoFormSheet';
 import { SettingsTab } from '../views/SettingsTab';
 import { showToastMsg } from '../views/ThemeHelper';
+import { WebDavFormSheet } from '../views/WebDavFormSheet';
 
 @Entry
 @Component
@@ -40,6 +42,7 @@ struct Index {
   @State currentTab: number = 0;
   @State unreadRepoCount: number = 0;
   @State showAddRepoSheet: boolean = false;
+  @State showAddWebDavSheet: boolean = false;
 
   aboutToAppear(): void {
     this.syncBadges();
@@ -69,10 +72,17 @@ struct Index {
   }
 
   syncBadges(): void {
-    const repos: Array<RepoConfig> = StorageService.getInstance().getRepos();
+    const storage: StorageService = StorageService.getInstance();
+    const repos: Array<RepoConfig> = storage.getRepos();
+    const davs: Array<WebDavConfig> = storage.getWebDavConfigs();
     let count: number = 0;
     for (let i = 0; i < repos.length; i++) {
       if (repos[i].hasUnreadUpdate) {
+        count += 1;
+      }
+    }
+    for (let i = 0; i < davs.length; i++) {
+      if (davs[i].hasUnreadUpdate) {
         count += 1;
       }
     }
@@ -84,7 +94,7 @@ struct Index {
       return '书架';
     }
     if (this.currentTab === 1) {
-      return 'GitHub 仓库';
+      return '云端同步';
     }
     return '设置';
   }
@@ -103,17 +113,24 @@ struct Index {
     try {
       const uiCtx = this.getUIContext();
       const res = await uiCtx.getPromptAction().showActionMenu({
-        title: '新建或导入文档',
+        title: '新建、导入或剪藏文档',
         buttons: [
           { text: '新建本地 Markdown 文档', color: '#0A59F7' },
           { text: '导入文档 (.md/.svg/.pdf/.txt/.csv/.html/代码)', color: '#0A59F7' },
-          { text: '导入 .zip 整包（含多格式与配图）', color: '#0A59F7' }
+          { text: '导入 .zip 整包（含多格式与配图）', color: '#0A59F7' },
+          { text: '网页 URL 剪藏为离线 .md', color: '#0A59F7' }
         ]
       });
       if (res.index === 0) {
         this.currentTab = 0;
         const prevSeq: number = AppStorage.get<number>('openNewDocSeq') ?? 0;
         AppStorage.setOrCreate('openNewDocSeq', prevSeq + 1);
+        return;
+      }
+      if (res.index === 3) {
+        this.currentTab = 0;
+        const prevSeq: number = AppStorage.get<number>('openWebClipSeq') ?? 0;
+        AppStorage.setOrCreate('openWebClipSeq', prevSeq + 1);
         return;
       }
       const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
@@ -156,18 +173,38 @@ struct Index {
             icon: $r('sys.symbol.arrow_clockwise'),
             label: '全部同步',
             action: async () => {
-              showToastMsg(this.getUIContext(), '开始同步所有仓库...');
-              const msg: string = await GitHubSyncService.syncAllManual();
-              showToastMsg(this.getUIContext(), msg);
+              showToastMsg(this.getUIContext(), '开始同步所有云端源...');
+              const gitMsg: string = await GitHubSyncService.syncAllManual();
+              const davMsg: string = await WebDavSyncService.syncAllManual();
+              const msg: string = [gitMsg, davMsg].filter((s: string) => s.length > 0).join('；');
+              showToastMsg(this.getUIContext(), msg || '同步完成');
             }
           }
         },
         {
           content: {
             icon: $r('sys.symbol.plus'),
-            label: '添加仓库',
-            action: () => {
-              this.showAddRepoSheet = true;
+            label: '添加云端源',
+            action: async () => {
+              try {
+                const uiCtx = this.getUIContext();
+                const res = await uiCtx.getPromptAction().showActionMenu({
+                  title: '添加云端同步源',
+                  buttons: [
+                    { text: 'Git 仓库 (GitHub/Gitee/GitLab/Gitea)', color: '#0A59F7' },
+                    { text: 'WebDAV 网盘 (坚果云/Alist/NAS)', color: '#0A59F7' }
+                  ]
+                });
+                if (res.index === 0) {
+                  this.showAddWebDavSheet = false;
+                  this.showAddRepoSheet = true;
+                } else if (res.index === 1) {
+                  this.showAddRepoSheet = false;
+                  this.showAddWebDavSheet = true;
+                }
+              } catch {
+                // cancelled
+              }
             }
           }
         }
@@ -227,8 +264,25 @@ struct Index {
     })
   }
 
+  @Builder
+  private addWebDavSheetBuilder() {
+    WebDavFormSheet({
+      onSaved: (saved: WebDavConfig, isNew: boolean) => {
+        this.showAddWebDavSheet = false;
+        showToastMsg(this.getUIContext(), isNew ? '已添加 WebDAV，开始同步...' : 'WebDAV 已更新');
+        WebDavSyncService.syncWebDav(saved, true).then((res) => {
+          showToastMsg(this.getUIContext(), res.message);
+        });
+      },
+      onCancel: () => {
+        this.showAddWebDavSheet = false;
+      }
+    })
+  }
+
   build() {
     HdsNavigation(this.navPathStack) {
+      Stack() {
       HdsTabs({ barPosition: BarPosition.End, controller: this.tabsController }) {
         TabContent() {
           BookshelfTab({ navPathStack: this.navPathStack, scroller: this.bookshelfScroller })
@@ -238,7 +292,7 @@ struct Index {
         TabContent() {
           GitHubTab({ navPathStack: this.navPathStack, scroller: this.githubScroller })
         }
-        .tabBar(this.tabItemBuilder(1, 'GitHub', $r('sys.symbol.cloud'), $r('sys.symbol.cloud_fill'), this.unreadRepoCount))
+        .tabBar(this.tabItemBuilder(1, '云同步', $r('sys.symbol.cloud'), $r('sys.symbol.cloud_fill'), this.unreadRepoCount))
 
         TabContent() {
           SettingsTab({ scroller: this.settingsScroller })
@@ -268,7 +322,22 @@ struct Index {
         height: SheetSize.LARGE,
         dragBar: true,
         showClose: false,
-        backgroundColor: $r('sys.color.background_secondary')
+        backgroundColor: $r('sys.color.background_secondary'),
+        onDisappear: () => {
+          this.showAddRepoSheet = false;
+        }
+      })
+      }
+      .width('100%')
+      .height('100%')
+      .bindSheet($$this.showAddWebDavSheet, this.addWebDavSheetBuilder(), {
+        height: SheetSize.LARGE,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: $r('sys.color.background_secondary'),
+        onDisappear: () => {
+          this.showAddWebDavSheet = false;
+        }
       })
     }
     .mode(NavigationMode.Stack)

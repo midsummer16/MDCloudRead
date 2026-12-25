@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DocItem, FullTextSearchHit, ReaderSettings, RepoConfig, StorageStats } from '../models/Models';
+import { DocItem, FullTextSearchHit, ReaderSettings, RepoConfig, StorageStats, WebDavConfig } from '../models/Models';
 import { detectFileFormat, extractDocTitle, resolveDocFormat } from './FileFormatUtil';
 
 const DOMAIN: number = 0x0000;
@@ -10,16 +10,18 @@ const TAG: string = 'CloudReadStorage';
 const PREF_NAME: string = 'cloudread_prefs';
 const KEY_DOCS: string = 'docs_index';
 const KEY_REPOS: string = 'repos_index';
+const KEY_WEBDAV: string = 'webdav_index';
 const KEY_SETTINGS: string = 'reader_settings';
 const KEY_INIT: string = 'builtin_seeded_v1';
 const KEY_SCHEMA_VERSION: string = 'schema_version';
-const SCHEMA_VERSION: number = 1;
+const SCHEMA_VERSION: number = 2;
 const BACKUP_FILE_NAME: string = 'cloudread_index_backup.json';
 
 interface IndexBackupPayload {
   schemaVersion?: number;
   docs?: Array<Partial<DocItem>>;
   repos?: Array<Partial<RepoConfig>>;
+  webdavs?: Array<Partial<WebDavConfig>>;
   settings?: Partial<ReaderSettings>;
 }
 
@@ -137,6 +139,7 @@ export class StorageService {
     this.filesDir = context.filesDir;
     this.ensureDir(this.getLocalDocsDir());
     this.ensureDir(this.getReposDir());
+    this.ensureDir(this.getWebDavDir());
     this.ensureDir(this.getTmpDir());
     this.prefs = preferences.getPreferencesSync(context, { name: PREF_NAME });
     this.restoreFromBackupIfNeeded();
@@ -170,6 +173,10 @@ export class StorageService {
 
   getReposDir(): string {
     return `${this.filesDir}/repos`;
+  }
+
+  getWebDavDir(): string {
+    return `${this.filesDir}/webdav`;
   }
 
   getTmpDir(): string {
@@ -240,7 +247,11 @@ export class StorageService {
       lastReadAt: raw.lastReadAt ?? 0,
       scrollProgress: raw.scrollProgress ?? 0,
       isFavorite: raw.isFavorite ?? false,
-      fileFormat: raw.fileFormat ?? detectFileFormat(fileName) ?? 'md'
+      fileFormat: raw.fileFormat ?? detectFileFormat(fileName) ?? 'md',
+      webdavId: raw.webdavId,
+      remoteHref: raw.remoteHref,
+      remoteEtag: raw.remoteEtag,
+      localModified: raw.localModified ?? false
     };
   }
 
@@ -265,7 +276,27 @@ export class StorageService {
       docCount: raw.docCount ?? 0,
       hasUnreadUpdate: raw.hasUnreadUpdate ?? false,
       lastError: raw.lastError ?? '',
-      indexMode: raw.indexMode ?? 'docs'
+      indexMode: raw.indexMode ?? 'docs',
+      provider: raw.provider ?? 'github',
+      baseUrl: raw.baseUrl ?? ''
+    };
+  }
+
+  private normalizeWebDav(raw: Partial<WebDavConfig>): WebDavConfig {
+    return {
+      id: raw.id ?? `dav_${Date.now()}`,
+      name: raw.name ?? (raw.serverUrl ?? 'WebDAV 网盘'),
+      serverUrl: raw.serverUrl ?? '',
+      remotePath: raw.remotePath ?? '/',
+      username: raw.username ?? '',
+      autoSync: raw.autoSync ?? true,
+      syncIntervalMinutes: raw.syncIntervalMinutes ?? 120,
+      wifiOnly: raw.wifiOnly ?? true,
+      indexMode: raw.indexMode ?? 'docs',
+      lastSyncAt: raw.lastSyncAt ?? 0,
+      docCount: raw.docCount ?? 0,
+      hasUnreadUpdate: raw.hasUnreadUpdate ?? false,
+      lastError: raw.lastError ?? ''
     };
   }
 
@@ -291,7 +322,8 @@ export class StorageService {
     try {
       const hasDocsKey: boolean = this.prefs.hasSync(KEY_DOCS);
       const hasReposKey: boolean = this.prefs.hasSync(KEY_REPOS);
-      if (hasDocsKey || hasReposKey) {
+      const hasWebDavKey: boolean = this.prefs.hasSync(KEY_WEBDAV);
+      if (hasDocsKey || hasReposKey || hasWebDavKey) {
         return;
       }
       const backupPath: string = this.getBackupFilePath();
@@ -308,6 +340,10 @@ export class StorageService {
       if (Array.isArray(payload.repos) && payload.repos.length > 0) {
         const repos: Array<RepoConfig> = payload.repos.map((r: Partial<RepoConfig>) => this.normalizeRepo(r));
         this.prefs.putSync(KEY_REPOS, JSON.stringify(repos));
+      }
+      if (Array.isArray(payload.webdavs) && payload.webdavs.length > 0) {
+        const davs: Array<WebDavConfig> = payload.webdavs.map((w: Partial<WebDavConfig>) => this.normalizeWebDav(w));
+        this.prefs.putSync(KEY_WEBDAV, JSON.stringify(davs));
       }
       if (payload.settings) {
         this.prefs.putSync(KEY_SETTINGS, JSON.stringify(this.normalizeSettings(payload.settings)));
@@ -329,6 +365,7 @@ export class StorageService {
         schemaVersion: SCHEMA_VERSION,
         docs: this.getAllDocs(),
         repos: this.getRepos(),
+        webdavs: this.getWebDavConfigs(),
         settings: this.getSettings()
       };
       this.writeTextFile(this.getBackupFilePath(), JSON.stringify(snapshot));
@@ -412,6 +449,9 @@ export class StorageService {
     target.fileSize = stat.size;
     target.updatedAt = Date.now();
     target.title = extractDocTitle(resolveDocFormat(target), target.fileName, content);
+    if (target.sourceType === 'webdav') {
+      target.localModified = true;
+    }
     docs[idx] = target;
     this.saveDocsInternal(docs);
     this.bumpDataRevision();
@@ -431,6 +471,17 @@ export class StorageService {
     }
   }
 
+  getAllShelfDocs(): Array<DocItem> {
+    return this.getAllDocs()
+      .sort((a: DocItem, b: DocItem) => Math.max(b.lastReadAt, b.updatedAt) - Math.max(a.lastReadAt, a.updatedAt));
+  }
+
+  getCloudDocs(): Array<DocItem> {
+    return this.getAllDocs()
+      .filter((d: DocItem) => d.sourceType === 'github' || d.sourceType === 'webdav')
+      .sort((a: DocItem, b: DocItem) => Math.max(b.lastReadAt, b.updatedAt) - Math.max(a.lastReadAt, a.updatedAt));
+  }
+
   getLocalDocs(): Array<DocItem> {
     return this.getAllDocs()
       .filter((d: DocItem) => d.sourceType === 'local' || d.sourceType === 'builtin')
@@ -440,6 +491,12 @@ export class StorageService {
   getRepoDocs(repoId: string): Array<DocItem> {
     return this.getAllDocs()
       .filter((d: DocItem) => d.sourceType === 'github' && d.repoId === repoId)
+      .sort((a: DocItem, b: DocItem) => a.relativePath.localeCompare(b.relativePath));
+  }
+
+  getWebDavDocs(webdavId: string): Array<DocItem> {
+    return this.getAllDocs()
+      .filter((d: DocItem) => d.sourceType === 'webdav' && d.webdavId === webdavId)
       .sort((a: DocItem, b: DocItem) => a.relativePath.localeCompare(b.relativePath));
   }
 
@@ -719,6 +776,145 @@ export class StorageService {
     this.bumpDataRevision();
   }
 
+  getWebDavConfigs(): Array<WebDavConfig> {
+    if (!this.prefs) {
+      return [];
+    }
+    const raw: string = this.prefs.getSync(KEY_WEBDAV, '[]') as string;
+    try {
+      const parsed: Array<Partial<WebDavConfig>> = JSON.parse(raw) as Array<Partial<WebDavConfig>>;
+      return Array.isArray(parsed) ? parsed.map((w: Partial<WebDavConfig>) => this.normalizeWebDav(w)) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  getWebDavById(webdavId: string): WebDavConfig | undefined {
+    return this.getWebDavConfigs().find((w: WebDavConfig) => w.id === webdavId);
+  }
+
+  saveWebDavConfig(cfg: WebDavConfig): void {
+    const list: Array<WebDavConfig> = this.getWebDavConfigs();
+    const idx: number = list.findIndex((w: WebDavConfig) => w.id === cfg.id);
+    if (idx >= 0) {
+      list[idx] = cfg;
+    } else {
+      list.unshift(cfg);
+    }
+    this.saveWebDavInternal(list);
+    this.bumpDataRevision();
+  }
+
+  deleteWebDavConfig(webdavId: string): void {
+    const list: Array<WebDavConfig> = this.getWebDavConfigs().filter((w: WebDavConfig) => w.id !== webdavId);
+    this.saveWebDavInternal(list);
+    const docs: Array<DocItem> = this.getAllDocs().filter((d: DocItem) => d.webdavId !== webdavId);
+    this.saveDocsInternal(docs);
+    this.removeDirRecursive(`${this.getWebDavDir()}/${webdavId}`);
+    this.bumpDataRevision();
+  }
+
+  markWebDavRead(webdavId: string): void {
+    const list: Array<WebDavConfig> = this.getWebDavConfigs();
+    const idx: number = list.findIndex((w: WebDavConfig) => w.id === webdavId);
+    if (idx >= 0 && list[idx].hasUnreadUpdate) {
+      list[idx].hasUnreadUpdate = false;
+      this.saveWebDavInternal(list);
+      this.bumpDataRevision();
+    }
+  }
+
+  replaceWebDavDocs(webdavId: string, newDocs: Array<DocItem>): void {
+    const existing: Array<DocItem> = this.getAllDocs();
+    const oldMap: Map<string, DocItem> = new Map<string, DocItem>();
+    const kept: Array<DocItem> = [];
+    for (let i = 0; i < existing.length; i++) {
+      const item: DocItem = existing[i];
+      if (item.sourceType === 'webdav' && item.webdavId === webdavId) {
+        oldMap.set(item.relativePath, item);
+      } else {
+        kept.push(item);
+      }
+    }
+    for (let i = 0; i < newDocs.length; i++) {
+      const doc: DocItem = newDocs[i];
+      const prev: DocItem | undefined = oldMap.get(doc.relativePath);
+      if (prev) {
+        doc.isFavorite = prev.isFavorite;
+        doc.scrollProgress = prev.scrollProgress;
+        doc.lastReadAt = prev.lastReadAt;
+      }
+      kept.push(doc);
+    }
+    this.saveDocsInternal(kept);
+    this.bumpDataRevision();
+  }
+
+  updateDocSyncMeta(docId: string, etag: string, localModified: boolean): void {
+    const docs: Array<DocItem> = this.getAllDocs();
+    const idx: number = docs.findIndex((d: DocItem) => d.id === docId);
+    if (idx < 0) {
+      return;
+    }
+    docs[idx].remoteEtag = etag;
+    docs[idx].localModified = localModified;
+    docs[idx].updatedAt = Date.now();
+    this.saveDocsInternal(docs);
+    this.bumpDataRevision();
+  }
+
+  importBackupSnapshot(
+    restoredLocalDocs: Array<DocItem>,
+    restoredRepos: Array<RepoConfig>,
+    restoredWebDavs: Array<WebDavConfig>,
+    restoredSettings?: Partial<ReaderSettings>
+  ): number {
+    const currentDocs: Array<DocItem> = this.getAllDocs();
+    const docIdSet: Set<string> = new Set<string>();
+    const mergedDocs: Array<DocItem> = [];
+    for (let i = 0; i < restoredLocalDocs.length; i++) {
+      const normalized: DocItem = this.normalizeDoc(restoredLocalDocs[i]);
+      docIdSet.add(normalized.id);
+      mergedDocs.push(normalized);
+    }
+    for (let i = 0; i < currentDocs.length; i++) {
+      if (!docIdSet.has(currentDocs[i].id)) {
+        mergedDocs.push(currentDocs[i]);
+      }
+    }
+    this.saveDocsInternal(mergedDocs);
+
+    const curRepos: Array<RepoConfig> = this.getRepos();
+    const repoIds: Set<string> = new Set<string>(curRepos.map((r: RepoConfig) => r.id));
+    for (let i = 0; i < restoredRepos.length; i++) {
+      const norm: RepoConfig = this.normalizeRepo(restoredRepos[i]);
+      if (!repoIds.has(norm.id)) {
+        curRepos.push(norm);
+        repoIds.add(norm.id);
+      }
+    }
+    this.saveReposInternal(curRepos);
+
+    const curDavs: Array<WebDavConfig> = this.getWebDavConfigs();
+    const davIds: Set<string> = new Set<string>(curDavs.map((w: WebDavConfig) => w.id));
+    for (let i = 0; i < restoredWebDavs.length; i++) {
+      const norm: WebDavConfig = this.normalizeWebDav(restoredWebDavs[i]);
+      if (!davIds.has(norm.id)) {
+        curDavs.push(norm);
+        davIds.add(norm.id);
+      }
+    }
+    this.saveWebDavInternal(curDavs);
+
+    if (restoredSettings && this.prefs) {
+      this.prefs.putSync(KEY_SETTINGS, JSON.stringify(this.normalizeSettings(restoredSettings)));
+      this.prefs.flushSync();
+      this.writeBackupSnapshot();
+    }
+    this.bumpDataRevision();
+    return restoredLocalDocs.length;
+  }
+
   getSettings(): ReaderSettings {
     const defaults: ReaderSettings = createDefaultSettings();
     if (!this.prefs) {
@@ -749,13 +945,15 @@ export class StorageService {
   getStorageStats(): StorageStats {
     const docs: Array<DocItem> = this.getAllDocs();
     const repos: Array<RepoConfig> = this.getRepos();
+    const webdavs: Array<WebDavConfig> = this.getWebDavConfigs();
     const localSize: number = this.computeDirSize(this.getLocalDocsDir());
     const repoSize: number = this.computeDirSize(this.getReposDir());
+    const webdavSize: number = this.computeDirSize(this.getWebDavDir());
     const tmpSize: number = this.computeDirSize(this.getTmpDir());
     return {
       docCount: docs.length,
-      repoCount: repos.length,
-      totalBytes: localSize + repoSize + tmpSize,
+      repoCount: repos.length + webdavs.length,
+      totalBytes: localSize + repoSize + webdavSize + tmpSize,
       tmpBytes: tmpSize
     };
   }
@@ -802,6 +1000,15 @@ export class StorageService {
       return;
     }
     this.prefs.putSync(KEY_REPOS, JSON.stringify(repos));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+  }
+
+  private saveWebDavInternal(list: Array<WebDavConfig>): void {
+    if (!this.prefs) {
+      return;
+    }
+    this.prefs.putSync(KEY_WEBDAV, JSON.stringify(list));
     this.prefs.flushSync();
     this.writeBackupSnapshot();
   }

@@ -15,6 +15,7 @@ import {
 } from '../services/FileFormatUtil';
 import { StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
+import { WebDavSyncService } from '../services/WebDavSyncService';
 import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
 
 interface MdQuickAction {
@@ -1183,12 +1184,18 @@ export struct ReaderPage {
                     .fontSize(13)
                     .backgroundColor($r('sys.color.brand'))
                     .fontColor($r('sys.color.font_on_primary'))
-                    .onClick(() => {
+                    .onClick(async () => {
                       if (this.doc && StorageService.getInstance().saveLocalDocText(this.doc.id, this.editText)) {
-                        this.doc = StorageService.getInstance().getDocById(this.doc.id);
+                        const refreshed: DocItem | undefined = StorageService.getInstance().getDocById(this.doc.id);
+                        this.doc = refreshed;
                         this.isEditing = false;
                         this.renderCurrentDoc();
-                        showToastMsg(this.getUIContext(), '文档已保存');
+                        if (refreshed && refreshed.sourceType === 'webdav') {
+                          const pushRes = await WebDavSyncService.pushSingleDoc(refreshed);
+                          showToastMsg(this.getUIContext(), pushRes.success ? pushRes.message : `本地已保存（${pushRes.message}）`);
+                        } else {
+                          showToastMsg(this.getUIContext(), '文档已保存');
+                        }
                       }
                     })
                 }

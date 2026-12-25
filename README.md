@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.4.0` (`versionCode: 1000008`)** |
+| 当前版本 | **`v1.5.0` (`versionCode: 1000009`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`4.8 MB`**（`4,967,215` 字节，0 第三方重型 PDF/Office 引擎） |
+| 安装包体（Debug 签名） | 约 **`5.1 MB`**（`5,248,237` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -143,6 +143,15 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.5.0` (`versionCode: 1000009`) — 统一全量书架、WebDAV 双向同步、多 Git 平台、网页剪藏与整库备份
+- **统一全量书架**：`BookshelfTab.ets` 默认视图由「仅本地」升级为 **「全部」（混合展示本地 + 内置 + GitHub/Gitee/GitLab/Gitea + WebDAV 全部同步资料）**，保留 `本地 / 云端 / 最近 / 收藏` 筛选芯片，卡片展示来源名称与「待同步」标记，左滑删除仅作用于本地文档。
+- **WebDAV 双向同步（`@kit.RemoteCommunicationKit`）**：新建 `WebDavSyncService.ets` 与 `WebDavFormSheet.ets`；零外部依赖支持 `PROPFIND / HEAD / GET / PUT`（兼容坚果云 / Alist / NAS / Nextcloud）、测试连接、递归索引（深度 5 层 / 400 份）、ETag 增量拉取、本地修改 `PUT` 回推（带远端冲突副本保护）及 `AssetStoreKit` 加密托管密码。
+- **多 Git 平台同步**：扩展 `GitHubSyncService.ets`、`RepoFormSheet.ets`、`GitHubTab.ets` 与 `RepoDetailPage.ets`（Tab 2 升级为「云端同步」），支持 **GitHub / Gitee / GitLab / Gitea**（自动识别 URL 平台、自建实例地址、复用 `RepoDetailPage` 同时浏览 Git 与 WebDAV 目录）。
+- **网页文章剪藏为离线 `.md`**：新建 `WebClipperService.ets`，从书架 `+` 菜单输入 URL 自动抓取 `<title>` 与正文主体转为含来源 Frontmatter 的离线 Markdown。
+- **整库一键备份与恢复（`.zip`）**：新建 `BackupService.ets`，接入 `SettingsTab.ets`，打包/还原本地文档与全部配置快照（严格剔除任何明文 Token / 密码）。
+- **数据层前向兼容**：`StorageService.ets` 升级 `SCHEMA_VERSION = 2`，新增 `KEY_WEBDAV`、`webdav/` 目录与磁盘备份字段，保留全部历史本地文档与仓库键位。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`12.24s`，峰值 RSS `622.2 MiB`）；`make sign` 成功，签名包 **`5,248,237` B (`5.1 MB`)**（较 `v1.4.0` 增量 `+274.4 KB`）；`hdc list targets` 当前 `[Empty]`，待连接真机后通过 `make run`（`hdc install -r`）原地覆盖验收。
 
 ### `v1.4.0` (`versionCode: 1000008`) — 多格式技术阅读全能包
 - **统一格式模型与工具单源**：在 `Models.ets` 新增 `DocFileFormat`、`RepoIndexMode`、`PdfBookmarkItem` 及向后兼容可选字段 `fileFormat?` / `indexMode?`；新建 `FileFormatUtil.ets` 统一维护后缀识别、仓库索引过滤、38 种语言高亮映射、标题提取、格式图标/角标与系统分享 UTD 映射。

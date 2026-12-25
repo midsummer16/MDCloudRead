@@ -6,6 +6,7 @@ import { DocItem, ReaderSettings } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
+import { WebDavSyncService } from '../services/WebDavSyncService';
 import { applyAppColorMode, applyPreferredOrientation, registerMainWindow, syncSystemBarAppearance } from '../views/ThemeHelper';
 
 const DOMAIN: number = 0x0000;
@@ -194,6 +195,9 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onForeground');
     GitHubSyncService.autoSyncDueRepos().catch((err: Error) => {
       hilog.warn(DOMAIN, TAG, 'autoSyncDueRepos error: %{public}s', err.message);
+    });
+    WebDavSyncService.autoSyncDueWebDavs().catch((err: Error) => {
+      hilog.warn(DOMAIN, TAG, 'autoSyncDueWebDavs error: %{public}s', err.message);
     });
   }
 

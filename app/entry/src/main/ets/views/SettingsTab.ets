@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { OrientationModeSetting, ReaderSettings, StorageStats, ThemeModeSetting } from '../models/Models';
+import { BackupService } from '../services/BackupService';
 import { StorageService } from '../services/StorageService';
 import { applyAppColorMode, applyPreferredOrientation, formatBytes, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
 
@@ -284,6 +285,47 @@ export struct SettingsTab {
 
             Divider().color($r('sys.color.comp_divider'))
 
+            Row({ space: 10 }) {
+              Button('导出整库备份 (.zip)')
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13)
+                .backgroundColor($r('sys.color.brand'))
+                .fontColor($r('sys.color.font_on_primary'))
+                .onClick(async () => {
+                  try {
+                    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+                    const ok: boolean = await BackupService.exportFullBackup(ctx);
+                    if (ok) {
+                      showToastMsg(this.getUIContext(), '整库备份已导出（不含私有密码）');
+                    }
+                  } catch (err) {
+                    const msg: string = err instanceof Error ? err.message : '备份导出失败';
+                    showToastMsg(this.getUIContext(), msg);
+                  }
+                })
+
+              Button('从备份恢复')
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .fontColor($r('sys.color.font_emphasize'))
+                .onClick(async () => {
+                  try {
+                    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+                    const msg: string = await BackupService.importFullBackup(ctx);
+                    if (msg.length > 0) {
+                      showToastMsg(this.getUIContext(), msg);
+                    }
+                  } catch (err) {
+                    const msg: string = err instanceof Error ? err.message : '备份恢复失败';
+                    showToastMsg(this.getUIContext(), msg);
+                  }
+                })
+            }
+            .width('100%')
+
             Button('清理临时解压缓存')
               .width('100%')
               .height(40)
@@ -308,7 +350,7 @@ export struct SettingsTab {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('版本 1.4.0 · 离线 ArkWeb + 原生 PDFKit (MD / SVG / PDF / 代码 / CSV / HTML)')
+          Text('版本 1.5.0 · 统一书架 / WebDAV 双向 / 多 Git 源 / 网页剪藏 / 整库备份')
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }

@@ -1,16 +1,18 @@
-import { RepoConfig, RepoNavParam, SyncResult } from '../models/Models';
+import { RepoConfig, RepoNavParam, SyncResult, WebDavConfig } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
+import { WebDavSyncService } from '../services/WebDavSyncService';
 import { RepoFormSheet } from './RepoFormSheet';
 import { formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
+import { WebDavFormSheet } from './WebDavFormSheet';
 
 @Component
 export struct GitHubTab {
   navPathStack: NavPathStack = new NavPathStack();
   scroller: Scroller = new Scroller();
 
-  @StorageProp('dataRevision') @Watch('reloadRepos') dataRevision: number = 0;
+  @StorageProp('dataRevision') @Watch('reloadAll') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
@@ -18,29 +20,41 @@ export struct GitHubTab {
   @StorageProp('isLandscape') isLandscape: boolean = false;
 
   @State repos: Array<RepoConfig> = [];
+  @State webdavs: Array<WebDavConfig> = [];
   @State syncingIds: Array<string> = [];
   @State showFormSheet: boolean = false;
+  @State showWebDavSheet: boolean = false;
   @State editingRepo: RepoConfig | undefined = undefined;
+  @State editingWebDav: WebDavConfig | undefined = undefined;
 
   aboutToAppear(): void {
-    this.reloadRepos();
+    this.reloadAll();
   }
 
-  reloadRepos(): void {
-    this.repos = StorageService.getInstance().getRepos();
+  reloadAll(): void {
+    const storage: StorageService = StorageService.getInstance();
+    this.repos = storage.getRepos();
+    this.webdavs = storage.getWebDavConfigs();
   }
 
   openAddSheet(): void {
     this.editingRepo = undefined;
+    this.showWebDavSheet = false;
     this.showFormSheet = true;
   }
 
-  private isRepoSyncing(id: string): boolean {
+  openAddWebDavSheet(): void {
+    this.editingWebDav = undefined;
+    this.showFormSheet = false;
+    this.showWebDavSheet = true;
+  }
+
+  private isSyncing(id: string): boolean {
     return this.syncingIds.indexOf(id) >= 0;
   }
 
   async triggerSyncRepo(repo: RepoConfig): Promise<void> {
-    if (this.isRepoSyncing(repo.id)) {
+    if (this.isSyncing(repo.id)) {
       return;
     }
     this.syncingIds = [...this.syncingIds, repo.id];
@@ -52,8 +66,26 @@ export struct GitHubTab {
     }
   }
 
+  async triggerSyncWebDav(cfg: WebDavConfig): Promise<void> {
+    if (this.isSyncing(cfg.id)) {
+      return;
+    }
+    this.syncingIds = [...this.syncingIds, cfg.id];
+    try {
+      const res: SyncResult = await WebDavSyncService.syncWebDav(cfg, true);
+      showToastMsg(this.getUIContext(), res.message);
+    } finally {
+      this.syncingIds = this.syncingIds.filter((id: string) => id !== cfg.id);
+    }
+  }
+
   private openRepoDetail(repo: RepoConfig): void {
     const param: RepoNavParam = { repoId: repo.id };
+    this.navPathStack.pushPathByName('RepoDetailPage', param);
+  }
+
+  private openWebDavDetail(cfg: WebDavConfig): void {
+    const param: RepoNavParam = { webdavId: cfg.id };
     this.navPathStack.pushPathByName('RepoDetailPage', param);
   }
 
@@ -68,6 +100,21 @@ export struct GitHubTab {
       },
       onCancel: () => {
         this.showFormSheet = false;
+      }
+    })
+  }
+
+  @Builder
+  private webDavSheetBuilder() {
+    WebDavFormSheet({
+      editConfig: this.editingWebDav,
+      onSaved: (saved: WebDavConfig, isNew: boolean) => {
+        this.showWebDavSheet = false;
+        showToastMsg(this.getUIContext(), isNew ? '已添加 WebDAV，开始同步...' : 'WebDAV 配置已更新');
+        this.triggerSyncWebDav(saved);
+      },
+      onCancel: () => {
+        this.showWebDavSheet = false;
       }
     })
   }
@@ -91,226 +138,440 @@ export struct GitHubTab {
     })
   }
 
-  build() {
-    Column() {
-      List({ scroller: this.scroller, space: 10 }) {
-        ListItem() {
-          Row({ space: 10 }) {
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 6 }) {
-                SymbolGlyph($r('sys.symbol.plus'))
-                  .fontSize(16)
-                  .fontColor([$r('sys.color.icon_on_primary')])
-                Text('添加 GitHub 仓库')
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('sys.color.font_on_primary'))
-              }
-              .padding({ left: 16, right: 16, top: 9, bottom: 9 })
-            }
-            .backgroundColor($r('sys.color.brand'))
-            .borderRadius(18)
-            .layoutWeight(1)
-            .onClick(() => {
-              this.openAddSheet();
-            })
+  @Builder
+  private swipeDeleteWebDav(cfg: WebDavConfig) {
+    Button() {
+      SymbolGlyph($r('sys.symbol.trash'))
+        .fontSize(20)
+        .fontColor([$r('sys.color.icon_on_primary')])
+    }
+    .width(64)
+    .height('100%')
+    .backgroundColor($r('sys.color.alert'))
+    .borderRadius(18)
+    .margin({ left: 8 })
+    .onClick(() => {
+      StorageService.getInstance().deleteWebDavConfig(cfg.id);
+      TokenVaultService.removeWebDavPassword(cfg.id);
+      showToastMsg(this.getUIContext(), `已移除网盘 ${cfg.name}`);
+    })
+  }
 
-            if (this.repos.length > 0) {
+  build() {
+    Stack() {
+      Column() {
+        List({ scroller: this.scroller, space: 10 }) {
+          ListItem() {
+            Row({ space: 8 }) {
               Button({ type: ButtonType.Normal }) {
-                Row({ space: 6 }) {
-                  SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                    .fontSize(16)
+                Row({ space: 5 }) {
+                  SymbolGlyph($r('sys.symbol.plus'))
+                    .fontSize(15)
+                    .fontColor([$r('sys.color.icon_on_primary')])
+                  Text('Git 仓库')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.font_on_primary'))
+                }
+                .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+              }
+              .backgroundColor($r('sys.color.brand'))
+              .borderRadius(16)
+              .layoutWeight(1)
+              .onClick(() => {
+                this.openAddSheet();
+              })
+
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 5 }) {
+                  SymbolGlyph($r('sys.symbol.externaldrive_fill'))
+                    .fontSize(15)
                     .fontColor([$r('sys.color.icon_emphasize')])
-                  Text('全部同步')
-                    .fontSize(14)
+                  Text('WebDAV')
+                    .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_emphasize'))
                 }
-                .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+                .padding({ left: 12, right: 12, top: 9, bottom: 9 })
               }
               .backgroundColor($r('sys.color.comp_background_list_card'))
-              .borderRadius(18)
-              .onClick(async () => {
-                showToastMsg(this.getUIContext(), '开始检查所有仓库...');
-                const summary: string = await GitHubSyncService.syncAllManual();
-                showToastMsg(this.getUIContext(), summary);
+              .borderRadius(16)
+              .layoutWeight(1)
+              .onClick(() => {
+                this.openAddWebDavSheet();
               })
-            }
-          }
-          .width('100%')
-          .constraintSize({ maxWidth: 760 })
-          .padding({ top: HDS_TITLE_BAR_HEIGHT_VP + this.topAvoidVp + 6, bottom: 4 })
-        }
 
-        if (this.repos.length === 0) {
-          ListItem() {
-            Column({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.cloud'))
-                .fontSize(48)
-                .fontColor([$r('sys.color.icon_secondary')])
-              Text('尚未配置 GitHub 仓库')
-                .fontSize(16)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('sys.color.font_primary'))
-              Text('支持公开库与 PAT 私有库整包拉取，自动过滤保留 Markdown 与配图，并可后台/切前台自动检测更新')
-                .fontSize(13)
-                .fontColor($r('sys.color.font_tertiary'))
-                .textAlign(TextAlign.Center)
+              if (this.repos.length > 0 || this.webdavs.length > 0) {
+                Button({ type: ButtonType.Normal }) {
+                  Row({ space: 5 }) {
+                    SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                      .fontSize(15)
+                      .fontColor([$r('sys.color.icon_emphasize')])
+                    Text('全同步')
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('sys.color.font_emphasize'))
+                  }
+                  .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+                }
+                .backgroundColor($r('sys.color.comp_background_list_card'))
+                .borderRadius(16)
+                .onClick(async () => {
+                  showToastMsg(this.getUIContext(), '开始同步所有云端源...');
+                  const gitMsg: string = this.repos.length > 0 ? await GitHubSyncService.syncAllManual() : '';
+                  const davMsg: string = this.webdavs.length > 0 ? await WebDavSyncService.syncAllManual() : '';
+                  const summary: string = [gitMsg, davMsg].filter((s: string) => s.length > 0).join('；');
+                  showToastMsg(this.getUIContext(), summary || '全部同步完成');
+                })
+              }
             }
             .width('100%')
             .constraintSize({ maxWidth: 760 })
-            .padding({ top: 56, bottom: 56, left: 24, right: 24 })
-            .alignItems(HorizontalAlign.Center)
+            .padding({ top: HDS_TITLE_BAR_HEIGHT_VP + this.topAvoidVp + 6, bottom: 4 })
           }
-        } else {
-          ForEach(this.repos, (repo: RepoConfig) => {
+
+          if (this.repos.length === 0 && this.webdavs.length === 0) {
             ListItem() {
               Column({ space: 10 }) {
-                Row({ space: 12 }) {
-                  Stack({ alignContent: Alignment.TopEnd }) {
-                    Stack() {
-                      SymbolGlyph(repo.hasUnreadUpdate ? $r('sys.symbol.cloud_fill') : $r('sys.symbol.cloud'))
-                        .fontSize(22)
-                        .fontColor([$r('sys.color.icon_emphasize')])
-                    }
-                    .width(42)
-                    .height(42)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .borderRadius(12)
-
-                    if (repo.hasUnreadUpdate) {
-                      Row()
-                        .width(9)
-                        .height(9)
-                        .borderRadius(5)
-                        .backgroundColor($r('sys.color.warning'))
-                        .margin({ top: -2, right: -2 })
-                    }
-                  }
-
-                  Column({ space: 4 }) {
-                    Row({ space: 6 }) {
-                      Text(repo.name)
-                        .fontSize(16)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor($r('sys.color.font_primary'))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-
-                      if (repo.isPrivate) {
-                        Text('私有')
-                          .fontSize(11)
-                          .fontColor($r('sys.color.font_emphasize'))
-                          .backgroundColor($r('sys.color.comp_background_tertiary'))
-                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                          .borderRadius(6)
-                      }
-                    }
-
-                    Text(`${repo.owner}/${repo.repo} · ${repo.branch}${repo.subPath ? ` / ${repo.subPath}` : ''}`)
-                      .fontSize(12)
-                      .fontColor($r('sys.color.font_secondary'))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                    Row({ space: 10 }) {
-                      Text(`${repo.docCount} 篇文档`)
-                        .fontSize(12)
-                        .fontColor($r('sys.color.font_tertiary'))
-                      Text(formatRelativeTime(repo.lastSyncAt))
-                        .fontSize(12)
-                        .fontColor($r('sys.color.font_tertiary'))
-                      if (repo.autoSync) {
-                        Text(repo.wifiOnly ? 'Wi-Fi 自动' : '自动同步')
-                          .fontSize(11)
-                          .fontColor($r('sys.color.confirm'))
-                      }
-                    }
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-
-                  Row({ space: 4 }) {
-                    Button({ type: ButtonType.Circle }) {
-                      if (this.isRepoSyncing(repo.id)) {
-                        LoadingProgress()
-                          .width(18)
-                          .height(18)
-                          .color($r('sys.color.icon_emphasize'))
-                      } else {
-                        SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                          .fontSize(18)
-                          .fontColor([$r('sys.color.icon_emphasize')])
-                      }
-                    }
-                    .width(34)
-                    .height(34)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .onClick(() => {
-                      this.triggerSyncRepo(repo);
-                    })
-
-                    Button({ type: ButtonType.Circle }) {
-                      SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-                        .fontSize(17)
-                        .fontColor([$r('sys.color.icon_secondary')])
-                    }
-                    .width(34)
-                    .height(34)
-                    .backgroundColor(Color.Transparent)
-                    .onClick(() => {
-                      this.editingRepo = repo;
-                      this.showFormSheet = true;
-                    })
-                  }
-                }
-                .width('100%')
-
-                if (repo.lastError.length > 0) {
-                  Text(`最近异常: ${repo.lastError}`)
-                    .fontSize(12)
-                    .fontColor($r('sys.color.warning'))
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width('100%')
-                }
+                SymbolGlyph($r('sys.symbol.cloud'))
+                  .fontSize(48)
+                  .fontColor([$r('sys.color.icon_secondary')])
+                Text('尚未配置云端同步源')
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_primary'))
+                Text('支持 GitHub / Gitee / GitLab / Gitea 仓库，以及 WebDAV（坚果云 / Alist / NAS / Nextcloud）双向同步；同步后的所有文档也会直接显示在书架中')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .textAlign(TextAlign.Center)
               }
               .width('100%')
               .constraintSize({ maxWidth: 760 })
-              .padding(14)
-              .backgroundColor($r('sys.color.comp_background_list_card'))
-              .borderRadius(20)
-              .onClick(() => {
-                this.openRepoDetail(repo);
-              })
+              .padding({ top: 56, bottom: 56, left: 24, right: 24 })
+              .alignItems(HorizontalAlign.Center)
             }
-            .swipeAction({ end: { builder: () => { this.swipeDeleteRepo(repo); } } })
-          }, (repo: RepoConfig) => `${repo.id}_${repo.lastSyncAt}_${repo.docCount}_${repo.hasUnreadUpdate}_${repo.lastError}`)
-        }
+          }
 
-        ListItem() {
-          Row().height(HDS_TAB_BAR_HEIGHT_VP + this.bottomAvoidVp + 36)
+          if (this.webdavs.length > 0) {
+            ListItem() {
+              Text('WebDAV 网盘（双向同步）')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_secondary'))
+                .width('100%')
+                .constraintSize({ maxWidth: 760 })
+                .padding({ top: 4, left: 4 })
+            }
+
+            ForEach(this.webdavs, (cfg: WebDavConfig) => {
+              ListItem() {
+                Column({ space: 10 }) {
+                  Row({ space: 12 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Stack() {
+                        SymbolGlyph($r('sys.symbol.externaldrive_fill'))
+                          .fontSize(22)
+                          .fontColor([$r('sys.color.icon_emphasize')])
+                      }
+                      .width(42)
+                      .height(42)
+                      .backgroundColor($r('sys.color.comp_background_tertiary'))
+                      .borderRadius(12)
+
+                      if (cfg.hasUnreadUpdate) {
+                        Row()
+                          .width(9)
+                          .height(9)
+                          .borderRadius(5)
+                          .backgroundColor($r('sys.color.warning'))
+                          .margin({ top: -2, right: -2 })
+                      }
+                    }
+
+                    Column({ space: 4 }) {
+                      Row({ space: 6 }) {
+                        Text(cfg.name)
+                          .fontSize(16)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor($r('sys.color.font_primary'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
+
+                        Text('WebDAV')
+                          .fontSize(10)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor($r('sys.color.brand'))
+                          .backgroundColor($r('sys.color.comp_background_tertiary'))
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .borderRadius(5)
+                      }
+
+                      Text(`${cfg.serverUrl}${cfg.remotePath}`)
+                        .fontSize(12)
+                        .fontColor($r('sys.color.font_secondary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                      Row({ space: 10 }) {
+                        Text(`${cfg.docCount} 份文档`)
+                          .fontSize(12)
+                          .fontColor($r('sys.color.font_tertiary'))
+                        Text(formatRelativeTime(cfg.lastSyncAt))
+                          .fontSize(12)
+                          .fontColor($r('sys.color.font_tertiary'))
+                        if (cfg.autoSync) {
+                          Text(cfg.wifiOnly ? 'Wi-Fi 双向' : '双向自动')
+                            .fontSize(11)
+                            .fontColor($r('sys.color.confirm'))
+                        }
+                      }
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    Row({ space: 4 }) {
+                      Button({ type: ButtonType.Circle }) {
+                        if (this.isSyncing(cfg.id)) {
+                          LoadingProgress()
+                            .width(18)
+                            .height(18)
+                            .color($r('sys.color.icon_emphasize'))
+                        } else {
+                          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                            .fontSize(18)
+                            .fontColor([$r('sys.color.icon_emphasize')])
+                        }
+                      }
+                      .width(34)
+                      .height(34)
+                      .backgroundColor($r('sys.color.comp_background_tertiary'))
+                      .onClick(() => {
+                        this.triggerSyncWebDav(cfg);
+                      })
+
+                      Button({ type: ButtonType.Circle }) {
+                        SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+                          .fontSize(17)
+                          .fontColor([$r('sys.color.icon_secondary')])
+                      }
+                      .width(34)
+                      .height(34)
+                      .backgroundColor(Color.Transparent)
+                      .onClick(() => {
+                        this.editingWebDav = cfg;
+                        this.showFormSheet = false;
+                        this.showWebDavSheet = true;
+                      })
+                    }
+                  }
+                  .width('100%')
+
+                  if (cfg.lastError.length > 0) {
+                    Text(`最近异常: ${cfg.lastError}`)
+                      .fontSize(12)
+                      .fontColor($r('sys.color.warning'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                }
+                .width('100%')
+                .constraintSize({ maxWidth: 760 })
+                .padding(14)
+                .backgroundColor($r('sys.color.comp_background_list_card'))
+                .borderRadius(20)
+                .onClick(() => {
+                  this.openWebDavDetail(cfg);
+                })
+              }
+              .swipeAction({ end: { builder: () => { this.swipeDeleteWebDav(cfg); } } })
+            }, (cfg: WebDavConfig) => `${cfg.id}_${cfg.lastSyncAt}_${cfg.docCount}_${cfg.hasUnreadUpdate}_${cfg.lastError}`)
+          }
+
+          if (this.repos.length > 0) {
+            ListItem() {
+              Text('Git 仓库（GitHub / Gitee / GitLab / Gitea）')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_secondary'))
+                .width('100%')
+                .constraintSize({ maxWidth: 760 })
+                .padding({ top: 4, left: 4 })
+            }
+
+            ForEach(this.repos, (repo: RepoConfig) => {
+              ListItem() {
+                Column({ space: 10 }) {
+                  Row({ space: 12 }) {
+                    Stack({ alignContent: Alignment.TopEnd }) {
+                      Stack() {
+                        SymbolGlyph(repo.hasUnreadUpdate ? $r('sys.symbol.cloud_fill') : $r('sys.symbol.cloud'))
+                          .fontSize(22)
+                          .fontColor([$r('sys.color.icon_emphasize')])
+                      }
+                      .width(42)
+                      .height(42)
+                      .backgroundColor($r('sys.color.comp_background_tertiary'))
+                      .borderRadius(12)
+
+                      if (repo.hasUnreadUpdate) {
+                        Row()
+                          .width(9)
+                          .height(9)
+                          .borderRadius(5)
+                          .backgroundColor($r('sys.color.warning'))
+                          .margin({ top: -2, right: -2 })
+                      }
+                    }
+
+                    Column({ space: 4 }) {
+                      Row({ space: 6 }) {
+                        Text(repo.name)
+                          .fontSize(16)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor($r('sys.color.font_primary'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .layoutWeight(1)
+
+                        Text(GitHubSyncService.getProviderLabel(repo.provider))
+                          .fontSize(10)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor($r('sys.color.brand'))
+                          .backgroundColor($r('sys.color.comp_background_tertiary'))
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .borderRadius(5)
+
+                        if (repo.isPrivate) {
+                          Text('私有')
+                            .fontSize(10)
+                            .fontColor($r('sys.color.font_emphasize'))
+                            .backgroundColor($r('sys.color.comp_background_tertiary'))
+                            .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+                            .borderRadius(5)
+                        }
+                      }
+
+                      Text(`${repo.owner}/${repo.repo} · ${repo.branch}${repo.subPath ? ` / ${repo.subPath}` : ''}`)
+                        .fontSize(12)
+                        .fontColor($r('sys.color.font_secondary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                      Row({ space: 10 }) {
+                        Text(`${repo.docCount} 份文档`)
+                          .fontSize(12)
+                          .fontColor($r('sys.color.font_tertiary'))
+                        Text(formatRelativeTime(repo.lastSyncAt))
+                          .fontSize(12)
+                          .fontColor($r('sys.color.font_tertiary'))
+                        if (repo.autoSync) {
+                          Text(repo.wifiOnly ? 'Wi-Fi 自动' : '自动同步')
+                            .fontSize(11)
+                            .fontColor($r('sys.color.confirm'))
+                        }
+                      }
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    Row({ space: 4 }) {
+                      Button({ type: ButtonType.Circle }) {
+                        if (this.isSyncing(repo.id)) {
+                          LoadingProgress()
+                            .width(18)
+                            .height(18)
+                            .color($r('sys.color.icon_emphasize'))
+                        } else {
+                          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                            .fontSize(18)
+                            .fontColor([$r('sys.color.icon_emphasize')])
+                        }
+                      }
+                      .width(34)
+                      .height(34)
+                      .backgroundColor($r('sys.color.comp_background_tertiary'))
+                      .onClick(() => {
+                        this.triggerSyncRepo(repo);
+                      })
+
+                      Button({ type: ButtonType.Circle }) {
+                        SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+                          .fontSize(17)
+                          .fontColor([$r('sys.color.icon_secondary')])
+                      }
+                      .width(34)
+                      .height(34)
+                      .backgroundColor(Color.Transparent)
+                      .onClick(() => {
+                        this.editingRepo = repo;
+                        this.showWebDavSheet = false;
+                        this.showFormSheet = true;
+                      })
+                    }
+                  }
+                  .width('100%')
+
+                  if (repo.lastError.length > 0) {
+                    Text(`最近异常: ${repo.lastError}`)
+                      .fontSize(12)
+                      .fontColor($r('sys.color.warning'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                }
+                .width('100%')
+                .constraintSize({ maxWidth: 760 })
+                .padding(14)
+                .backgroundColor($r('sys.color.comp_background_list_card'))
+                .borderRadius(20)
+                .onClick(() => {
+                  this.openRepoDetail(repo);
+                })
+              }
+              .swipeAction({ end: { builder: () => { this.swipeDeleteRepo(repo); } } })
+            }, (repo: RepoConfig) => `${repo.id}_${repo.lastSyncAt}_${repo.docCount}_${repo.hasUnreadUpdate}_${repo.lastError}`)
+          }
+
+          ListItem() {
+            Row().height(HDS_TAB_BAR_HEIGHT_VP + this.bottomAvoidVp + 36)
+          }
         }
+        .width('100%')
+        .height('100%')
+        .alignListItem(ListItemAlign.Center)
+        .padding({
+          left: Math.max(16, this.leftAvoidVp + 12),
+          right: Math.max(16, this.rightAvoidVp + 12)
+        })
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
       }
       .width('100%')
       .height('100%')
-      .alignListItem(ListItemAlign.Center)
-      .padding({
-        left: Math.max(16, this.leftAvoidVp + 12),
-        right: Math.max(16, this.rightAvoidVp + 12)
+      .bindSheet($$this.showFormSheet, this.formSheetBuilder(), {
+        height: SheetSize.LARGE,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: $r('sys.color.background_secondary'),
+        onDisappear: () => {
+          this.showFormSheet = false;
+        }
       })
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
     }
     .width('100%')
     .height('100%')
     .backgroundColor($r('sys.color.background_secondary'))
-    .bindSheet($$this.showFormSheet, this.formSheetBuilder(), {
+    .bindSheet($$this.showWebDavSheet, this.webDavSheetBuilder(), {
       height: SheetSize.LARGE,
       dragBar: true,
       showClose: false,
-      backgroundColor: $r('sys.color.background_secondary')
+      backgroundColor: $r('sys.color.background_secondary'),
+      onDisappear: () => {
+        this.showWebDavSheet = false;
+      }
     })
   }
 }

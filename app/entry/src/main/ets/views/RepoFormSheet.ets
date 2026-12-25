@@ -1,4 +1,4 @@
-import { ParsedGitHubRepo, RepoConfig, RepoIndexMode } from '../models/Models';
+import { GitProviderType, ParsedGitHubRepo, RepoConfig, RepoIndexMode } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
@@ -10,6 +10,8 @@ export struct RepoFormSheet {
   onSaved: (repo: RepoConfig, isNew: boolean) => void = () => {};
   onCancel: () => void = () => {};
 
+  @State provider: GitProviderType = 'github';
+  @State baseUrlInput: string = '';
   @State repoUrlInput: string = '';
   @State branchInput: string = 'main';
   @State subPathInput: string = '';
@@ -27,6 +29,8 @@ export struct RepoFormSheet {
 
   aboutToAppear(): void {
     if (this.editRepo) {
+      this.provider = this.editRepo.provider ?? 'github';
+      this.baseUrlInput = this.editRepo.baseUrl ?? '';
       this.repoUrlInput = `${this.editRepo.owner}/${this.editRepo.repo}`;
       this.branchInput = this.editRepo.branch;
       this.subPathInput = this.editRepo.subPath;
@@ -43,11 +47,13 @@ export struct RepoFormSheet {
   }
 
   private async handleSave(): Promise<void> {
-    const parsed: ParsedGitHubRepo | null = GitHubSyncService.parseRepoInput(this.repoUrlInput);
+    const parsed: ParsedGitHubRepo | null = GitHubSyncService.parseRepoInput(this.repoUrlInput, this.provider);
     if (!parsed) {
-      showToastMsg(this.getUIContext(), '请输入有效的 GitHub 地址或 owner/repo');
+      showToastMsg(this.getUIContext(), '请输入有效的仓库地址或 owner/repo');
       return;
     }
+    const finalProvider: GitProviderType = parsed.provider ?? this.provider;
+    const finalBaseUrl: string = this.baseUrlInput.trim().length > 0 ? this.baseUrlInput.trim() : (parsed.baseUrl ?? '');
     this.saving = true;
     try {
       const isNew: boolean = this.editRepo === undefined;
@@ -74,7 +80,9 @@ export struct RepoFormSheet {
         docCount: this.editRepo ? this.editRepo.docCount : 0,
         hasUnreadUpdate: this.editRepo ? this.editRepo.hasUnreadUpdate : false,
         lastError: '',
-        indexMode: this.indexMode
+        indexMode: this.indexMode,
+        provider: finalProvider,
+        baseUrl: finalBaseUrl
       };
 
       if (this.isPrivate) {
@@ -97,6 +105,20 @@ export struct RepoFormSheet {
     } finally {
       this.saving = false;
     }
+  }
+
+  @Builder
+  private providerChip(label: string, p: GitProviderType) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.provider === p ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.provider === p ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.provider === p ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .borderRadius(12)
+      .onClick(() => {
+        this.provider = p;
+      })
   }
 
   @Builder
@@ -149,7 +171,7 @@ export struct RepoFormSheet {
           .onClick(() => {
             this.onCancel();
           })
-        Text(this.editRepo ? '编辑 GitHub 仓库' : '添加 GitHub 仓库')
+        Text(this.editRepo ? '编辑 Git 仓库' : '添加 Git 仓库')
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('sys.color.font_primary'))
@@ -170,12 +192,42 @@ export struct RepoFormSheet {
         Column() {
           Column({ space: 14 }) {
           Column({ space: 8 }) {
+            Text('仓库平台')
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+            Row({ space: 8 }) {
+              this.providerChip('GitHub', 'github')
+              this.providerChip('Gitee', 'gitee')
+              this.providerChip('GitLab', 'gitlab')
+              this.providerChip('Gitea', 'gitea')
+            }
+
+            if (this.provider === 'gitlab' || this.provider === 'gitea') {
+              Text('实例地址 (可选，自建平台填写)')
+                .fontSize(13)
+                .fontColor($r('sys.color.font_secondary'))
+              TextInput({
+                placeholder: this.provider === 'gitlab' ? '默认 https://gitlab.com' : '默认 https://gitea.com',
+                text: this.baseUrlInput
+              })
+                .onChange((val: string) => {
+                  this.baseUrlInput = val;
+                })
+            }
+
             Text('仓库地址或 owner/repo *')
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
-            TextInput({ placeholder: '例如: https://github.com/owner/repo 或 owner/repo', text: this.repoUrlInput })
+            TextInput({ placeholder: '例如: https://gitee.com/owner/repo 或 owner/repo', text: this.repoUrlInput })
               .onChange((val: string) => {
                 this.repoUrlInput = val;
+                const autoParsed: ParsedGitHubRepo | null = GitHubSyncService.parseRepoInput(val, this.provider);
+                if (autoParsed && autoParsed.provider) {
+                  this.provider = autoParsed.provider;
+                }
+                if (autoParsed && autoParsed.baseUrl && autoParsed.baseUrl.length > 0 && this.baseUrlInput.length === 0) {
+                  this.baseUrlInput = autoParsed.baseUrl;
+                }
               })
 
             Row({ space: 10 }) {
@@ -249,19 +301,21 @@ export struct RepoFormSheet {
                 })
             }
 
-            Divider().color($r('sys.color.comp_divider'))
+            if (this.provider === 'github') {
+              Divider().color($r('sys.color.comp_divider'))
 
-            Text('下载加速镜像前缀 (仅公开库生效)')
-              .fontSize(13)
-              .fontColor($r('sys.color.font_secondary'))
-            TextInput({ placeholder: '留空直连 GitHub，例如 https://ghfast.top/', text: this.mirrorInput })
-              .onChange((val: string) => {
-                this.mirrorInput = val;
-              })
-            Row({ space: 8 }) {
-              this.mirrorPresetChip('直连 GitHub', '')
-              this.mirrorPresetChip('ghfast.top', 'https://ghfast.top/')
-              this.mirrorPresetChip('gh-proxy.com', 'https://gh-proxy.com/')
+              Text('下载加速镜像前缀 (仅 GitHub 公开库生效)')
+                .fontSize(13)
+                .fontColor($r('sys.color.font_secondary'))
+              TextInput({ placeholder: '留空直连 GitHub，例如 https://ghfast.top/', text: this.mirrorInput })
+                .onChange((val: string) => {
+                  this.mirrorInput = val;
+                })
+              Row({ space: 8 }) {
+                this.mirrorPresetChip('直连 GitHub', '')
+                this.mirrorPresetChip('ghfast.top', 'https://ghfast.top/')
+                this.mirrorPresetChip('gh-proxy.com', 'https://gh-proxy.com/')
+              }
             }
 
             Divider().color($r('sys.color.comp_divider'))

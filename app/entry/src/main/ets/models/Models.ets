@@ -1,4 +1,6 @@
-export type DocSourceType = 'builtin' | 'local' | 'github';
+export type DocSourceType = 'builtin' | 'local' | 'github' | 'webdav';
+
+export type GitProviderType = 'github' | 'gitee' | 'gitlab' | 'gitea';
 
 export type DocFileFormat = 'md' | 'svg' | 'pdf' | 'code' | 'txt' | 'csv' | 'html';
 
@@ -25,6 +27,10 @@ export interface DocItem {
   scrollProgress: number;
   isFavorite: boolean;
   fileFormat?: DocFileFormat;
+  webdavId?: string;
+  remoteHref?: string;
+  remoteEtag?: string;
+  localModified?: boolean;
 }
 
 export interface RepoConfig {
@@ -46,6 +52,24 @@ export interface RepoConfig {
   hasUnreadUpdate: boolean;
   lastError: string;
   indexMode?: RepoIndexMode;
+  provider?: GitProviderType;
+  baseUrl?: string;
+}
+
+export interface WebDavConfig {
+  id: string;
+  name: string;
+  serverUrl: string;
+  remotePath: string;
+  username: string;
+  autoSync: boolean;
+  syncIntervalMinutes: number;
+  wifiOnly: boolean;
+  indexMode?: RepoIndexMode;
+  lastSyncAt: number;
+  docCount: number;
+  hasUnreadUpdate: boolean;
+  lastError: string;
 }
 
 export interface ReaderSettings {
@@ -100,7 +124,8 @@ export interface FullTextSearchHit {
 }
 
 export interface RepoNavParam {
-  repoId: string;
+  repoId?: string;
+  webdavId?: string;
 }
 
 export interface SyncResult {
@@ -120,4 +145,6 @@ export interface StorageStats {
 export interface ParsedGitHubRepo {
   owner: string;
   repo: string;
+  provider?: GitProviderType;
+  baseUrl?: string;
 }
