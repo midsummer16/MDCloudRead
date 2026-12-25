@@ -167,33 +167,26 @@ struct Index {
     try {
       const uiCtx = this.getUIContext();
       const res = await uiCtx.getPromptAction().showActionMenu({
-        title: L('新建、导入或剪藏文档', this.appLang),
+        title: L('导入或剪藏文档', this.appLang),
         buttons: [
-          { text: L('新建本地 Markdown 文档', this.appLang), color: '#0A59F7' },
           { text: L('导入文档 (.md/.svg/.pdf/.txt/.csv/.html/代码)', this.appLang), color: '#0A59F7' },
           { text: L('导入 .zip 整包（含多格式与配图）', this.appLang), color: '#0A59F7' },
           { text: L('网页 URL 剪藏为离线 .md', this.appLang), color: '#0A59F7' }
         ]
       });
-      if (res.index === 0) {
-        this.switchTab(0);
-        const prevSeq: number = AppStorage.get<number>('openNewDocSeq') ?? 0;
-        AppStorage.setOrCreate('openNewDocSeq', prevSeq + 1);
-        return;
-      }
-      if (res.index === 3) {
+      if (res.index === 2) {
         this.switchTab(0);
         const prevSeq: number = AppStorage.get<number>('openWebClipSeq') ?? 0;
         AppStorage.setOrCreate('openWebClipSeq', prevSeq + 1);
         return;
       }
       const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
-      if (res.index === 1) {
+      if (res.index === 0) {
         const added: Array<DocItem> = await ImportService.importSupportedFiles(hostCtx);
         if (added.length > 0) {
           showToastMsg(uiCtx, Lf('已导入 {0} 份文档', [String(added.length)], this.appLang));
         }
-      } else if (res.index === 2) {
+      } else if (res.index === 1) {
         const added: Array<DocItem> = await ImportService.importZipPackage(hostCtx);
         if (added.length > 0) {
           showToastMsg(uiCtx, Lf('已解压导入 {0} 份文档', [String(added.length)], this.appLang));
@@ -209,6 +202,17 @@ struct Index {
   private getTabMenuItems(): Array<HdsNavigationMenuItemOptions> {
     if (this.currentTab === 0) {
       return [
+        {
+          content: {
+            icon: $r('sys.symbol.square_and_pencil'),
+            label: L('新建 .md', this.appLang),
+            action: () => {
+              this.switchTab(0);
+              const prevSeq: number = AppStorage.get<number>('openNewDocSeq') ?? 0;
+              AppStorage.setOrCreate('openNewDocSeq', prevSeq + 1);
+            }
+          }
+        },
         {
           content: {
             icon: $r('sys.symbol.plus'),

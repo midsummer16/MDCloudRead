@@ -1234,6 +1234,27 @@ export class StorageService {
     return folder;
   }
 
+  renameFolder(folderId: string, rawName: string): boolean {
+    if (!this.prefs) {
+      return false;
+    }
+    const clean: string = rawName.trim().slice(0, 24);
+    if (clean.length === 0) {
+      return false;
+    }
+    const list: Array<ShelfFolder> = this.getFolders();
+    const idx: number = list.findIndex((f: ShelfFolder) => f.id === folderId);
+    if (idx < 0) {
+      return false;
+    }
+    list[idx].name = clean;
+    this.prefs.putSync(KEY_FOLDERS, JSON.stringify(list));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+    this.bumpDataRevision();
+    return true;
+  }
+
   deleteFolder(folderId: string): void {
     if (!this.prefs) {
       return;

@@ -1,11 +1,9 @@
-import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, RepoNavParam, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
 import { classifyClipboardText, ClipboardIntent } from '../services/ClipboardUtil';
 import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
-import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { WebClipperService } from '../services/WebClipperService';
 import { formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
@@ -42,7 +40,6 @@ export struct BookshelfTab {
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('openNewDocSeq') @Watch('onExternalNewDocTrigger') openNewDocSeq: number = 0;
   @StorageProp('openWebClipSeq') @Watch('onExternalClipTrigger') openWebClipSeq: number = 0;
-  @StorageProp('hasClipboardData') hasClipboardData: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
 
   @State docs: Array<DocItem> = [];
@@ -51,15 +48,16 @@ export struct BookshelfTab {
   @State filterKind: FilterKind = 'all';
   @State formatFilter: FormatFilterKind = 'all';
   @State showFormatFilterBar: boolean = false;
+  @State showFilterPanel: boolean = false;
   @State folders: Array<ShelfFolder> = [];
   @State allTags: Array<string> = [];
   @State selectedFolderId: string = '';
   @State selectedTag: string = '';
   @State showNewFolderBar: boolean = false;
+  @State editingFolderId: string = '';
   @State newFolderName: string = '';
   @State searchScope: 'title' | 'fulltext' = 'title';
   @State searchKeyword: string = '';
-  @State importing: boolean = false;
   @State showNewDocSheet: boolean = false;
   @State showClipSheet: boolean = false;
   @State clipUrlInput: string = '';
@@ -329,43 +327,88 @@ export struct BookshelfTab {
     }
   }
 
-  async importMarkdown(): Promise<void> {
-    if (this.importing) {
-      return;
+  private activeSecondaryFilterCount(): number {
+    let count: number = 0;
+    if (this.formatFilter !== 'all') {
+      count += 1;
     }
-    this.importing = true;
-    try {
-      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const added: Array<DocItem> = await ImportService.importSupportedFiles(ctx);
-      if (added.length > 0) {
-        showToastMsg(this.getUIContext(), Lf('已导入 {0} 份文档', [String(added.length)], this.appLang));
-      }
-    } catch (err) {
-      const msg: string = err instanceof Error ? err.message : L('导入失败', this.appLang);
-      showToastMsg(this.getUIContext(), msg);
-    } finally {
-      this.importing = false;
+    if (this.selectedFolderId.length > 0) {
+      count += 1;
     }
+    if (this.selectedTag.length > 0) {
+      count += 1;
+    }
+    return count;
   }
 
-  async importZip(): Promise<void> {
-    if (this.importing) {
+  private clearSecondaryFilters(): void {
+    this.formatFilter = 'all';
+    this.selectedFolderId = '';
+    this.selectedTag = '';
+    this.reloadDocs();
+  }
+
+  private formatFilterLabel(kind: FormatFilterKind): string {
+    if (kind === 'md') return 'MD';
+    if (kind === 'svg') return 'SVG';
+    if (kind === 'pdf') return 'PDF';
+    if (kind === 'codetext') return L('代码文本', this.appLang);
+    if (kind === 'tableweb') return L('表格网页', this.appLang);
+    return L('全部格式', this.appLang);
+  }
+
+  private selectedFolderName(): string {
+    const found: ShelfFolder | undefined = this.folders.find((f: ShelfFolder) => f.id === this.selectedFolderId);
+    return found ? found.name : '';
+  }
+
+  private submitFolderInput(): void {
+    const name: string = this.newFolderName.trim();
+    if (name.length === 0) {
       return;
     }
-    this.importing = true;
-    try {
-      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const added: Array<DocItem> = await ImportService.importZipPackage(ctx);
-      if (added.length > 0) {
-        showToastMsg(this.getUIContext(), Lf('已解压并导入 {0} 份文档', [String(added.length)], this.appLang));
-      } else {
-        showToastMsg(this.getUIContext(), L('ZIP 包中未发现支持的文档', this.appLang));
+    if (this.editingFolderId.length > 0) {
+      const ok: boolean = StorageService.getInstance().renameFolder(this.editingFolderId, name);
+      if (ok) {
+        showToastMsg(this.getUIContext(), L('已重命名分组', this.appLang));
       }
-    } catch (err) {
-      const msg: string = err instanceof Error ? err.message : L('ZIP 导入失败', this.appLang);
-      showToastMsg(this.getUIContext(), msg);
-    } finally {
-      this.importing = false;
+    } else {
+      StorageService.getInstance().createFolder(name);
+    }
+    this.editingFolderId = '';
+    this.newFolderName = '';
+    this.showNewFolderBar = false;
+  }
+
+  private async openFolderActionMenu(folder: ShelfFolder): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    try {
+      const res = await uiCtx.getPromptAction().showActionMenu({
+        title: Lf('分组「{0}」', [folder.name], this.appLang),
+        buttons: [
+          { text: L('重命名分组', this.appLang), color: '#0A59F7' },
+          { text: L('删除分组（保留文档）', this.appLang), color: '#E84026' }
+        ]
+      });
+      if (res.index === 0) {
+        this.editingFolderId = folder.id;
+        this.newFolderName = folder.name;
+        this.showNewFolderBar = true;
+        this.showFilterPanel = true;
+      } else if (res.index === 1) {
+        StorageService.getInstance().deleteFolder(folder.id);
+        if (this.selectedFolderId === folder.id) {
+          this.selectedFolderId = '';
+        }
+        if (this.editingFolderId === folder.id) {
+          this.editingFolderId = '';
+          this.newFolderName = '';
+          this.showNewFolderBar = false;
+        }
+        showToastMsg(uiCtx, Lf('已删除分组「{0}」', [folder.name], this.appLang));
+      }
+    } catch {
+      // cancelled action menu
     }
   }
 
@@ -466,68 +509,23 @@ export struct BookshelfTab {
   }
 
   @Builder
-  private actionButtonsRow(compact: boolean) {
-    Row({ space: compact ? 6 : 8 }) {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.plus_square'))
-            .fontSize(15)
-            .fontColor([$r('sys.color.icon_on_primary')])
-          Text(L('新建 .md', this.appLang))
-            .fontSize(compact ? 12 : 13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_on_primary'))
-        }
-        .padding({ left: compact ? 10 : 10, right: compact ? 10 : 10, top: 8, bottom: 8 })
-      }
-      .backgroundColor($r('sys.color.brand'))
-      .borderRadius(16)
-      .layoutWeight(compact ? 0 : 1)
-      .onClick(() => {
-        this.openNewDocSheet();
-      })
-
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.doc_text'))
-            .fontSize(15)
-            .fontColor([$r('sys.color.icon_emphasize')])
-          Text(L('导入文档', this.appLang))
-            .fontSize(compact ? 12 : 13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_emphasize'))
-        }
-        .padding({ left: compact ? 10 : 10, right: compact ? 10 : 10, top: 8, bottom: 8 })
-      }
-      .backgroundColor($r('sys.color.comp_background_list_card'))
-      .borderRadius(16)
-      .layoutWeight(compact ? 0 : 1)
-      .enabled(!this.importing)
-      .onClick(() => {
-        this.importMarkdown();
-      })
-
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.doc_zipper'))
-            .fontSize(15)
-            .fontColor([$r('sys.color.icon_emphasize')])
-          Text(L('导入 .zip', this.appLang))
-            .fontSize(compact ? 12 : 13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_emphasize'))
-        }
-        .padding({ left: compact ? 10 : 10, right: compact ? 10 : 10, top: 8, bottom: 8 })
-      }
-      .backgroundColor($r('sys.color.comp_background_list_card'))
-      .borderRadius(16)
-      .layoutWeight(compact ? 0 : 1)
-      .enabled(!this.importing)
-      .onClick(() => {
-        this.importZip();
-      })
+  private activeFilterPill(label: string, onRemove: () => void) {
+    Row({ space: 4 }) {
+      Text(label)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('sys.color.font_emphasize'))
+      SymbolGlyph($r('sys.symbol.xmark'))
+        .fontSize(10)
+        .fontColor([$r('sys.color.icon_emphasize')])
     }
-    .width(compact ? 'auto' : '100%')
+    .padding({ left: 9, right: 7, top: 4, bottom: 4 })
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .border({ width: 1, color: $r('sys.color.brand') })
+    .borderRadius(12)
+    .onClick(() => {
+      onRemove();
+    })
   }
 
   @Builder
@@ -676,7 +674,11 @@ export struct BookshelfTab {
 
   private async openAssignFolderMenu(doc: DocItem): Promise<void> {
     if (this.folders.length === 0) {
+      this.showFilterPanel = true;
+      this.editingFolderId = '';
+      this.newFolderName = '';
       this.showNewFolderBar = true;
+      this.scroller.scrollEdge(Edge.Top);
       showToastMsg(this.getUIContext(), L('请先创建一个自定义分组', this.appLang));
       return;
     }
@@ -783,29 +785,29 @@ export struct BookshelfTab {
     Column() {
       List({ scroller: this.scroller, space: 10 }) {
       ListItem() {
-        Column({ space: this.isLandscape ? 10 : 12 }) {
-          if (this.isLandscape) {
-            Row({ space: 10 }) {
-              Search({ value: this.searchKeyword, placeholder: L('搜索标题，或切换全文检索...', this.appLang) })
-                .height(38)
-                .layoutWeight(1)
-                .backgroundColor($r('sys.color.comp_background_tertiary'))
-                .onChange((val: string) => {
-                  this.searchKeyword = val;
-                  this.reloadDocs();
-                })
-              this.actionButtonsRow(true)
-            }
-            .width('100%')
-          } else {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
             Search({ value: this.searchKeyword, placeholder: L('搜索标题，或切换全文检索...', this.appLang) })
               .height(40)
+              .layoutWeight(1)
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onChange((val: string) => {
                 this.searchKeyword = val;
                 this.reloadDocs();
               })
+
+            // Keep PasteButton icon/size/colors static to satisfy security component verification.
+            PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Circle })
+              .width(40)
+              .height(40)
+              .iconSize(18)
+              .iconColor($r('sys.color.icon_on_primary'))
+              .backgroundColor($r('sys.color.brand'))
+              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+                this.handleSmartPaste(result);
+              })
           }
+          .width('100%')
 
           if (this.searchKeyword.trim().length > 0) {
             Row({ space: 8 }) {
@@ -821,30 +823,88 @@ export struct BookshelfTab {
             .width('100%')
           }
 
-          Scroll() {
-            Row({ space: 8 }) {
-              this.filterChip(L('全部', this.appLang), 'all')
-              this.filterChip(L('本地', this.appLang), 'local')
-              this.filterChip(L('云端', this.appLang), 'cloud')
-              this.filterChip(L('最近', this.appLang), 'recent')
-              this.filterChip(L('收藏', this.appLang), 'favorite')
+          Row({ space: 8 }) {
+            Scroll() {
+              Row({ space: 8 }) {
+                this.filterChip(L('全部', this.appLang), 'all')
+                this.filterChip(L('本地', this.appLang), 'local')
+                this.filterChip(L('云端', this.appLang), 'cloud')
+                this.filterChip(L('最近', this.appLang), 'recent')
+                this.filterChip(L('收藏', this.appLang), 'favorite')
+              }
             }
+            .layoutWeight(1)
+            .align(Alignment.Start)
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+                .fontSize(14)
+                .fontColor([
+                  (this.showFilterPanel || this.activeSecondaryFilterCount() > 0)
+                    ? $r('sys.color.icon_on_primary')
+                    : $r('sys.color.icon_secondary')
+                ])
+              Text(this.activeSecondaryFilterCount() > 0
+                ? `${L('筛选', this.appLang)} · ${this.activeSecondaryFilterCount()}`
+                : L('筛选', this.appLang))
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(
+                  (this.showFilterPanel || this.activeSecondaryFilterCount() > 0)
+                    ? $r('sys.color.font_on_primary')
+                    : $r('sys.color.font_secondary')
+                )
+            }
+            .padding({ left: 11, right: 11, top: 7, bottom: 7 })
+            .backgroundColor(
+              (this.showFilterPanel || this.activeSecondaryFilterCount() > 0)
+                ? $r('sys.color.brand')
+                : $r('sys.color.comp_background_list_card')
+            )
+            .borderRadius(16)
+            .onClick(() => {
+              this.showFilterPanel = !this.showFilterPanel;
+              if (!this.showFilterPanel) {
+                this.showNewFolderBar = false;
+                this.editingFolderId = '';
+              }
+            })
           }
-          .align(Alignment.Start)
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .width('100%')
 
-          if (this.showFormatFilterBar) {
+          if (!this.showFilterPanel && this.activeSecondaryFilterCount() > 0) {
             Scroll() {
               Row({ space: 6 }) {
-                this.formatFilterChip(L('全部格式', this.appLang), 'all')
-                this.formatFilterChip('MD', 'md')
-                this.formatFilterChip('SVG', 'svg')
-                this.formatFilterChip('PDF', 'pdf')
-                this.formatFilterChip(L('代码文本', this.appLang), 'codetext')
-                this.formatFilterChip(L('表格网页', this.appLang), 'tableweb')
+                if (this.formatFilter !== 'all') {
+                  this.activeFilterPill(this.formatFilterLabel(this.formatFilter), () => {
+                    this.formatFilter = 'all';
+                    this.reloadDocs();
+                  })
+                }
+                if (this.selectedFolderId.length > 0 && this.selectedFolderName().length > 0) {
+                  this.activeFilterPill(`📁 ${this.selectedFolderName()}`, () => {
+                    this.selectedFolderId = '';
+                    this.reloadDocs();
+                  })
+                }
+                if (this.selectedTag.length > 0) {
+                  this.activeFilterPill(`#${this.selectedTag}`, () => {
+                    this.selectedTag = '';
+                    this.reloadDocs();
+                  })
+                }
+                if (this.activeSecondaryFilterCount() >= 2) {
+                  Text(L('重置', this.appLang))
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_tertiary'))
+                    .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+                    .onClick(() => {
+                      this.clearSecondaryFilters();
+                    })
+                }
               }
             }
             .align(Alignment.Start)
@@ -854,111 +914,212 @@ export struct BookshelfTab {
             .width('100%')
           }
 
-          Scroll() {
-            Row({ space: 6 }) {
-              Text(L('+ 分组', this.appLang))
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('sys.color.brand'))
-                .backgroundColor($r('sys.color.comp_background_list_card'))
-                .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-                .borderRadius(11)
+          if (this.showFilterPanel) {
+            Column({ space: 10 }) {
+              Row({ space: 8 }) {
+                Text(L('筛选', this.appLang))
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_primary'))
+                Blank()
+                if (this.activeSecondaryFilterCount() > 0) {
+                  Text(L('重置', this.appLang))
+                    .fontSize(12)
+                    .fontColor($r('sys.color.brand'))
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .onClick(() => {
+                      this.clearSecondaryFilters();
+                    })
+                }
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.xmark'))
+                    .fontSize(13)
+                    .fontColor([$r('sys.color.icon_secondary')])
+                }
+                .width(24)
+                .height(24)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
                 .onClick(() => {
-                  this.showNewFolderBar = !this.showNewFolderBar;
+                  this.showFilterPanel = false;
+                  this.showNewFolderBar = false;
+                  this.editingFolderId = '';
                 })
+              }
+              .width('100%')
 
-              ForEach(this.folders, (f: ShelfFolder) => {
-                Text(`📁 ${f.name}`)
-                  .fontSize(11)
-                  .fontWeight(this.selectedFolderId === f.id ? FontWeight.Medium : FontWeight.Normal)
-                  .fontColor(this.selectedFolderId === f.id ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-                  .backgroundColor(this.selectedFolderId === f.id ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
-                  .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-                  .borderRadius(11)
-                  .onClick(() => {
-                    this.selectedTag = '';
-                    this.selectedFolderId = this.selectedFolderId === f.id ? '' : f.id;
-                    this.reloadDocs();
-                  })
-              }, (f: ShelfFolder) => f.id)
-
-              ForEach(this.allTags, (tag: string) => {
-                Text(`#${tag}`)
-                  .fontSize(11)
-                  .fontWeight(this.selectedTag === tag ? FontWeight.Medium : FontWeight.Normal)
-                  .fontColor(this.selectedTag === tag ? $r('sys.color.font_on_primary') : $r('sys.color.font_emphasize'))
-                  .backgroundColor(this.selectedTag === tag ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
-                  .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-                  .borderRadius(11)
-                  .onClick(() => {
-                    this.selectedFolderId = '';
-                    this.selectedTag = this.selectedTag === tag ? '' : tag;
-                    this.reloadDocs();
-                  })
-              }, (tag: string) => tag)
-            }
-          }
-          .align(Alignment.Start)
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
-          .width('100%')
-
-          if (this.showNewFolderBar) {
-            Row({ space: 8 }) {
-              TextInput({ placeholder: L('输入新分组名称...', this.appLang), text: this.newFolderName })
-                .layoutWeight(1)
-                .height(34)
-                .backgroundColor($r('sys.color.comp_background_list_card'))
-                .borderRadius(10)
-                .onChange((val: string) => {
-                  this.newFolderName = val;
-                })
-              Button(L('创建', this.appLang))
-                .height(34)
-                .fontSize(12)
-                .backgroundColor($r('sys.color.brand'))
-                .fontColor($r('sys.color.font_on_primary'))
-                .onClick(() => {
-                  if (this.newFolderName.trim().length > 0) {
-                    StorageService.getInstance().createFolder(this.newFolderName);
-                    this.newFolderName = '';
-                    this.showNewFolderBar = false;
+              if (this.showFormatFilterBar) {
+                Column({ space: 6 }) {
+                  Text(L('格式', this.appLang))
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_tertiary'))
+                  Scroll() {
+                    Row({ space: 6 }) {
+                      this.formatFilterChip(L('全部格式', this.appLang), 'all')
+                      this.formatFilterChip('MD', 'md')
+                      this.formatFilterChip('SVG', 'svg')
+                      this.formatFilterChip('PDF', 'pdf')
+                      this.formatFilterChip(L('代码文本', this.appLang), 'codetext')
+                      this.formatFilterChip(L('表格网页', this.appLang), 'tableweb')
+                    }
                   }
-                })
+                  .align(Alignment.Start)
+                  .scrollable(ScrollDirection.Horizontal)
+                  .scrollBar(BarState.Off)
+                  .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+                  .width('100%')
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              }
+
+              Column({ space: 6 }) {
+                Row() {
+                  Text(L('分组', this.appLang))
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_tertiary'))
+                  Blank()
+                  if (this.folders.length > 0) {
+                    Text(L('长按管理', this.appLang))
+                      .fontSize(11)
+                      .fontColor($r('sys.color.font_tertiary'))
+                  }
+                }
+                .width('100%')
+
+                Scroll() {
+                  Row({ space: 6 }) {
+                    Text(L('+ 分组', this.appLang))
+                      .fontSize(11)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('sys.color.brand'))
+                      .backgroundColor($r('sys.color.comp_background_tertiary'))
+                      .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+                      .borderRadius(11)
+                      .onClick(() => {
+                        if (this.showNewFolderBar && this.editingFolderId.length === 0) {
+                          this.showNewFolderBar = false;
+                        } else {
+                          this.editingFolderId = '';
+                          this.newFolderName = '';
+                          this.showNewFolderBar = true;
+                        }
+                      })
+
+                    ForEach(this.folders, (f: ShelfFolder) => {
+                      Row() {
+                        Text(`📁 ${f.name}`)
+                          .fontSize(11)
+                          .fontWeight(this.selectedFolderId === f.id ? FontWeight.Medium : FontWeight.Normal)
+                          .fontColor(this.selectedFolderId === f.id ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+                      }
+                      .backgroundColor(this.selectedFolderId === f.id ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                      .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+                      .borderRadius(11)
+                      .gesture(
+                        GestureGroup(GestureMode.Exclusive,
+                          LongPressGesture({ repeat: false, duration: 400 })
+                            .onAction(() => {
+                              this.openFolderActionMenu(f);
+                            }),
+                          TapGesture({ count: 1 })
+                            .onAction(() => {
+                              this.selectedTag = '';
+                              this.selectedFolderId = this.selectedFolderId === f.id ? '' : f.id;
+                              this.reloadDocs();
+                            })
+                        )
+                      )
+                    }, (f: ShelfFolder) => `${f.id}_${f.name}`)
+                  }
+                }
+                .align(Alignment.Start)
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+                .width('100%')
+
+                if (this.showNewFolderBar) {
+                  Row({ space: 6 }) {
+                    TextInput({
+                      placeholder: L(this.editingFolderId.length > 0 ? '输入新的分组名称...' : '输入新分组名称...', this.appLang),
+                      text: this.newFolderName
+                    })
+                      .layoutWeight(1)
+                      .height(34)
+                      .backgroundColor($r('sys.color.comp_background_tertiary'))
+                      .borderRadius(10)
+                      .onChange((val: string) => {
+                        this.newFolderName = val;
+                      })
+                      .onSubmit(() => {
+                        this.submitFolderInput();
+                      })
+                    Button(L(this.editingFolderId.length > 0 ? '保存' : '创建', this.appLang))
+                      .height(34)
+                      .fontSize(12)
+                      .backgroundColor($r('sys.color.brand'))
+                      .fontColor($r('sys.color.font_on_primary'))
+                      .onClick(() => {
+                        this.submitFolderInput();
+                      })
+                    Button({ type: ButtonType.Circle }) {
+                      SymbolGlyph($r('sys.symbol.xmark'))
+                        .fontSize(13)
+                        .fontColor([$r('sys.color.icon_secondary')])
+                    }
+                    .width(30)
+                    .height(30)
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .onClick(() => {
+                      this.showNewFolderBar = false;
+                      this.editingFolderId = '';
+                      this.newFolderName = '';
+                    })
+                  }
+                  .width('100%')
+                }
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+
+              if (this.allTags.length > 0) {
+                Column({ space: 6 }) {
+                  Text(L('标签', this.appLang))
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_tertiary'))
+                  Scroll() {
+                    Row({ space: 6 }) {
+                      ForEach(this.allTags, (tag: string) => {
+                        Text(`#${tag}`)
+                          .fontSize(11)
+                          .fontWeight(this.selectedTag === tag ? FontWeight.Medium : FontWeight.Normal)
+                          .fontColor(this.selectedTag === tag ? $r('sys.color.font_on_primary') : $r('sys.color.font_emphasize'))
+                          .backgroundColor(this.selectedTag === tag ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                          .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+                          .borderRadius(11)
+                          .onClick(() => {
+                            this.selectedFolderId = '';
+                            this.selectedTag = this.selectedTag === tag ? '' : tag;
+                            this.reloadDocs();
+                          })
+                      }, (tag: string) => tag)
+                    }
+                  }
+                  .align(Alignment.Start)
+                  .scrollable(ScrollDirection.Horizontal)
+                  .scrollBar(BarState.Off)
+                  .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+                  .width('100%')
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              }
             }
             .width('100%')
+            .padding(12)
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(16)
           }
-
-          if (!this.isLandscape) {
-            this.actionButtonsRow(false)
-          }
-
-          Row({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.text_clipboard'))
-              .fontSize(15)
-              .fontColor([this.hasClipboardData ? $r('sys.color.brand') : $r('sys.color.icon_secondary')])
-            Text(L(this.hasClipboardData ? '检测到剪贴板内容 · 智能识别链接或笔记' : '智能粘贴 · 识别网页剪藏 / Git 仓库 / 笔记', this.appLang))
-              .fontSize(12)
-              .fontColor($r('sys.color.font_secondary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
-              .height(30)
-              .fontSize(12)
-              .iconSize(14)
-              .fontColor($r('sys.color.font_on_primary'))
-              .iconColor($r('sys.color.icon_on_primary'))
-              .backgroundColor($r('sys.color.brand'))
-              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
-                this.handleSmartPaste(result);
-              })
-          }
-          .width('100%')
-          .padding({ left: 12, right: 8, top: 6, bottom: 6 })
-          .backgroundColor($r('sys.color.comp_background_list_card'))
-          .borderRadius(16)
         }
         .width('100%')
         .constraintSize({ maxWidth: 760 })
@@ -1064,7 +1225,7 @@ export struct BookshelfTab {
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(L('点击上方按钮导入 .md / .svg / .pdf / 代码 / CSV / HTML 或 .zip 包，或前往「云同步」拉取仓库', this.appLang))
+            Text(L('点击右上角按钮新建或导入文档，或前往「云同步」拉取仓库', this.appLang))
               .fontSize(13)
               .fontColor($r('sys.color.font_tertiary'))
               .textAlign(TextAlign.Center)
