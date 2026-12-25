@@ -2,7 +2,7 @@ import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want 
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { window } from '@kit.ArkUI';
+import { window, ThemeControl } from '@kit.ArkUI';
 import { DocItem, ReaderSettings } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { applyAppLanguage, initI18n } from '../services/I18n';
@@ -10,7 +10,7 @@ import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { WidgetRefreshService } from '../services/WidgetRefreshService';
-import { applyAppColorMode, applyPreferredOrientation, registerMainWindow, syncSystemBarAppearance } from '../views/ThemeHelper';
+import { applyAppColorMode, applyAppAccentColor, applyPreferredOrientation, buildCustomTheme, registerMainWindow, syncSystemBarAppearance } from '../views/ThemeHelper';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadAbility';
@@ -33,6 +33,7 @@ export default class EntryAbility extends UIAbility {
     const settings: ReaderSettings = storage.getSettings();
     initI18n(this.context, settings.languageMode, this.context.config?.language);
     applyAppColorMode(this.context, settings.themeMode);
+    applyAppAccentColor(settings.accentColor);
     AppStorage.setOrCreate('isAppLocked', settings.appLockEnabled ?? false);
     AppStorage.setOrCreate('isAppLockPrompting', false);
     this.refreshClipboardFlag();
@@ -226,6 +227,7 @@ export default class EntryAbility extends UIAbility {
         this.updateWindowMetrics(this.mainWindow);
       }
       const curSettings: ReaderSettings = StorageService.getInstance().getSettings();
+      ThemeControl.setDefaultTheme(buildCustomTheme(curSettings.accentColor));
       if (curSettings.languageMode && curSettings.languageMode !== 'system') {
         applyAppLanguage(this.context, curSettings.languageMode, true);
       }
@@ -238,6 +240,7 @@ export default class EntryAbility extends UIAbility {
     if (settings.themeMode === 'system' && newConfig.colorMode !== undefined) {
       const isDark: boolean = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
       AppStorage.setOrCreate('isDarkMode', isDark);
+      applyAppAccentColor(settings.accentColor, isDark);
       syncSystemBarAppearance(isDark);
     }
     if ((settings.languageMode ?? 'system') === 'system' && newConfig.language) {

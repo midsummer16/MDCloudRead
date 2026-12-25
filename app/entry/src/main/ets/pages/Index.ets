@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { CustomTheme } from '@kit.ArkUI';
 import {
   BlurStrategy,
   hdsMaterial,
@@ -9,7 +10,7 @@ import {
   HdsTabsController,
   ScrollEffectType
 } from '@kit.UIDesignKit';
-import { DocItem, ReaderNavParam, RepoConfig, ResolvedLanguage, WebDavConfig } from '../models/Models';
+import { AppAccentColor, DocItem, ReaderNavParam, RepoConfig, ResolvedLanguage, WebDavConfig } from '../models/Models';
 import { AppLockService } from '../services/AppLockService';
 import { resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
@@ -24,7 +25,7 @@ import { ReaderPage } from '../views/ReaderPage';
 import { RepoDetailPage } from '../views/RepoDetailPage';
 import { RepoFormSheet } from '../views/RepoFormSheet';
 import { SettingsTab } from '../views/SettingsTab';
-import { showToastMsg } from '../views/ThemeHelper';
+import { buildCustomTheme, showToastMsg } from '../views/ThemeHelper';
 import { WebDavFormSheet } from '../views/WebDavFormSheet';
 
 @Entry
@@ -43,6 +44,9 @@ struct Index {
   @StorageProp('openAddRepoSeq') @Watch('onExternalAddRepoTrigger') openAddRepoSeq: number = 0;
   @StorageProp('isAppLocked') @Watch('onLockChanged') isAppLocked: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
+  @StorageProp('appAccentId') @Watch('onAccentChanged') appAccentId: AppAccentColor = 'blue';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
   private lastHandledAddRepoSeq: number = 0;
 
   @State currentTab: number = 0;
@@ -51,8 +55,10 @@ struct Index {
   @State showAddWebDavSheet: boolean = false;
   @State prefillRepoUrl: string = '';
   @State unlocking: boolean = false;
+  @State appCustomTheme: CustomTheme = buildCustomTheme('blue');
 
   aboutToAppear(): void {
+    this.appCustomTheme = buildCustomTheme(this.appAccentId);
     this.lastHandledAddRepoSeq = this.openAddRepoSeq;
     this.syncBadges();
     this.tabsController.bindScroller(0, this.bookshelfScroller);
@@ -66,6 +72,10 @@ struct Index {
         this.triggerUnlock();
       }, 180);
     }
+  }
+
+  onAccentChanged(): void {
+    this.appCustomTheme = buildCustomTheme(this.appAccentId);
   }
 
   onLockChanged(): void {
@@ -169,9 +179,9 @@ struct Index {
       const res = await uiCtx.getPromptAction().showActionMenu({
         title: L('导入或剪藏文档', this.appLang),
         buttons: [
-          { text: L('导入文档 (.md/.svg/.pdf/.txt/.csv/.html/代码)', this.appLang), color: '#0A59F7' },
-          { text: L('导入 .zip 整包（含多格式与配图）', this.appLang), color: '#0A59F7' },
-          { text: L('网页 URL 剪藏为离线 .md', this.appLang), color: '#0A59F7' }
+          { text: L('导入文档 (.md/.svg/.pdf/.txt/.csv/.html/代码)', this.appLang), color: this.appAccentText },
+          { text: L('导入 .zip 整包（含多格式与配图）', this.appLang), color: this.appAccentText },
+          { text: L('网页 URL 剪藏为离线 .md', this.appLang), color: this.appAccentText }
         ]
       });
       if (res.index === 2) {
@@ -249,8 +259,8 @@ struct Index {
                 const res = await uiCtx.getPromptAction().showActionMenu({
                   title: L('添加云端同步源', this.appLang),
                   buttons: [
-                    { text: L('Git 仓库 (GitHub/Gitee/GitLab/Gitea)', this.appLang), color: '#0A59F7' },
-                    { text: L('WebDAV 网盘 (坚果云/Alist/NAS)', this.appLang), color: '#0A59F7' }
+                    { text: L('Git 仓库 (GitHub/Gitee/GitLab/Gitea)', this.appLang), color: this.appAccentText },
+                    { text: L('WebDAV 网盘 (坚果云/Alist/NAS)', this.appLang), color: this.appAccentText }
                   ]
                 });
                 if (res.index === 0) {
@@ -283,23 +293,23 @@ struct Index {
   }
 
   @Builder
-  private tabItemBuilder(index: number, title: string, iconRes: Resource, activeIconRes: Resource, badgeCount: number) {
+  private tabItemBuilder(index: number, titleKey: string, iconRes: Resource, activeIconRes: Resource, hasUnreadBadge: boolean) {
     Column({ space: 3 }) {
-      if (badgeCount > 0) {
-        Badge({ count: badgeCount, style: { badgeSize: 16, badgeColor: $r('sys.color.warning') } }) {
+      if (hasUnreadBadge && this.unreadRepoCount > 0) {
+        Badge({ count: this.unreadRepoCount, style: { badgeSize: 16, badgeColor: $r('sys.color.warning') } }) {
           SymbolGlyph(this.currentTab === index ? activeIconRes : iconRes)
             .fontSize(22)
-            .fontColor([this.currentTab === index ? $r('sys.color.icon_emphasize') : $r('sys.color.icon_secondary')])
+            .fontColor([this.currentTab === index ? this.appAccentText : $r('sys.color.icon_secondary')])
         }
       } else {
         SymbolGlyph(this.currentTab === index ? activeIconRes : iconRes)
           .fontSize(22)
-          .fontColor([this.currentTab === index ? $r('sys.color.icon_emphasize') : $r('sys.color.icon_secondary')])
+          .fontColor([this.currentTab === index ? this.appAccentText : $r('sys.color.icon_secondary')])
       }
-      Text(title)
+      Text(L(titleKey, this.appLang))
         .fontSize(10)
         .fontWeight(this.currentTab === index ? FontWeight.Medium : FontWeight.Normal)
-        .fontColor(this.currentTab === index ? $r('sys.color.font_emphasize') : $r('sys.color.font_secondary'))
+        .fontColor(this.currentTab === index ? this.appAccentText : $r('sys.color.font_secondary'))
     }
     .width('100%')
     .height('100%')
@@ -342,6 +352,7 @@ struct Index {
   }
 
   build() {
+    WithTheme({ theme: this.appCustomTheme }) {
     Stack() {
     HdsNavigation(this.navPathStack) {
       Stack() {
@@ -349,17 +360,17 @@ struct Index {
         TabContent() {
           BookshelfTab({ navPathStack: this.navPathStack, scroller: this.bookshelfScroller })
         }
-        .tabBar(this.tabItemBuilder(0, L('书架', this.appLang), $r('sys.symbol.book_pages'), $r('sys.symbol.book_pages_fill'), 0))
+        .tabBar(this.tabItemBuilder(0, '书架', $r('sys.symbol.book_pages'), $r('sys.symbol.book_pages_fill'), false))
 
         TabContent() {
           GitHubTab({ navPathStack: this.navPathStack, scroller: this.githubScroller })
         }
-        .tabBar(this.tabItemBuilder(1, L('云同步', this.appLang), $r('sys.symbol.cloud'), $r('sys.symbol.cloud_fill'), this.unreadRepoCount))
+        .tabBar(this.tabItemBuilder(1, '云同步', $r('sys.symbol.cloud'), $r('sys.symbol.cloud_fill'), true))
 
         TabContent() {
           SettingsTab({ scroller: this.settingsScroller })
         }
-        .tabBar(this.tabItemBuilder(2, L('设置', this.appLang), $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill'), 0))
+        .tabBar(this.tabItemBuilder(2, '设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill'), false))
       }
       .barOverlap(true)
       .barBackgroundBlurStyle(BlurStyle.COMPONENT_THICK)
@@ -453,7 +464,7 @@ struct Index {
       Column({ space: 18 }) {
         SymbolGlyph($r('sys.symbol.lock_fill'))
           .fontSize(48)
-          .fontColor([$r('sys.color.brand')])
+          .fontColor([this.appAccent])
         Text(L('MD云阅读已锁定', this.appLang))
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
@@ -464,7 +475,7 @@ struct Index {
         Button(this.unlocking ? L('正在验证...', this.appLang) : L('点击验证解锁', this.appLang))
           .height(42)
           .padding({ left: 28, right: 28 })
-          .backgroundColor($r('sys.color.brand'))
+          .backgroundColor(this.appAccent)
           .fontColor($r('sys.color.font_on_primary'))
           .enabled(!this.unlocking)
           .onClick(() => {
@@ -482,5 +493,6 @@ struct Index {
     .width('100%')
     .height('100%')
     .direction(this.appLang === 'ar' ? Direction.Rtl : Direction.Ltr)
+    }
   }
 }

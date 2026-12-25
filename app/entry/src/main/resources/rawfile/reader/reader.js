@@ -154,6 +154,9 @@
         darkLink.disabled = !isDarkVariant;
       }
     }
+    if (style.accentColor) {
+      root.style.setProperty('--cr-accent', String(style.accentColor));
+    }
     if (style.customFontUrl !== undefined) {
       var fontStyleEl = document.getElementById('cr-custom-font-style');
       if (!fontStyleEl) {

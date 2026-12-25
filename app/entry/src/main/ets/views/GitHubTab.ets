@@ -20,6 +20,8 @@ export struct GitHubTab {
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
 
   @State repos: Array<RepoConfig> = [];
   @State webdavs: Array<WebDavConfig> = [];
@@ -177,7 +179,7 @@ export struct GitHubTab {
                 }
                 .padding({ left: 12, right: 12, top: 9, bottom: 9 })
               }
-              .backgroundColor($r('sys.color.brand'))
+              .backgroundColor(this.appAccent)
               .borderRadius(16)
               .layoutWeight(1)
               .onClick(() => {
@@ -188,11 +190,11 @@ export struct GitHubTab {
                 Row({ space: 5 }) {
                   SymbolGlyph($r('sys.symbol.externaldrive_fill'))
                     .fontSize(15)
-                    .fontColor([$r('sys.color.icon_emphasize')])
+                    .fontColor([this.appAccentText])
                   Text('WebDAV')
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.font_emphasize'))
+                    .fontColor(this.appAccentText)
                 }
                 .padding({ left: 12, right: 12, top: 9, bottom: 9 })
               }
@@ -208,11 +210,11 @@ export struct GitHubTab {
                   Row({ space: 5 }) {
                     SymbolGlyph($r('sys.symbol.arrow_clockwise'))
                       .fontSize(15)
-                      .fontColor([$r('sys.color.icon_emphasize')])
+                      .fontColor([this.appAccentText])
                     Text(L('全同步', this.appLang))
                       .fontSize(13)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor($r('sys.color.font_emphasize'))
+                      .fontColor(this.appAccentText)
                   }
                   .padding({ left: 12, right: 12, top: 9, bottom: 9 })
                 }
@@ -273,7 +275,7 @@ export struct GitHubTab {
                       Stack() {
                         SymbolGlyph($r('sys.symbol.externaldrive_fill'))
                           .fontSize(22)
-                          .fontColor([$r('sys.color.icon_emphasize')])
+                          .fontColor([this.appAccentText])
                       }
                       .width(42)
                       .height(42)
@@ -303,7 +305,7 @@ export struct GitHubTab {
                         Text('WebDAV')
                           .fontSize(10)
                           .fontWeight(FontWeight.Medium)
-                          .fontColor($r('sys.color.brand'))
+                          .fontColor(this.appAccentText)
                           .backgroundColor($r('sys.color.comp_background_tertiary'))
                           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                           .borderRadius(5)
@@ -319,7 +321,7 @@ export struct GitHubTab {
                         Text(Lf('{0} 份文档', [String(cfg.docCount)], this.appLang))
                           .fontSize(12)
                           .fontColor($r('sys.color.font_tertiary'))
-                        Text(formatRelativeTime(cfg.lastSyncAt))
+                        Text(formatRelativeTime(cfg.lastSyncAt, this.appLang))
                           .fontSize(12)
                           .fontColor($r('sys.color.font_tertiary'))
                         if (cfg.autoSync) {
@@ -338,11 +340,11 @@ export struct GitHubTab {
                           LoadingProgress()
                             .width(18)
                             .height(18)
-                            .color($r('sys.color.icon_emphasize'))
+                            .color(this.appAccent)
                         } else {
                           SymbolGlyph($r('sys.symbol.arrow_clockwise'))
                             .fontSize(18)
-                            .fontColor([$r('sys.color.icon_emphasize')])
+                            .fontColor([this.appAccentText])
                         }
                       }
                       .width(34)
@@ -410,7 +412,7 @@ export struct GitHubTab {
                       Stack() {
                         SymbolGlyph(repo.hasUnreadUpdate ? $r('sys.symbol.cloud_fill') : $r('sys.symbol.cloud'))
                           .fontSize(22)
-                          .fontColor([$r('sys.color.icon_emphasize')])
+                          .fontColor([this.appAccentText])
                       }
                       .width(42)
                       .height(42)
@@ -440,7 +442,7 @@ export struct GitHubTab {
                         Text(GitHubSyncService.getProviderLabel(repo.provider))
                           .fontSize(10)
                           .fontWeight(FontWeight.Medium)
-                          .fontColor($r('sys.color.brand'))
+                          .fontColor(this.appAccentText)
                           .backgroundColor($r('sys.color.comp_background_tertiary'))
                           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                           .borderRadius(5)
@@ -448,7 +450,7 @@ export struct GitHubTab {
                         if (repo.isPrivate) {
                           Text(L('私有', this.appLang))
                             .fontSize(10)
-                            .fontColor($r('sys.color.font_emphasize'))
+                            .fontColor(this.appAccentText)
                             .backgroundColor($r('sys.color.comp_background_tertiary'))
                             .padding({ left: 5, right: 5, top: 2, bottom: 2 })
                             .borderRadius(5)
@@ -465,7 +467,7 @@ export struct GitHubTab {
                         Text(Lf('{0} 份文档', [String(repo.docCount)], this.appLang))
                           .fontSize(12)
                           .fontColor($r('sys.color.font_tertiary'))
-                        Text(formatRelativeTime(repo.lastSyncAt))
+                        Text(formatRelativeTime(repo.lastSyncAt, this.appLang))
                           .fontSize(12)
                           .fontColor($r('sys.color.font_tertiary'))
                         if (repo.autoSync) {
@@ -484,11 +486,11 @@ export struct GitHubTab {
                           LoadingProgress()
                             .width(18)
                             .height(18)
-                            .color($r('sys.color.icon_emphasize'))
+                            .color(this.appAccent)
                         } else {
                           SymbolGlyph($r('sys.symbol.arrow_clockwise'))
                             .fontSize(18)
-                            .fontColor([$r('sys.color.icon_emphasize')])
+                            .fontColor([this.appAccentText])
                         }
                       }
                       .width(34)

@@ -18,6 +18,7 @@ struct WidgetCard {
   @LocalStorageProp('emptyTitle') emptyTitle: string = '暂无最近文档';
   @LocalStorageProp('emptyDesc') emptyDesc: string = '点击打开书架开始阅读';
   @LocalStorageProp('isRtl') isRtl: boolean = false;
+  @LocalStorageProp('accentColor') accentColor: string = '#0A59F7';
 
   @Builder
   private docRow(docId: string, title: string, meta: string) {
@@ -70,7 +71,7 @@ struct WidgetCard {
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_on_primary'))
-          .backgroundColor($r('sys.color.brand'))
+          .backgroundColor(this.accentColor)
           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
           .borderRadius(10)
           .onClick(() => {

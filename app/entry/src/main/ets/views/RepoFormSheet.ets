@@ -29,6 +29,8 @@ export struct RepoFormSheet {
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
 
   aboutToAppear(): void {
     if (this.editRepo) {
@@ -124,7 +126,7 @@ export struct RepoFormSheet {
       .fontSize(12)
       .fontWeight(this.provider === p ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.provider === p ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.provider === p ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.provider === p ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 12, right: 12, top: 6, bottom: 6 })
       .borderRadius(12)
       .onClick(() => {
@@ -133,12 +135,12 @@ export struct RepoFormSheet {
   }
 
   @Builder
-  private intervalChip(label: string, mins: number) {
-    Text(label)
+  private intervalChip(labelKey: string, mins: number) {
+    Text(L(labelKey, this.appLang))
       .fontSize(13)
       .fontWeight(this.intervalMinutes === mins ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.intervalMinutes === mins ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.intervalMinutes === mins ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.intervalMinutes === mins ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 12, right: 12, top: 6, bottom: 6 })
       .borderRadius(14)
       .onClick(() => {
@@ -147,12 +149,12 @@ export struct RepoFormSheet {
   }
 
   @Builder
-  private indexModeChip(label: string, mode: RepoIndexMode) {
-    Text(label)
+  private indexModeChip(labelKey: string, mode: RepoIndexMode) {
+    Text(L(labelKey, this.appLang))
       .fontSize(12)
       .fontWeight(this.indexMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.indexMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.indexMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.indexMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .borderRadius(12)
       .onClick(() => {
@@ -161,11 +163,11 @@ export struct RepoFormSheet {
   }
 
   @Builder
-  private mirrorPresetChip(label: string, prefix: string) {
-    Text(label)
+  private mirrorPresetChip(labelKey: string, prefix: string) {
+    Text(prefix.length === 0 ? L(labelKey, this.appLang) : labelKey)
       .fontSize(12)
       .fontColor(this.mirrorInput === prefix ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.mirrorInput === prefix ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.mirrorInput === prefix ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
       .borderRadius(12)
       .onClick(() => {
@@ -190,7 +192,7 @@ export struct RepoFormSheet {
           .textAlign(TextAlign.Center)
         Button(L(this.saving ? '保存中' : '保存', this.appLang))
           .buttonStyle(ButtonStyleMode.TEXTUAL)
-          .fontColor($r('sys.color.font_emphasize'))
+          .fontColor(this.appAccentText)
           .enabled(!this.saving)
           .onClick(() => {
             this.handleSave();
@@ -295,6 +297,7 @@ export struct RepoFormSheet {
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
               Toggle({ type: ToggleType.Switch, isOn: this.isPrivate })
+                .selectedColor(this.appAccent)
                 .onChange((val: boolean) => {
                   this.isPrivate = val;
                 })
@@ -323,7 +326,7 @@ export struct RepoFormSheet {
                   this.mirrorInput = val;
                 })
               Row({ space: 8 }) {
-                this.mirrorPresetChip(L('直连 GitHub', this.appLang), '')
+                this.mirrorPresetChip('直连 GitHub', '')
                 this.mirrorPresetChip('ghfast.top', 'https://ghfast.top/')
                 this.mirrorPresetChip('gh-proxy.com', 'https://gh-proxy.com/')
               }
@@ -338,8 +341,8 @@ export struct RepoFormSheet {
               .fontSize(11)
               .fontColor($r('sys.color.font_tertiary'))
             Row({ space: 8 }) {
-              this.indexModeChip(L('文档与图纸', this.appLang), 'docs')
-              this.indexModeChip(L('含源代码与配置', this.appLang), 'all')
+              this.indexModeChip('文档与图纸', 'docs')
+              this.indexModeChip('含源代码与配置', 'all')
             }
             .width('100%')
           }
@@ -363,6 +366,7 @@ export struct RepoFormSheet {
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
               Toggle({ type: ToggleType.Switch, isOn: this.autoSync })
+                .selectedColor(this.appAccent)
                 .onChange((val: boolean) => {
                   this.autoSync = val;
                 })
@@ -374,10 +378,10 @@ export struct RepoFormSheet {
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               Row({ space: 8 }) {
-                this.intervalChip(L('30分钟', this.appLang), 30)
-                this.intervalChip(L('2小时', this.appLang), 120)
-                this.intervalChip(L('6小时', this.appLang), 360)
-                this.intervalChip(L('24小时', this.appLang), 1440)
+                this.intervalChip('30分钟', 30)
+                this.intervalChip('2小时', 120)
+                this.intervalChip('6小时', 360)
+                this.intervalChip('24小时', 1440)
               }
 
               Row() {
@@ -386,6 +390,7 @@ export struct RepoFormSheet {
                   .fontColor($r('sys.color.font_primary'))
                   .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.wifiOnly })
+                  .selectedColor(this.appAccent)
                   .onChange((val: boolean) => {
                     this.wifiOnly = val;
                   })

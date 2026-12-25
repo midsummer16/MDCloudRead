@@ -19,6 +19,8 @@ export struct RepoDetailPage {
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
 
   @State repoId: string = '';
   @State webdavId: string = '';
@@ -134,12 +136,12 @@ export struct RepoDetailPage {
   }
 
   @Builder
-  private modeChip(label: string, mode: 'tree' | 'flat') {
-    Text(label)
+  private modeChip(labelKey: string, mode: 'tree' | 'flat') {
+    Text(L(labelKey, this.appLang))
       .fontSize(13)
       .fontWeight(this.viewMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.viewMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.viewMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.viewMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 14, right: 14, top: 6, bottom: 6 })
       .borderRadius(14)
       .onClick(() => {
@@ -163,7 +165,7 @@ export struct RepoDetailPage {
                     .fontColor($r('sys.color.font_primary'))
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(Lf('共 {0} 份文档 · {1}', [String(this.allDocs.length), formatRelativeTime(this.webdav ? this.webdav.lastSyncAt : (this.repo ? this.repo.lastSyncAt : 0))], this.appLang))
+                  Text(Lf('共 {0} 份文档 · {1}', [String(this.allDocs.length), formatRelativeTime(this.webdav ? this.webdav.lastSyncAt : (this.repo ? this.repo.lastSyncAt : 0), this.appLang)], this.appLang))
                     .fontSize(12)
                     .fontColor($r('sys.color.font_secondary'))
                 }
@@ -173,7 +175,7 @@ export struct RepoDetailPage {
                 Button(L(this.syncing ? '同步中' : '立即同步', this.appLang))
                   .fontSize(12)
                   .height(32)
-                  .backgroundColor($r('sys.color.brand'))
+                  .backgroundColor(this.appAccent)
                   .fontColor($r('sys.color.font_on_primary'))
                   .enabled(!this.syncing)
                   .onClick(() => {
@@ -195,8 +197,8 @@ export struct RepoDetailPage {
 
             if (this.searchKeyword.trim().length === 0) {
               Row({ space: 8 }) {
-                this.modeChip(L('目录浏览', this.appLang), 'tree')
-                this.modeChip(L('全部平铺', this.appLang), 'flat')
+                this.modeChip('目录浏览', 'tree')
+                this.modeChip('全部平铺', 'flat')
                 if (this.viewMode === 'tree' && this.currentDirPath.length > 0) {
                   Blank()
                   Button(L('返回上级', this.appLang))
@@ -205,7 +207,7 @@ export struct RepoDetailPage {
                     .height(28)
                     .borderRadius(14)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .fontColor($r('sys.color.font_emphasize'))
+                    .fontColor(this.appAccentText)
                     .onClick(() => {
                       this.goUpDirectory();
                     })
@@ -247,7 +249,7 @@ export struct RepoDetailPage {
               Row({ space: 12 }) {
                 SymbolGlyph(getFormatSymbol(resolveDocFormat(doc)))
                   .fontSize(20)
-                  .fontColor([$r('sys.color.icon_emphasize')])
+                  .fontColor([this.appAccentText])
                 Column({ space: 3 }) {
                   Row({ space: 6 }) {
                     Text(doc.title)
@@ -260,7 +262,7 @@ export struct RepoDetailPage {
                     Text(getFormatBadgeLabel(resolveDocFormat(doc), doc.fileName))
                       .fontSize(10)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor($r('sys.color.brand'))
+                      .fontColor(this.appAccentText)
                       .backgroundColor($r('sys.color.comp_background_tertiary'))
                       .padding({ left: 5, right: 5, top: 2, bottom: 2 })
                       .borderRadius(5)
@@ -309,7 +311,7 @@ export struct RepoDetailPage {
               Row({ space: 12 }) {
                 SymbolGlyph(node.isDir ? $r('sys.symbol.folder_fill') : (node.doc ? getFormatSymbol(resolveDocFormat(node.doc)) : $r('sys.symbol.doc_text')))
                   .fontSize(22)
-                  .fontColor([node.isDir ? $r('sys.color.brand') : $r('sys.color.icon_emphasize')])
+                  .fontColor([this.appAccentText])
 
                 Column({ space: 3 }) {
                   Row({ space: 6 }) {
@@ -324,7 +326,7 @@ export struct RepoDetailPage {
                       Text(getFormatBadgeLabel(resolveDocFormat(node.doc), node.doc.fileName))
                         .fontSize(10)
                         .fontWeight(FontWeight.Medium)
-                        .fontColor($r('sys.color.brand'))
+                        .fontColor(this.appAccentText)
                         .backgroundColor($r('sys.color.comp_background_tertiary'))
                         .padding({ left: 5, right: 5, top: 2, bottom: 2 })
                         .borderRadius(5)

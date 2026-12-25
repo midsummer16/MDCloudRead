@@ -14,6 +14,42 @@ export type ReaderThemeMode = 'auto' | 'paper' | 'green' | 'oled';
 
 export type OrientationModeSetting = 'sensor' | 'system' | 'portrait';
 
+export type AppAccentColor = 'blue' | 'green' | 'teal' | 'orange' | 'purple' | 'rose';
+
+export interface AccentPreset {
+  id: AppAccentColor;
+  labelKey: string;
+  lightFill: string;
+  darkFill: string;
+  lightText: string;
+  darkText: string;
+}
+
+export const ACCENT_PRESETS: Array<AccentPreset> = [
+  { id: 'blue', labelKey: '鸿蒙蓝', lightFill: '#0A59F7', darkFill: '#256EF0', lightText: '#0A59F7', darkText: '#5291FF' },
+  { id: 'green', labelKey: '翡翠绿', lightFill: '#0A8754', darkFill: '#0E8554', lightText: '#0A8754', darkText: '#34C77B' },
+  { id: 'teal', labelKey: '湖光青', lightFill: '#007C91', darkFill: '#098094', lightText: '#007C91', darkText: '#33B8CC' },
+  { id: 'orange', labelKey: '琥珀橙', lightFill: '#C84E0E', darkFill: '#C64F0E', lightText: '#C84E0E', darkText: '#F5894B' },
+  { id: 'purple', labelKey: '丁香紫', lightFill: '#6747E6', darkFill: '#7254EC', lightText: '#6747E6', darkText: '#9C85FF' },
+  { id: 'rose', labelKey: '绯红玫', lightFill: '#CC245B', darkFill: '#D43166', lightText: '#CC245B', darkText: '#F46B96' }
+];
+
+export function getAccentPreset(id?: AppAccentColor): AccentPreset {
+  if (id) {
+    for (let i = 0; i < ACCENT_PRESETS.length; i++) {
+      if (ACCENT_PRESETS[i].id === id) {
+        return ACCENT_PRESETS[i];
+      }
+    }
+  }
+  return ACCENT_PRESETS[0];
+}
+
+export function getReaderAccentHex(id: AppAccentColor | undefined, isDarkReaderTheme: boolean): string {
+  const preset: AccentPreset = getAccentPreset(id);
+  return isDarkReaderTheme ? preset.darkText : preset.lightFill;
+}
+
 export type AppLanguageMode = 'system' | 'zh-Hans' | 'zh-Hant' | 'en' | 'ja' | 'ko' | 'ar' | 'de' | 'it' | 'fr';
 
 export type ResolvedLanguage = 'zh-Hans' | 'zh-Hant' | 'en' | 'ja' | 'ko' | 'ar' | 'de' | 'it' | 'fr';
@@ -97,6 +133,7 @@ export interface ReaderSettings {
   panguSpacing?: boolean;
   appLockEnabled?: boolean;
   languageMode?: AppLanguageMode;
+  accentColor?: AppAccentColor;
 }
 
 export interface TocItem {
@@ -209,4 +246,5 @@ export interface WidgetCardPayload {
   emptyTitle?: string;
   emptyDesc?: string;
   isRtl?: boolean;
+  accentColor?: string;
 }

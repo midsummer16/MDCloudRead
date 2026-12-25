@@ -8,6 +8,7 @@ import {
   DocBookmark,
   DocItem,
   FullTextSearchHit,
+  getAccentPreset,
   ReaderSettings,
   RepoConfig,
   ShelfFolder,
@@ -182,7 +183,8 @@ export function createDefaultSettings(): ReaderSettings {
     codeAutoCollapse: true,
     panguSpacing: false,
     appLockEnabled: false,
-    languageMode: 'system'
+    languageMode: 'system',
+    accentColor: 'blue'
   };
 }
 
@@ -203,7 +205,8 @@ export function cloneSettings(src: ReaderSettings): ReaderSettings {
     codeAutoCollapse: src.codeAutoCollapse ?? true,
     panguSpacing: src.panguSpacing ?? false,
     appLockEnabled: src.appLockEnabled ?? false,
-    languageMode: src.languageMode ?? 'system'
+    languageMode: src.languageMode ?? 'system',
+    accentColor: getAccentPreset(src.accentColor).id
   };
 }
 
@@ -413,7 +416,8 @@ export class StorageService {
       codeAutoCollapse: raw.codeAutoCollapse ?? defaults.codeAutoCollapse,
       panguSpacing: raw.panguSpacing ?? defaults.panguSpacing,
       appLockEnabled: raw.appLockEnabled ?? defaults.appLockEnabled,
-      languageMode: raw.languageMode ?? defaults.languageMode
+      languageMode: raw.languageMode ?? defaults.languageMode,
+      accentColor: getAccentPreset(raw.accentColor).id
     };
   }
 
@@ -1470,7 +1474,8 @@ export class StorageService {
       newBtn: L('+ 新建'),
       emptyTitle: L('暂无最近文档'),
       emptyDesc: L('点击打开书架开始阅读'),
-      isRtl: isRtlLang()
+      isRtl: isRtlLang(),
+      accentColor: getAccentPreset(this.getSettings().accentColor).lightFill
     };
   }
 

@@ -1,10 +1,54 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
-import { window } from '@kit.ArkUI';
-import { OrientationModeSetting, ThemeModeSetting } from '../models/Models';
+import { CustomColors, CustomDarkColors, CustomTheme, ThemeControl, window } from '@kit.ArkUI';
+import { AccentPreset, AppAccentColor, getAccentPreset, OrientationModeSetting, ResolvedLanguage, ThemeModeSetting } from '../models/Models';
 import { L, Lf } from '../services/I18n';
 
 export const HDS_TITLE_BAR_HEIGHT_VP: number = 56;
 export const HDS_TAB_BAR_HEIGHT_VP: number = 56;
+
+class AppCustomColors implements CustomColors {
+  brand: ResourceColor;
+  compBackgroundEmphasize: ResourceColor;
+  interactiveFocus: ResourceColor;
+  fontEmphasize: ResourceColor;
+  iconEmphasize: ResourceColor;
+
+  constructor(fillHex: string, textHex: string) {
+    this.brand = fillHex;
+    this.compBackgroundEmphasize = fillHex;
+    this.interactiveFocus = fillHex;
+    this.fontEmphasize = textHex;
+    this.iconEmphasize = textHex;
+  }
+}
+
+class AppCustomTheme implements CustomTheme {
+  colors: CustomColors;
+  darkColors: CustomDarkColors;
+
+  constructor(lightFill: string, lightText: string, darkFill: string, darkText: string) {
+    this.colors = new AppCustomColors(lightFill, lightText);
+    this.darkColors = new AppCustomColors(darkFill, darkText);
+  }
+}
+
+export function buildCustomTheme(id?: AppAccentColor): CustomTheme {
+  const preset: AccentPreset = getAccentPreset(id);
+  return new AppCustomTheme(preset.lightFill, preset.lightText, preset.darkFill, preset.darkText);
+}
+
+export function applyAppAccentColor(id?: AppAccentColor, isDarkOverride?: boolean): void {
+  const preset: AccentPreset = getAccentPreset(id);
+  const isDark: boolean = isDarkOverride ?? (AppStorage.get<boolean>('isDarkMode') ?? false);
+  AppStorage.setOrCreate('appAccentId', preset.id);
+  AppStorage.setOrCreate('appAccent', isDark ? preset.darkFill : preset.lightFill);
+  AppStorage.setOrCreate('appAccentText', isDark ? preset.darkText : preset.lightText);
+  try {
+    ThemeControl.setDefaultTheme(buildCustomTheme(preset.id));
+  } catch {
+    // ThemeControl may be unavailable before loadContent
+  }
+}
 
 let mainWindowRef: window.Window | undefined = undefined;
 
@@ -79,6 +123,7 @@ export function applyAppColorMode(context: common.UIAbilityContext, mode: ThemeM
       isDark = sysMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     }
     AppStorage.setOrCreate('isDarkMode', isDark);
+    applyAppAccentColor(AppStorage.get<AppAccentColor>('appAccentId'), isDark);
     syncSystemBarAppearance(isDark);
   } catch {
     // ignore color mode failures on unsupported contexts
@@ -109,22 +154,22 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function formatRelativeTime(ts: number): string {
+export function formatRelativeTime(ts: number, lang?: ResolvedLanguage): string {
   if (ts <= 0) {
-    return L('尚未同步');
+    return L('尚未同步', lang);
   }
   const diffSec: number = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 60) {
-    return L('刚刚');
+    return L('刚刚', lang);
   }
   const diffMin: number = Math.floor(diffSec / 60);
   if (diffMin < 60) {
-    return Lf('{0} 分钟前', [String(diffMin)]);
+    return Lf('{0} 分钟前', [String(diffMin)], lang);
   }
   const diffHour: number = Math.floor(diffMin / 60);
   if (diffHour < 24) {
-    return Lf('{0} 小时前', [String(diffHour)]);
+    return Lf('{0} 小时前', [String(diffHour)], lang);
   }
   const diffDay: number = Math.floor(diffHour / 24);
-  return Lf('{0} 天前', [String(diffDay)]);
+  return Lf('{0} 天前', [String(diffDay)], lang);
 }

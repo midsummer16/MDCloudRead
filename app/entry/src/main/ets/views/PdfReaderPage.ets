@@ -88,6 +88,8 @@ export struct PdfReaderPage {
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
 
   @State doc: DocItem | undefined = undefined;
   @State settings: ReaderSettings = StorageService.getInstance().getSettings();
@@ -336,8 +338,8 @@ export struct PdfReaderPage {
       const res = await uiCtx.getPromptAction().showActionMenu({
         title: L('分享或另存 PDF', this.appLang),
         buttons: [
-          { text: L('系统分享 PDF 文档', this.appLang), color: '#0A59F7' },
-          { text: L('另存 PDF 到文件管理', this.appLang), color: '#0A59F7' }
+          { text: L('系统分享 PDF 文档', this.appLang), color: this.appAccentText },
+          { text: L('另存 PDF 到文件管理', this.appLang), color: this.appAccentText }
         ]
       });
       chosenIndex = res.index;
@@ -422,12 +424,12 @@ export struct PdfReaderPage {
   }
 
   @Builder
-  private orientationChip(label: string, mode: OrientationModeSetting) {
-    Text(label)
+  private orientationChip(labelKey: string, mode: OrientationModeSetting) {
+    Text(L(labelKey, this.appLang))
       .fontSize(12)
       .fontWeight(this.settings.orientationMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.orientationMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.settings.orientationMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.settings.orientationMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 7, bottom: 7 })
       .borderRadius(12)
       .layoutWeight(1)
@@ -450,7 +452,7 @@ export struct PdfReaderPage {
             .fontSize(13)
             .fontWeight(this.tocTab === 'outline' ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.tocTab === 'outline' ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-            .backgroundColor(this.tocTab === 'outline' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+            .backgroundColor(this.tocTab === 'outline' ? this.appAccent : $r('sys.color.comp_background_tertiary'))
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .borderRadius(12)
             .layoutWeight(1)
@@ -463,7 +465,7 @@ export struct PdfReaderPage {
             .fontSize(13)
             .fontWeight(this.tocTab === 'user' ? FontWeight.Medium : FontWeight.Normal)
             .fontColor(this.tocTab === 'user' ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-            .backgroundColor(this.tocTab === 'user' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+            .backgroundColor(this.tocTab === 'user' ? this.appAccent : $r('sys.color.comp_background_tertiary'))
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .borderRadius(12)
             .layoutWeight(1)
@@ -488,7 +490,7 @@ export struct PdfReaderPage {
             Button(Lf('收藏 P{0}', [String(this.currentPageIndex + 1)], this.appLang))
               .height(36)
               .fontSize(12)
-              .backgroundColor($r('sys.color.brand'))
+              .backgroundColor(this.appAccent)
               .fontColor($r('sys.color.font_on_primary'))
               .onClick(() => {
                 this.addCurrentPageBookmark();
@@ -514,7 +516,7 @@ export struct PdfReaderPage {
                   Row({ space: 10 }) {
                     SymbolGlyph($r('sys.symbol.bookmark_fill'))
                       .fontSize(18)
-                      .fontColor([$r('sys.color.brand')])
+                      .fontColor([this.appAccentText])
                     Column({ space: 2 }) {
                       Text(bm.label)
                         .fontSize(14)
@@ -533,7 +535,7 @@ export struct PdfReaderPage {
 
                     Text(`P${(bm.pageIndex ?? 0) + 1}`)
                       .fontSize(12)
-                      .fontColor($r('sys.color.brand'))
+                      .fontColor(this.appAccentText)
 
                     Button({ type: ButtonType.Circle }) {
                       SymbolGlyph($r('sys.symbol.trash'))
@@ -598,7 +600,7 @@ export struct PdfReaderPage {
             Button(L('跳转', this.appLang))
               .height(32)
               .fontSize(12)
-              .backgroundColor($r('sys.color.brand'))
+              .backgroundColor(this.appAccent)
               .fontColor($r('sys.color.font_on_primary'))
               .onClick(() => {
                 const target: number = parseInt(this.jumpPageInput, 10);
@@ -612,6 +614,7 @@ export struct PdfReaderPage {
 
           if (this.totalPages > 1) {
             Slider({ value: this.currentPageIndex + 1, min: 1, max: this.totalPages, step: 1 })
+              .selectedColor(this.appAccent)
               .onChange((val: number, mode: SliderChangeMode) => {
                 const pageNum: number = Math.round(val);
                 this.jumpPageInput = String(pageNum);
@@ -652,7 +655,7 @@ export struct PdfReaderPage {
                   Text(item.title)
                     .fontSize(item.level === 0 ? 15 : 14)
                     .fontWeight(item.level === 0 ? FontWeight.Medium : FontWeight.Normal)
-                    .fontColor(item.pageIndex === this.currentPageIndex ? $r('sys.color.font_emphasize') : $r('sys.color.font_primary'))
+                    .fontColor(item.pageIndex === this.currentPageIndex ? this.appAccentText : $r('sys.color.font_primary'))
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .layoutWeight(1)
@@ -713,7 +716,7 @@ export struct PdfReaderPage {
                 .layoutWeight(1)
                 .height(38)
                 .fontSize(13)
-                .backgroundColor(this.pageFit === pdfService.PageFit.FIT_WIDTH ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                .backgroundColor(this.pageFit === pdfService.PageFit.FIT_WIDTH ? this.appAccent : $r('sys.color.comp_background_tertiary'))
                 .fontColor(this.pageFit === pdfService.PageFit.FIT_WIDTH ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
                 .onClick(() => {
                   this.pageFit = pdfService.PageFit.FIT_WIDTH;
@@ -723,7 +726,7 @@ export struct PdfReaderPage {
                 .layoutWeight(1)
                 .height(38)
                 .fontSize(13)
-                .backgroundColor(this.pageFit === pdfService.PageFit.FIT_PAGE ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                .backgroundColor(this.pageFit === pdfService.PageFit.FIT_PAGE ? this.appAccent : $r('sys.color.comp_background_tertiary'))
                 .fontColor(this.pageFit === pdfService.PageFit.FIT_PAGE ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
                 .onClick(() => {
                   this.pageFit = pdfService.PageFit.FIT_PAGE;
@@ -741,7 +744,7 @@ export struct PdfReaderPage {
                 .layoutWeight(1)
                 .height(38)
                 .fontSize(13)
-                .backgroundColor(this.pageLayout === pdfService.PageLayout.LAYOUT_SINGLE ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                .backgroundColor(this.pageLayout === pdfService.PageLayout.LAYOUT_SINGLE ? this.appAccent : $r('sys.color.comp_background_tertiary'))
                 .fontColor(this.pageLayout === pdfService.PageLayout.LAYOUT_SINGLE ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
                 .onClick(() => {
                   this.pageLayout = pdfService.PageLayout.LAYOUT_SINGLE;
@@ -751,7 +754,7 @@ export struct PdfReaderPage {
                 .layoutWeight(1)
                 .height(38)
                 .fontSize(13)
-                .backgroundColor(this.pageLayout === pdfService.PageLayout.LAYOUT_DOUBLE ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                .backgroundColor(this.pageLayout === pdfService.PageLayout.LAYOUT_DOUBLE ? this.appAccent : $r('sys.color.comp_background_tertiary'))
                 .fontColor(this.pageLayout === pdfService.PageLayout.LAYOUT_DOUBLE ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
                 .onClick(() => {
                   this.pageLayout = pdfService.PageLayout.LAYOUT_DOUBLE;
@@ -775,6 +778,7 @@ export struct PdfReaderPage {
               .alignItems(HorizontalAlign.Start)
 
               Toggle({ type: ToggleType.Switch, isOn: this.isContinuous })
+                .selectedColor(this.appAccent)
                 .onChange((val: boolean) => {
                   this.isContinuous = val;
                   this.applyPdfDisplayOptions();
@@ -789,9 +793,9 @@ export struct PdfReaderPage {
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               Row({ space: 8 }) {
-                this.orientationChip(L('陀螺仪自动', this.appLang), 'sensor')
-                this.orientationChip(L('跟随系统', this.appLang), 'system')
-                this.orientationChip(L('锁定竖屏', this.appLang), 'portrait')
+                this.orientationChip('陀螺仪自动', 'sensor')
+                this.orientationChip('跟随系统', 'system')
+                this.orientationChip('锁定竖屏', 'portrait')
               }
               .width('100%')
             }
@@ -814,6 +818,7 @@ export struct PdfReaderPage {
               .alignItems(HorizontalAlign.Start)
 
               Toggle({ type: ToggleType.Switch, isOn: this.settings.keepScreenOn })
+                .selectedColor(this.appAccent)
                 .onChange((val: boolean) => {
                   const next: ReaderSettings = cloneSettings(this.settings);
                   next.keepScreenOn = val;
@@ -865,7 +870,7 @@ export struct PdfReaderPage {
               Button(L('查找', this.appLang))
                 .height(32)
                 .fontSize(12)
-                .backgroundColor($r('sys.color.brand'))
+                .backgroundColor(this.appAccent)
                 .fontColor($r('sys.color.font_on_primary'))
                 .onClick(() => {
                   this.runPdfSearch();
@@ -939,7 +944,7 @@ export struct PdfReaderPage {
                 LoadingProgress()
                   .width(36)
                   .height(36)
-                  .color($r('sys.color.brand'))
+                  .color(this.appAccent)
                 Text(L('正在加载原生 PDF 渲染引擎...', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_secondary'))
@@ -952,7 +957,7 @@ export struct PdfReaderPage {
               Column({ space: 12 }) {
                 SymbolGlyph($r('sys.symbol.lock'))
                   .fontSize(40)
-                  .fontColor([$r('sys.color.icon_emphasize')])
+                  .fontColor([this.appAccentText])
                 Text(L('此 PDF 已加密保护', this.appLang))
                   .fontSize(17)
                   .fontWeight(FontWeight.Bold)
@@ -979,7 +984,7 @@ export struct PdfReaderPage {
                   .width('82%')
                   .constraintSize({ maxWidth: 340 })
                   .height(42)
-                  .backgroundColor($r('sys.color.brand'))
+                  .backgroundColor(this.appAccent)
                   .fontColor($r('sys.color.font_on_primary'))
                   .onClick(() => {
                     this.loadPdfIfReady(this.passwordInput);
@@ -1025,7 +1030,7 @@ export struct PdfReaderPage {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.book_open_fill'))
               .fontSize(13)
-              .fontColor([$r('sys.color.icon_emphasize')])
+              .fontColor([this.appAccentText])
             Text(Lf('第 {0} / {1} 页', [String(this.currentPageIndex + 1), String(this.totalPages)], this.appLang))
               .fontSize(12)
               .fontWeight(FontWeight.Medium)

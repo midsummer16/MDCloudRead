@@ -6,11 +6,13 @@ import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
 import {
   AnnotationColor,
+  AppAccentColor,
   DocAnnotation,
   DocBookmark,
   DocFileFormat,
   DocItem,
   DocStats,
+  getReaderAccentHex,
   OrientationModeSetting,
   ReaderNavParam,
   ReaderSettings,
@@ -76,6 +78,7 @@ interface RenderPayload {
   panguSpacing?: boolean;
   lang?: string;
   i18n?: Record<string, string>;
+  accentColor?: string;
 }
 
 interface BookmarkContextPayload {
@@ -104,6 +107,7 @@ interface StylePayload {
   codeLineNumbers?: boolean;
   codeAutoCollapse?: boolean;
   panguSpacing?: boolean;
+  accentColor?: string;
 }
 
 interface TocStatePayload {
@@ -243,6 +247,9 @@ export struct ReaderPage {
   private ttsService: TtsService = new TtsService();
 
   @StorageProp('isDarkMode') @Watch('onSystemThemeChanged') isDarkMode: boolean = false;
+  @StorageProp('appAccentId') @Watch('onSystemThemeChanged') appAccentId: AppAccentColor = 'blue';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
   @StorageProp('leftAvoidVp') @Watch('onLayoutMetricsChanged') leftAvoidVp: number = 0;
@@ -784,7 +791,8 @@ export struct ReaderPage {
       codeAutoCollapse: this.settings.codeAutoCollapse ?? true,
       panguSpacing: this.settings.panguSpacing ?? false,
       lang: this.appLang,
-      i18n: getReaderI18nPayload()
+      i18n: getReaderI18nPayload(),
+      accentColor: getReaderAccentHex(this.appAccentId, this.resolveEffectiveTheme() === 'dark' || this.resolveEffectiveTheme() === 'oled')
     };
     const bytes: Uint8Array = this.textEncoder.encodeInto(JSON.stringify(payload));
     const b64: string = this.base64Helper.encodeToStringSync(bytes);
@@ -811,7 +819,8 @@ export struct ReaderPage {
       customFontUrl: this.resolveCustomFontUrl(),
       codeLineNumbers: this.settings.codeLineNumbers ?? true,
       codeAutoCollapse: this.settings.codeAutoCollapse ?? true,
-      panguSpacing: this.settings.panguSpacing ?? false
+      panguSpacing: this.settings.panguSpacing ?? false,
+      accentColor: getReaderAccentHex(this.appAccentId, this.resolveEffectiveTheme() === 'dark' || this.resolveEffectiveTheme() === 'oled')
     };
     const jsonArg: string = JSON.stringify(JSON.stringify(style));
     this.webController.runJavaScript(`window.crApplyStyle(${jsonArg})`).catch(() => {
@@ -946,10 +955,10 @@ export struct ReaderPage {
         const res = await uiCtx.getPromptAction().showActionMenu({
           title: L('分享或导出 SVG 矢量图', this.appLang),
           buttons: [
-            { text: L('导出为高清 PNG 图片', this.appLang), color: '#0A59F7' },
-            { text: L('导出为 PDF 文档', this.appLang), color: '#0A59F7' },
-            { text: L('系统分享 PNG 图片', this.appLang), color: '#0A59F7' },
-            { text: L('系统分享原 SVG 文件', this.appLang), color: '#0A59F7' }
+            { text: L('导出为高清 PNG 图片', this.appLang), color: this.appAccentText },
+            { text: L('导出为 PDF 文档', this.appLang), color: this.appAccentText },
+            { text: L('系统分享 PNG 图片', this.appLang), color: this.appAccentText },
+            { text: L('系统分享原 SVG 文件', this.appLang), color: this.appAccentText }
           ]
         });
         chosenIndex = res.index;
@@ -957,9 +966,9 @@ export struct ReaderPage {
         const res = await uiCtx.getPromptAction().showActionMenu({
           title: L('分享或导出文档', this.appLang),
           buttons: [
-            { text: L('导出为 PDF 文档', this.appLang), color: '#0A59F7' },
-            { text: L('系统分享 PDF', this.appLang), color: '#0A59F7' },
-            { text: Lf('系统分享原文件 ({0})', [extLabel], this.appLang), color: '#0A59F7' }
+            { text: L('导出为 PDF 文档', this.appLang), color: this.appAccentText },
+            { text: L('系统分享 PDF', this.appLang), color: this.appAccentText },
+            { text: Lf('系统分享原文件 ({0})', [extLabel], this.appLang), color: this.appAccentText }
           ]
         });
         chosenIndex = res.index;
@@ -1201,12 +1210,12 @@ export struct ReaderPage {
   }
 
   @Builder
-  private readerThemeChip(label: string, mode: ReaderThemeMode) {
-    Text(label)
+  private readerThemeChip(labelKey: string, mode: ReaderThemeMode) {
+    Text(L(labelKey, this.appLang))
       .fontSize(12)
       .fontWeight(this.settings.readerTheme === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.readerTheme === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.settings.readerTheme === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.settings.readerTheme === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 8, right: 8, top: 8, bottom: 8 })
       .borderRadius(12)
       .layoutWeight(1)
@@ -1220,12 +1229,12 @@ export struct ReaderPage {
   }
 
   @Builder
-  private orientationChip(label: string, mode: OrientationModeSetting) {
-    Text(label)
+  private orientationChip(labelKey: string, mode: OrientationModeSetting) {
+    Text(L(labelKey, this.appLang))
       .fontSize(12)
       .fontWeight(this.settings.orientationMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.orientationMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.settings.orientationMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.settings.orientationMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 7, bottom: 7 })
       .borderRadius(12)
       .layoutWeight(1)
@@ -1240,12 +1249,18 @@ export struct ReaderPage {
   }
 
   @Builder
-  private tocSheetTabChip(label: string, tab: 'toc' | 'bookmarks' | 'annotations' | 'backlinks') {
-    Text(label)
+  private tocSheetTabChip(tab: 'toc' | 'bookmarks' | 'annotations' | 'backlinks') {
+    Text(tab === 'toc'
+      ? Lf('目录({0})', [String(this.tocItems.length)], this.appLang)
+      : (tab === 'bookmarks'
+        ? Lf('书签({0})', [String(this.docBookmarks.length)], this.appLang)
+        : (tab === 'annotations'
+          ? Lf('批注({0})', [String(this.docAnnotations.length)], this.appLang)
+          : Lf('双链({0})', [String(this.backlinkDocs.length)], this.appLang))))
       .fontSize(12)
       .fontWeight(this.tocTab === tab ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.tocTab === tab ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.tocTab === tab ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.tocTab === tab ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .borderRadius(12)
       .layoutWeight(1)
@@ -1278,10 +1293,10 @@ export struct ReaderPage {
       Column() {
         Column({ space: 10 }) {
           Row({ space: 6 }) {
-            this.tocSheetTabChip(Lf('目录({0})', [String(this.tocItems.length)], this.appLang), 'toc')
-            this.tocSheetTabChip(Lf('书签({0})', [String(this.docBookmarks.length)], this.appLang), 'bookmarks')
-            this.tocSheetTabChip(Lf('批注({0})', [String(this.docAnnotations.length)], this.appLang), 'annotations')
-            this.tocSheetTabChip(Lf('双链({0})', [String(this.backlinkDocs.length)], this.appLang), 'backlinks')
+            this.tocSheetTabChip('toc')
+            this.tocSheetTabChip('bookmarks')
+            this.tocSheetTabChip('annotations')
+            this.tocSheetTabChip('backlinks')
           }
           .width('100%')
 
@@ -1309,7 +1324,7 @@ export struct ReaderPage {
               Button(L('加书签', this.appLang))
                 .height(36)
                 .fontSize(12)
-                .backgroundColor($r('sys.color.brand'))
+                .backgroundColor(this.appAccent)
                 .fontColor($r('sys.color.font_on_primary'))
                 .onClick(() => {
                   this.addCurrentPositionBookmark();
@@ -1335,7 +1350,7 @@ export struct ReaderPage {
                     Row({ space: 10 }) {
                       SymbolGlyph($r('sys.symbol.bookmark_fill'))
                         .fontSize(18)
-                        .fontColor([$r('sys.color.brand')])
+                        .fontColor([this.appAccentText])
                       Column({ space: 3 }) {
                         Text(bm.label)
                           .fontSize(14)
@@ -1397,7 +1412,7 @@ export struct ReaderPage {
                 .width('100%')
                 .height(36)
                 .fontSize(13)
-                .backgroundColor($r('sys.color.brand'))
+                .backgroundColor(this.appAccent)
                 .fontColor($r('sys.color.font_on_primary'))
                 .onClick(() => {
                   this.exportAnnotationsToNote();
@@ -1435,7 +1450,7 @@ export struct ReaderPage {
                         if (ann.note.length > 0) {
                           Text(Lf('批注：{0}', [ann.note], this.appLang))
                             .fontSize(12)
-                            .fontColor($r('sys.color.font_emphasize'))
+                            .fontColor(this.appAccentText)
                             .maxLines(2)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })
                         }
@@ -1503,7 +1518,7 @@ export struct ReaderPage {
                     Row({ space: 10 }) {
                       SymbolGlyph($r('sys.symbol.link'))
                         .fontSize(18)
-                        .fontColor([$r('sys.color.brand')])
+                        .fontColor([this.appAccentText])
                       Column({ space: 2 }) {
                         Text(bd.title)
                           .fontSize(14)
@@ -1563,13 +1578,13 @@ export struct ReaderPage {
                       .width(3)
                       .height(16)
                       .borderRadius(2)
-                      .backgroundColor($r('sys.color.brand'))
+                      .backgroundColor(this.appAccent)
                   }
                   Text(item.text)
                     .fontSize(item.level <= 2 ? 15 : 14)
                     .fontWeight(item.id === this.activeTocId || item.level === 1 ? FontWeight.Medium : FontWeight.Normal)
                     .fontColor(item.id === this.activeTocId
-                      ? $r('sys.color.font_emphasize')
+                      ? this.appAccentText
                       : (item.level <= 2 ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')))
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1621,10 +1636,10 @@ export struct ReaderPage {
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             Row({ space: 6 }) {
-              this.readerThemeChip(L('跟随系统', this.appLang), 'auto')
-              this.readerThemeChip(L('暖纸感', this.appLang), 'paper')
-              this.readerThemeChip(L('护眼绿', this.appLang), 'green')
-              this.readerThemeChip(L('OLED纯黑', this.appLang), 'oled')
+              this.readerThemeChip('跟随系统', 'auto')
+              this.readerThemeChip('暖纸感', 'paper')
+              this.readerThemeChip('护眼绿', 'green')
+              this.readerThemeChip('OLED纯黑', 'oled')
             }
             .width('100%')
 
@@ -1649,7 +1664,7 @@ export struct ReaderPage {
                 .height(30)
                 .fontSize(12)
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
-                .fontColor($r('sys.color.font_emphasize'))
+                .fontColor(this.appAccentText)
                 .onClick(async () => {
                   try {
                     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -1692,9 +1707,9 @@ export struct ReaderPage {
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               Row({ space: 8 }) {
-                this.orientationChip(L('陀螺仪自动', this.appLang), 'sensor')
-                this.orientationChip(L('跟随系统', this.appLang), 'system')
-                this.orientationChip(L('锁定竖屏', this.appLang), 'portrait')
+                this.orientationChip('陀螺仪自动', 'sensor')
+                this.orientationChip('跟随系统', 'system')
+                this.orientationChip('锁定竖屏', 'portrait')
               }
               .width('100%')
             }
@@ -1717,6 +1732,7 @@ export struct ReaderPage {
               .alignItems(HorizontalAlign.Start)
 
               Toggle({ type: ToggleType.Switch, isOn: this.settings.keepScreenOn })
+                .selectedColor(this.appAccent)
                 .onChange((val: boolean) => {
                   const next: ReaderSettings = cloneSettings(this.settings);
                   next.keepScreenOn = val;
@@ -1735,6 +1751,7 @@ export struct ReaderPage {
                 .fontColor($r('sys.color.font_primary'))
                 .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.settings.codeLineNumbers ?? true })
+                .selectedColor(this.appAccent)
                 .onChange((val: boolean) => {
                   const next: ReaderSettings = cloneSettings(this.settings);
                   next.codeLineNumbers = val;
@@ -1751,6 +1768,7 @@ export struct ReaderPage {
                 .fontColor($r('sys.color.font_primary'))
                 .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.settings.codeAutoCollapse ?? true })
+                .selectedColor(this.appAccent)
                 .onChange((val: boolean) => {
                   const next: ReaderSettings = cloneSettings(this.settings);
                   next.codeAutoCollapse = val;
@@ -1767,6 +1785,7 @@ export struct ReaderPage {
                 .fontColor($r('sys.color.font_primary'))
                 .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.settings.panguSpacing ?? false })
+                .selectedColor(this.appAccent)
                 .onChange((val: boolean) => {
                   const next: ReaderSettings = cloneSettings(this.settings);
                   next.panguSpacing = val;
@@ -1790,6 +1809,7 @@ export struct ReaderPage {
               Blank()
             }.width('100%')
             Slider({ value: this.settings.fontSize, min: 13, max: 24, step: 1 })
+              .selectedColor(this.appAccent)
               .onChange((val: number) => {
                 this.settings.fontSize = Math.round(val);
                 this.pushStyleOnly();
@@ -1802,6 +1822,7 @@ export struct ReaderPage {
               Blank()
             }.width('100%')
             Slider({ value: this.settings.lineHeight * 10, min: 14, max: 21, step: 1 })
+              .selectedColor(this.appAccent)
               .onChange((val: number) => {
                 this.settings.lineHeight = Math.round(val) / 10;
                 this.pushStyleOnly();
@@ -1814,6 +1835,7 @@ export struct ReaderPage {
               Blank()
             }.width('100%')
             Slider({ value: this.settings.marginX, min: 10, max: 32, step: 2 })
+              .selectedColor(this.appAccent)
               .onChange((val: number) => {
                 this.settings.marginX = Math.round(val);
                 this.pushStyleOnly();
@@ -1938,7 +1960,7 @@ export struct ReaderPage {
                   Button(L('保存并预览', this.appLang))
                     .height(30)
                     .fontSize(13)
-                    .backgroundColor($r('sys.color.brand'))
+                    .backgroundColor(this.appAccent)
                     .fontColor($r('sys.color.font_on_primary'))
                     .onClick(async () => {
                       if (this.doc && StorageService.getInstance().saveLocalDocText(this.doc.id, this.editText)) {
@@ -1964,7 +1986,7 @@ export struct ReaderPage {
                         .height(28)
                         .fontSize(12)
                         .padding({ left: 10, right: 10 })
-                        .backgroundColor($r('sys.color.brand'))
+                        .backgroundColor(this.appAccent)
                         .fontColor($r('sys.color.font_on_primary'))
                         .borderRadius(10)
                         .onClick(() => {
@@ -1977,20 +1999,20 @@ export struct ReaderPage {
                           .fontSize(12)
                           .padding({ left: 10, right: 10 })
                           .backgroundColor($r('sys.color.comp_background_list_card'))
-                          .fontColor($r('sys.color.font_emphasize'))
+                          .fontColor(this.appAccentText)
                           .borderRadius(10)
                           .onClick(() => {
                             this.insertMdSnippet(act.snippet, act.blockLine);
                             this.scheduleLivePreview();
                           })
-                      }, (act: MdQuickAction) => act.label)
+                      }, (act: MdQuickAction) => `${act.label}_${this.appLang}`)
 
                       Button(L('日期', this.appLang))
                         .height(28)
                         .fontSize(12)
                         .padding({ left: 10, right: 10 })
                         .backgroundColor($r('sys.color.comp_background_list_card'))
-                        .fontColor($r('sys.color.font_emphasize'))
+                        .fontColor(this.appAccentText)
                         .borderRadius(10)
                         .onClick(() => {
                           this.insertTodayDate();
@@ -2093,7 +2115,7 @@ export struct ReaderPage {
               .fontColor($r('sys.color.font_primary'))
             SymbolGlyph($r('sys.symbol.arrow_up'))
               .fontSize(14)
-              .fontColor([$r('sys.color.icon_emphasize')])
+              .fontColor([this.appAccentText])
           }
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .borderRadius(20)
@@ -2133,7 +2155,7 @@ export struct ReaderPage {
               }
               .width(38)
               .height(38)
-              .backgroundColor($r('sys.color.brand'))
+              .backgroundColor(this.appAccent)
               .onClick(() => {
                 if (this.ttsStatus.isPlaying) {
                   this.ttsService.pause();
@@ -2161,7 +2183,7 @@ export struct ReaderPage {
                 .fontSize(12)
                 .padding({ left: 10, right: 10 })
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
-                .fontColor($r('sys.color.font_emphasize'))
+                .fontColor(this.appAccentText)
                 .borderRadius(15)
                 .onClick(() => {
                   this.ttsService.cycleSpeed();
@@ -2330,7 +2352,7 @@ export struct ReaderPage {
                   .layoutWeight(1)
                   .height(38)
                   .fontSize(13)
-                  .backgroundColor($r('sys.color.brand'))
+                  .backgroundColor(this.appAccent)
                   .fontColor($r('sys.color.font_on_primary'))
                   .onClick(() => {
                     if (!this.doc) {

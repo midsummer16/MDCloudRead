@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.9.2` (`versionCode: 1000020`)** |
+| 当前版本 | **`v1.9.3` (`versionCode: 1000021`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.8 MB`**（`6,116,405` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.9 MB`**（`6,180,297` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -159,6 +159,18 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.9.3` (`versionCode: 1000021`) — 修复切换语言后按钮未跟随更新并新增应用主题色设置
+- **全量修复 `@Builder` 语言实时响应性（全部视图 + `ThemeHelper.ets`）**：
+  - 根因：ArkUI `@Builder` 将 `L('...', this.appLang)` 按值传入后，切换 `appLang` 不会重新调用该 `@Builder` 更新文本，导致设置页的「陀螺仪自动 / 跟随系统 / 锁定竖屏」、主题模式、默认阅读背景、底部 Tab 及各表单/筛选芯片残留旧语言；
+  - 将 `SettingsTab`、`Index`、`BookshelfTab`、`ReaderPage`、`PdfReaderPage`、`RepoDetailPage`、`RepoFormSheet`、`WebDavFormSheet` 中全部 21 处 `@Builder` 改为传入静态 `labelKey` 或枚举，在函数体内部直接调用 `L(..., this.appLang)` / `Lf(..., this.appLang)`，并为 `SettingsTab` 芯片排补齐横向 `Scroll`（`EdgeEffect.Spring` + `alwaysEnabled: true`）；
+  - 为 `formatRelativeTime(ts, lang)` 补传 `this.appLang`（覆盖 `BookshelfTab`、`GitHubTab`、`RepoDetailPage`）。
+- **新增 6 套高对比度应用主题色设置（`Models.ets` / `ThemeHelper.ets` / `StorageService.ets` / `EntryAbility.ets` / 全视图 / `reader.js` / `WidgetCard.ets`）**：
+  - 支持 **鸿蒙蓝（默认）/ 翡翠绿 / 湖光青 / 琥珀橙 / 丁香紫 / 绯红玫** 6 套预设（浅/深色均满足 WCAG AA `>= 4.55:1`），将 `ACCENT_PRESETS` 与 `getAccentPreset()` 置于纯数据层 `Models.ets` 避免循环依赖；
+  - 通过 `AppStorage`（`appAccentId`、`appAccent`、`appAccentText`，随浅/深色自动联动）+ `Index.ets` `WithTheme` + `ThemeControl.setDefaultTheme` + `reader.js` `--cr-accent` + `WidgetCard` 联动，实现导航栏、书架、云同步、设置、WebView、PDF、开关/滑块、动作菜单与桌面卡片零重启即时生效；
+  - `BookshelfTab` 圆形 `PasteButton` 通过 `ForEach([this.appAccent])` 在换色时重建静态实例，满足鸿蒙安全控件规范。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 补齐 7 个新词条（各 `528` 键，`BAD_BUILDERS: 0`、`BAD_COLORS: 0`）；`app.json5` 递增至 `1000021 / "1.9.3"`，`BackupService.ets` 与 `SettingsTab.ets` 同步更新。
+- **验证**：`node --check reader.js` 通过；`make lint` 零缺陷；`make build` 成功（`31.6s`，总耗时 `0:33.75`，峰值 RSS `690.7 MiB`）；`make sign` 成功，签名包 **`6,180,297` B (`5.89 MB` / `5.9M`)**；真机 `8AZUT26815010264` 原地覆盖安装成功（`bm dump` 确认 `1000021 / 1.9.3`）；实测不重启应用从简体中文切至 English，设置页全部芯片（`System/Light/Dark`、`Blue/Emerald/...`、`Auto (gyro)/System/Lock portrait`、`System/Sepia/Sage/OLED black`）与底部 Tab 实时更新；实测切换「翡翠绿」后设置页、开关、底部 Tab、书架、圆形 `PasteButton`（通过安全控件授权）与阅读器 WebView（引用条、Mermaid 全屏按钮、双链、脚注与进度箭头）全部同步变色，`hilog` 零崩溃；收尾已将真机恢复为简体中文 + 鸿蒙蓝。
 
 ### `v1.9.2` (`versionCode: 1000020`) — 书架首页精简重构与分组长按管理
 - **顶部导航栏双图标直达（`Index.ets`）**：书架页右上角拆分为 **「新建 `.md`」**（`sys.symbol.square_and_pencil`，一键直达）与 **`+` 导入/剪藏**（精简为导入文档、导入 `.zip`、网页 URL 剪藏 3 项）。

@@ -1,6 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import {
+  ACCENT_PRESETS,
+  AccentPreset,
+  AppAccentColor,
   AppLanguageMode,
+  getAccentPreset,
   OrientationModeSetting,
   ReaderSettings,
   ReaderThemeMode,
@@ -21,7 +25,7 @@ import {
 } from '../services/I18n';
 import { cloneSettings, StorageService } from '../services/StorageService';
 import { WidgetRefreshService } from '../services/WidgetRefreshService';
-import { applyAppColorMode, applyPreferredOrientation, formatBytes, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
+import { applyAppAccentColor, applyAppColorMode, applyPreferredOrientation, formatBytes, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
 
 @Component
 export struct SettingsTab {
@@ -34,6 +38,10 @@ export struct SettingsTab {
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
+  @StorageProp('isDarkMode') isDarkMode: boolean = false;
+  @StorageProp('appAccentId') appAccentId: AppAccentColor = 'blue';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
 
   @State settings: ReaderSettings = StorageService.getInstance().getSettings();
   @State stats: StorageStats = StorageService.getInstance().getStorageStats();
@@ -79,6 +87,16 @@ export struct SettingsTab {
     showToastMsg(this.getUIContext(), Lf('已切换语言：{0}', [getLanguageNativeName(resolved)], resolved));
   }
 
+  private selectAccentColor(id: AppAccentColor): void {
+    const next: ReaderSettings = cloneSettings(this.settings);
+    next.accentColor = id;
+    this.updateSettings(next);
+    applyAppAccentColor(id, this.isDarkMode);
+    WidgetRefreshService.refreshAllForms().catch(() => {
+      // ignore widget refresh failure
+    });
+  }
+
   private async handleToggleAppLock(targetVal: boolean): Promise<void> {
     const curVal: boolean = this.settings.appLockEnabled ?? false;
     if (targetVal === curVal || this.togglingLock) {
@@ -109,15 +127,15 @@ export struct SettingsTab {
   }
 
   @Builder
-  private languageRow(label: string, subtitle: string, mode: AppLanguageMode) {
+  private languageRow(mode: AppLanguageMode, nativeLabel: string) {
     Row({ space: 10 }) {
       Column({ space: 2 }) {
-        Text(label)
+        Text(mode === 'system' ? L('跟随系统', this.appLang) : nativeLabel)
           .fontSize(15)
           .fontWeight((this.settings.languageMode ?? 'system') === mode ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor((this.settings.languageMode ?? 'system') === mode ? $r('sys.color.brand') : $r('sys.color.font_primary'))
-        if (subtitle.length > 0) {
-          Text(subtitle)
+          .fontColor((this.settings.languageMode ?? 'system') === mode ? this.appAccentText : $r('sys.color.font_primary'))
+        if (mode === 'system') {
+          Text(Lf('当前系统语言：{0}', [getLanguageNativeName(resolveSystemLanguage())], this.appLang))
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -128,7 +146,7 @@ export struct SettingsTab {
       if ((this.settings.languageMode ?? 'system') === mode) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(18)
-          .fontColor([$r('sys.color.brand')])
+          .fontColor([this.appAccentText])
       }
     }
     .width('100%')
@@ -152,15 +170,11 @@ export struct SettingsTab {
 
       List({ space: 8 }) {
         ListItem() {
-          this.languageRow(
-            L('跟随系统', this.appLang),
-            Lf('当前系统语言：{0}', [getLanguageNativeName(resolveSystemLanguage())], this.appLang),
-            'system'
-          )
+          this.languageRow('system', '')
         }
         ForEach(LANGUAGE_OPTIONS, (opt: LanguageOption) => {
           ListItem() {
-            this.languageRow(opt.nativeLabel, '', opt.code)
+            this.languageRow(opt.code, opt.nativeLabel)
           }
         }, (opt: LanguageOption) => opt.code)
       }
@@ -177,12 +191,12 @@ export struct SettingsTab {
   }
 
   @Builder
-  private themeChip(label: string, mode: ThemeModeSetting) {
-    Text(label)
+  private themeChip(labelKey: string, mode: ThemeModeSetting) {
+    Text(L(labelKey, this.appLang))
       .fontSize(13)
       .fontWeight(this.settings.themeMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.themeMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.settings.themeMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.settings.themeMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 14, right: 14, top: 7, bottom: 7 })
       .borderRadius(14)
       .onClick(() => {
@@ -195,12 +209,12 @@ export struct SettingsTab {
   }
 
   @Builder
-  private orientationChip(label: string, mode: OrientationModeSetting) {
-    Text(label)
+  private orientationChip(labelKey: string, mode: OrientationModeSetting) {
+    Text(L(labelKey, this.appLang))
       .fontSize(13)
       .fontWeight(this.settings.orientationMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.orientationMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.settings.orientationMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.settings.orientationMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 12, right: 12, top: 7, bottom: 7 })
       .borderRadius(14)
       .onClick(() => {
@@ -212,12 +226,12 @@ export struct SettingsTab {
   }
 
   @Builder
-  private readerThemeChip(label: string, mode: ReaderThemeMode) {
-    Text(label)
+  private readerThemeChip(labelKey: string, mode: ReaderThemeMode) {
+    Text(L(labelKey, this.appLang))
       .fontSize(12)
       .fontWeight(this.settings.readerTheme === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.readerTheme === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.settings.readerTheme === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.settings.readerTheme === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .borderRadius(12)
       .onClick(() => {
@@ -273,11 +287,79 @@ export struct SettingsTab {
                   .fontSize(15)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
-                Row({ space: 8 }) {
-                  this.themeChip(L('跟随系统', this.appLang), 'system')
-                  this.themeChip(L('浅色模式', this.appLang), 'light')
-                  this.themeChip(L('深色模式', this.appLang), 'dark')
+                Scroll() {
+                  Row({ space: 8 }) {
+                    this.themeChip('跟随系统', 'system')
+                    this.themeChip('浅色模式', 'light')
+                    this.themeChip('深色模式', 'dark')
+                  }
                 }
+                .align(Alignment.Start)
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+                .width('100%')
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+
+              Divider().color($r('sys.color.comp_divider'))
+
+              Column({ space: 8 }) {
+                Row({ space: 8 }) {
+                  Text(L('应用主题色', this.appLang))
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.font_primary'))
+                  Blank()
+                  Text(L(getAccentPreset(this.appAccentId).labelKey, this.appLang))
+                    .fontSize(12)
+                    .fontColor(this.appAccentText)
+                }
+                .width('100%')
+
+                Scroll() {
+                  Row({ space: 12 }) {
+                    ForEach(ACCENT_PRESETS, (preset: AccentPreset) => {
+                      Column({ space: 5 }) {
+                        Stack({ alignContent: Alignment.Center }) {
+                          Stack()
+                            .width(30)
+                            .height(30)
+                            .borderRadius(15)
+                            .backgroundColor(this.isDarkMode ? preset.darkFill : preset.lightFill)
+                          if (this.appAccentId === preset.id) {
+                            SymbolGlyph($r('sys.symbol.checkmark'))
+                              .fontSize(14)
+                              .fontColor([$r('sys.color.icon_on_primary')])
+                          }
+                        }
+                        .width(38)
+                        .height(38)
+                        .borderRadius(19)
+                        .border({
+                          width: this.appAccentId === preset.id ? 2 : 0,
+                          color: this.isDarkMode ? preset.darkText : preset.lightFill
+                        })
+
+                        Text(L(preset.labelKey, this.appLang))
+                          .fontSize(11)
+                          .fontWeight(this.appAccentId === preset.id ? FontWeight.Medium : FontWeight.Normal)
+                          .fontColor(this.appAccentId === preset.id ? this.appAccentText : $r('sys.color.font_secondary'))
+                          .maxLines(1)
+                      }
+                      .alignItems(HorizontalAlign.Center)
+                      .onClick(() => {
+                        this.selectAccentColor(preset.id);
+                      })
+                    }, (preset: AccentPreset) => `${preset.id}_${this.appAccentId}_${this.isDarkMode}_${this.appLang}`)
+                  }
+                }
+                .align(Alignment.Start)
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+                .width('100%')
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
@@ -292,11 +374,18 @@ export struct SettingsTab {
                 Text(L('开启「陀螺仪自动」后，无论控制中心是否锁定竖屏都会随握持方向旋转', this.appLang))
                   .fontSize(12)
                   .fontColor($r('sys.color.font_tertiary'))
-                Row({ space: 8 }) {
-                  this.orientationChip(L('陀螺仪自动', this.appLang), 'sensor')
-                  this.orientationChip(L('跟随系统', this.appLang), 'system')
-                  this.orientationChip(L('锁定竖屏', this.appLang), 'portrait')
+                Scroll() {
+                  Row({ space: 8 }) {
+                    this.orientationChip('陀螺仪自动', 'sensor')
+                    this.orientationChip('跟随系统', 'system')
+                    this.orientationChip('锁定竖屏', 'portrait')
+                  }
                 }
+                .align(Alignment.Start)
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+                .width('100%')
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
@@ -308,12 +397,19 @@ export struct SettingsTab {
                   .fontSize(15)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('sys.color.font_primary'))
-                Row({ space: 8 }) {
-                  this.readerThemeChip(L('跟随系统', this.appLang), 'auto')
-                  this.readerThemeChip(L('暖纸感', this.appLang), 'paper')
-                  this.readerThemeChip(L('护眼绿', this.appLang), 'green')
-                  this.readerThemeChip(L('OLED纯黑', this.appLang), 'oled')
+                Scroll() {
+                  Row({ space: 8 }) {
+                    this.readerThemeChip('跟随系统', 'auto')
+                    this.readerThemeChip('暖纸感', 'paper')
+                    this.readerThemeChip('护眼绿', 'green')
+                    this.readerThemeChip('OLED纯黑', 'oled')
+                  }
                 }
+                .align(Alignment.Start)
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+                .width('100%')
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)
@@ -350,6 +446,7 @@ export struct SettingsTab {
                 .alignItems(HorizontalAlign.Start)
 
                 Toggle({ type: ToggleType.Switch, isOn: this.settings.globalWifiOnly })
+                  .selectedColor(this.appAccent)
                   .onChange((val: boolean) => {
                     const next: ReaderSettings = cloneSettings(this.settings);
                     next.globalWifiOnly = val;
@@ -373,7 +470,7 @@ export struct SettingsTab {
                     })
                   Button(L('应用', this.appLang))
                     .height(38)
-                    .backgroundColor($r('sys.color.brand'))
+                    .backgroundColor(this.appAccent)
                     .fontColor($r('sys.color.font_on_primary'))
                     .onClick(() => {
                       const next: ReaderSettings = cloneSettings(this.settings);
@@ -430,7 +527,7 @@ export struct SettingsTab {
                   .layoutWeight(1)
                   .height(40)
                   .fontSize(13)
-                  .backgroundColor($r('sys.color.brand'))
+                  .backgroundColor(this.appAccent)
                   .fontColor($r('sys.color.font_on_primary'))
                   .onClick(async () => {
                     try {
@@ -450,7 +547,7 @@ export struct SettingsTab {
                   .height(40)
                   .fontSize(13)
                   .backgroundColor($r('sys.color.comp_background_tertiary'))
-                  .fontColor($r('sys.color.font_emphasize'))
+                  .fontColor(this.appAccentText)
                   .onClick(async () => {
                     try {
                       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -470,7 +567,7 @@ export struct SettingsTab {
                 .width('100%')
                 .height(40)
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
-                .fontColor($r('sys.color.font_emphasize'))
+                .fontColor(this.appAccentText)
                 .onClick(() => {
                   StorageService.getInstance().clearTempCache();
                   showToastMsg(this.getUIContext(), L('临时缓存已清理', this.appLang));
@@ -506,6 +603,7 @@ export struct SettingsTab {
               .alignItems(HorizontalAlign.Start)
 
               Toggle({ type: ToggleType.Switch, isOn: this.settings.appLockEnabled ?? false })
+                .selectedColor(this.appAccent)
                 .enabled(!this.togglingLock)
                 .onChange((val: boolean) => {
                   this.handleToggleAppLock(val);
@@ -526,7 +624,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 多语言适配、边界回弹动效与划词高亮避让', ['1.9.2'], this.appLang))
+            Text(Lf('版本 {0} · 多语言适配、边界回弹动效与划词高亮避让', ['1.9.3'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

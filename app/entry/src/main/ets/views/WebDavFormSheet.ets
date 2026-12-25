@@ -28,6 +28,8 @@ export struct WebDavFormSheet {
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
 
   aboutToAppear(): void {
     if (this.editConfig) {
@@ -110,11 +112,11 @@ export struct WebDavFormSheet {
   }
 
   @Builder
-  private presetChip(label: string, url: string, path: string) {
-    Text(label)
+  private presetChip(labelKey: string, url: string, path: string) {
+    Text(L(labelKey, this.appLang))
       .fontSize(12)
       .fontColor(this.serverUrlInput === url ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.serverUrlInput === url ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.serverUrlInput === url ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
       .borderRadius(12)
       .onClick(() => {
@@ -126,12 +128,12 @@ export struct WebDavFormSheet {
   }
 
   @Builder
-  private indexModeChip(label: string, mode: RepoIndexMode) {
-    Text(label)
+  private indexModeChip(labelKey: string, mode: RepoIndexMode) {
+    Text(L(labelKey, this.appLang))
       .fontSize(12)
       .fontWeight(this.indexMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.indexMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.indexMode === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.indexMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .borderRadius(12)
       .onClick(() => {
@@ -140,12 +142,12 @@ export struct WebDavFormSheet {
   }
 
   @Builder
-  private intervalChip(label: string, mins: number) {
-    Text(label)
+  private intervalChip(labelKey: string, mins: number) {
+    Text(L(labelKey, this.appLang))
       .fontSize(13)
       .fontWeight(this.intervalMinutes === mins ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.intervalMinutes === mins ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.intervalMinutes === mins ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.intervalMinutes === mins ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 12, right: 12, top: 6, bottom: 6 })
       .borderRadius(14)
       .onClick(() => {
@@ -170,7 +172,7 @@ export struct WebDavFormSheet {
           .textAlign(TextAlign.Center)
         Button(L(this.saving ? '保存中' : '保存', this.appLang))
           .buttonStyle(ButtonStyleMode.TEXTUAL)
-          .fontColor($r('sys.color.font_emphasize'))
+          .fontColor(this.appAccentText)
           .enabled(!this.saving)
           .onClick(() => {
             this.handleSave();
@@ -191,8 +193,8 @@ export struct WebDavFormSheet {
                   this.serverUrlInput = val;
                 })
               Row({ space: 8 }) {
-                this.presetChip(L('坚果云', this.appLang), 'https://dav.jianguoyun.com/dav/', '/notes')
-                this.presetChip(L('Alist 示例', this.appLang), 'http://192.168.1.2:5244/dav/', '/')
+                this.presetChip('坚果云', 'https://dav.jianguoyun.com/dav/', '/notes')
+                this.presetChip('Alist 示例', 'http://192.168.1.2:5244/dav/', '/')
               }
 
               Row({ space: 10 }) {
@@ -249,7 +251,7 @@ export struct WebDavFormSheet {
                   .height(34)
                   .fontSize(13)
                   .backgroundColor($r('sys.color.comp_background_tertiary'))
-                  .fontColor($r('sys.color.font_emphasize'))
+                  .fontColor(this.appAccentText)
                   .enabled(!this.testing)
                   .onClick(() => {
                     this.handleTest();
@@ -274,8 +276,8 @@ export struct WebDavFormSheet {
                 .fontSize(13)
                 .fontColor($r('sys.color.font_secondary'))
               Row({ space: 8 }) {
-                this.indexModeChip(L('文档与图纸', this.appLang), 'docs')
-                this.indexModeChip(L('含源代码与配置', this.appLang), 'all')
+                this.indexModeChip('文档与图纸', 'docs')
+                this.indexModeChip('含源代码与配置', 'all')
               }
 
               Divider().color($r('sys.color.comp_divider'))
@@ -293,6 +295,7 @@ export struct WebDavFormSheet {
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
                 Toggle({ type: ToggleType.Switch, isOn: this.autoSync })
+                  .selectedColor(this.appAccent)
                   .onChange((val: boolean) => {
                     this.autoSync = val;
                   })
@@ -301,10 +304,10 @@ export struct WebDavFormSheet {
 
               if (this.autoSync) {
                 Row({ space: 8 }) {
-                  this.intervalChip(L('30分钟', this.appLang), 30)
-                  this.intervalChip(L('2小时', this.appLang), 120)
-                  this.intervalChip(L('6小时', this.appLang), 360)
-                  this.intervalChip(L('24小时', this.appLang), 1440)
+                  this.intervalChip('30分钟', 30)
+                  this.intervalChip('2小时', 120)
+                  this.intervalChip('6小时', 360)
+                  this.intervalChip('24小时', 1440)
                 }
 
                 Row() {
@@ -313,6 +316,7 @@ export struct WebDavFormSheet {
                     .fontColor($r('sys.color.font_primary'))
                     .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.wifiOnly })
+                    .selectedColor(this.appAccent)
                     .onChange((val: boolean) => {
                       this.wifiOnly = val;
                     })

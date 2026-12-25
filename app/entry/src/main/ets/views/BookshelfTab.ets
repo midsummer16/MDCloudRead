@@ -41,6 +41,8 @@ export struct BookshelfTab {
   @StorageProp('openNewDocSeq') @Watch('onExternalNewDocTrigger') openNewDocSeq: number = 0;
   @StorageProp('openWebClipSeq') @Watch('onExternalClipTrigger') openWebClipSeq: number = 0;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
+  @StorageProp('appAccent') appAccent: string = '#0A59F7';
+  @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
 
   @State docs: Array<DocItem> = [];
   @State cloudFolders: Array<CloudFolderCardItem> = [];
@@ -386,7 +388,7 @@ export struct BookshelfTab {
       const res = await uiCtx.getPromptAction().showActionMenu({
         title: Lf('分组「{0}」', [folder.name], this.appLang),
         buttons: [
-          { text: L('重命名分组', this.appLang), color: '#0A59F7' },
+          { text: L('重命名分组', this.appLang), color: this.appAccentText },
           { text: L('删除分组（保留文档）', this.appLang), color: '#E84026' }
         ]
       });
@@ -442,12 +444,12 @@ export struct BookshelfTab {
   }
 
   @Builder
-  private filterChip(label: string, kind: FilterKind) {
-    Text(label)
+  private filterChip(labelKey: string, kind: FilterKind) {
+    Text(L(labelKey, this.appLang))
       .fontSize(13)
       .fontWeight(this.filterKind === kind ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.filterKind === kind ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.filterKind === kind ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.filterKind === kind ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 14, right: 14, top: 7, bottom: 7 })
       .borderRadius(16)
       .onClick(() => {
@@ -457,17 +459,17 @@ export struct BookshelfTab {
   }
 
   @Builder
-  private formatFilterChip(label: string, kind: FormatFilterKind) {
-    Text(label)
+  private formatFilterChip(labelKey: string, kind: FormatFilterKind) {
+    Text(kind === 'md' || kind === 'svg' || kind === 'pdf' ? labelKey : L(labelKey, this.appLang))
       .fontSize(12)
       .fontWeight(this.formatFilter === kind ? FontWeight.Medium : FontWeight.Normal)
-      .fontColor(this.formatFilter === kind ? $r('sys.color.font_emphasize') : $r('sys.color.font_secondary'))
+      .fontColor(this.formatFilter === kind ? this.appAccentText : $r('sys.color.font_secondary'))
       .backgroundColor(this.formatFilter === kind ? $r('sys.color.comp_background_list_card') : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 10, right: 10, top: 5, bottom: 5 })
       .borderRadius(12)
       .border({
         width: 1,
-        color: this.formatFilter === kind ? $r('sys.color.brand') : Color.Transparent
+        color: this.formatFilter === kind ? this.appAccent : Color.Transparent
       })
       .onClick(() => {
         this.formatFilter = kind;
@@ -476,17 +478,17 @@ export struct BookshelfTab {
   }
 
   @Builder
-  private searchScopeChip(label: string, scope: 'title' | 'fulltext') {
-    Text(label)
+  private searchScopeChip(labelKey: string, scope: 'title' | 'fulltext') {
+    Text(L(labelKey, this.appLang))
       .fontSize(12)
       .fontWeight(this.searchScope === scope ? FontWeight.Medium : FontWeight.Normal)
-      .fontColor(this.searchScope === scope ? $r('sys.color.font_emphasize') : $r('sys.color.font_secondary'))
+      .fontColor(this.searchScope === scope ? this.appAccentText : $r('sys.color.font_secondary'))
       .backgroundColor(this.searchScope === scope ? $r('sys.color.comp_background_list_card') : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 12, right: 12, top: 5, bottom: 5 })
       .borderRadius(14)
       .border({
         width: 1,
-        color: this.searchScope === scope ? $r('sys.color.brand') : Color.Transparent
+        color: this.searchScope === scope ? this.appAccent : Color.Transparent
       })
       .onClick(() => {
         this.searchScope = scope;
@@ -495,12 +497,12 @@ export struct BookshelfTab {
   }
 
   @Builder
-  private templateChip(label: string, kind: NewDocTemplate) {
-    Text(label)
+  private templateChip(labelKey: string, kind: NewDocTemplate) {
+    Text(L(labelKey, this.appLang))
       .fontSize(13)
       .fontWeight(this.newDocTemplate === kind ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.newDocTemplate === kind ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.newDocTemplate === kind ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .backgroundColor(this.newDocTemplate === kind ? this.appAccent : $r('sys.color.comp_background_tertiary'))
       .padding({ left: 14, right: 14, top: 7, bottom: 7 })
       .borderRadius(14)
       .onClick(() => {
@@ -509,19 +511,21 @@ export struct BookshelfTab {
   }
 
   @Builder
-  private activeFilterPill(label: string, onRemove: () => void) {
+  private activeFilterPill(kind: 'format' | 'folder' | 'tag', onRemove: () => void) {
     Row({ space: 4 }) {
-      Text(label)
+      Text(kind === 'format'
+        ? this.formatFilterLabel(this.formatFilter)
+        : (kind === 'folder' ? `📁 ${this.selectedFolderName()}` : `#${this.selectedTag}`))
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('sys.color.font_emphasize'))
+        .fontColor(this.appAccentText)
       SymbolGlyph($r('sys.symbol.xmark'))
         .fontSize(10)
-        .fontColor([$r('sys.color.icon_emphasize')])
+        .fontColor([this.appAccentText])
     }
     .padding({ left: 9, right: 7, top: 4, bottom: 4 })
     .backgroundColor($r('sys.color.comp_background_list_card'))
-    .border({ width: 1, color: $r('sys.color.brand') })
+    .border({ width: 1, color: this.appAccent })
     .borderRadius(12)
     .onClick(() => {
       onRemove();
@@ -559,9 +563,9 @@ export struct BookshelfTab {
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
             Row({ space: 8 }) {
-              this.templateChip(L('空白笔记', this.appLang), 'blank')
-              this.templateChip(L('待办清单', this.appLang), 'todo')
-              this.templateChip(L('技术文档', this.appLang), 'tech')
+              this.templateChip('空白笔记', 'blank')
+              this.templateChip('待办清单', 'todo')
+              this.templateChip('技术文档', 'tech')
             }
             .width('100%')
           }
@@ -580,7 +584,7 @@ export struct BookshelfTab {
             Button(L('创建并开始编辑', this.appLang))
               .layoutWeight(2)
               .height(42)
-              .backgroundColor($r('sys.color.brand'))
+              .backgroundColor(this.appAccent)
               .fontColor($r('sys.color.font_on_primary'))
               .onClick(() => {
                 this.confirmCreateNewDoc();
@@ -645,7 +649,7 @@ export struct BookshelfTab {
             Button(L(this.clipping ? '正在剪藏...' : '抓取并保存', this.appLang))
               .layoutWeight(2)
               .height(42)
-              .backgroundColor($r('sys.color.brand'))
+              .backgroundColor(this.appAccent)
               .fontColor($r('sys.color.font_on_primary'))
               .enabled(!this.clipping)
               .onClick(() => {
@@ -692,7 +696,7 @@ export struct BookshelfTab {
           title: title,
           buttons: [
             { text: removeLabel, color: '#5C6270' },
-            { text: this.folders[0].name, color: '#0A59F7' }
+            { text: this.folders[0].name, color: this.appAccentText }
           ]
         });
         chosen = res.index;
@@ -701,8 +705,8 @@ export struct BookshelfTab {
           title: title,
           buttons: [
             { text: removeLabel, color: '#5C6270' },
-            { text: this.folders[0].name, color: '#0A59F7' },
-            { text: this.folders[1].name, color: '#0A59F7' }
+            { text: this.folders[0].name, color: this.appAccentText },
+            { text: this.folders[1].name, color: this.appAccentText }
           ]
         });
         chosen = res.index;
@@ -711,9 +715,9 @@ export struct BookshelfTab {
           title: title,
           buttons: [
             { text: removeLabel, color: '#5C6270' },
-            { text: this.folders[0].name, color: '#0A59F7' },
-            { text: this.folders[1].name, color: '#0A59F7' },
-            { text: this.folders[2].name, color: '#0A59F7' }
+            { text: this.folders[0].name, color: this.appAccentText },
+            { text: this.folders[1].name, color: this.appAccentText },
+            { text: this.folders[2].name, color: this.appAccentText }
           ]
         });
         chosen = res.index;
@@ -722,10 +726,10 @@ export struct BookshelfTab {
           title: title,
           buttons: [
             { text: removeLabel, color: '#5C6270' },
-            { text: this.folders[0].name, color: '#0A59F7' },
-            { text: this.folders[1].name, color: '#0A59F7' },
-            { text: this.folders[2].name, color: '#0A59F7' },
-            { text: this.folders[3].name, color: '#0A59F7' }
+            { text: this.folders[0].name, color: this.appAccentText },
+            { text: this.folders[1].name, color: this.appAccentText },
+            { text: this.folders[2].name, color: this.appAccentText },
+            { text: this.folders[3].name, color: this.appAccentText }
           ]
         });
         chosen = res.index;
@@ -752,7 +756,7 @@ export struct BookshelfTab {
     }
     .width(64)
     .height('100%')
-    .backgroundColor($r('sys.color.brand'))
+    .backgroundColor(this.appAccent)
     .borderRadius(18)
     .margin({ right: 8 })
     .onClick(() => {
@@ -796,23 +800,25 @@ export struct BookshelfTab {
                 this.reloadDocs();
               })
 
-            // Keep PasteButton icon/size/colors static to satisfy security component verification.
-            PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Circle })
-              .width(40)
-              .height(40)
-              .iconSize(18)
-              .iconColor($r('sys.color.icon_on_primary'))
-              .backgroundColor($r('sys.color.brand'))
-              .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
-                this.handleSmartPaste(result);
-              })
+            // Recreate PasteButton on accent change so security component stays static per instance.
+            ForEach([this.appAccent], (accentHex: string) => {
+              PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Circle })
+                .width(40)
+                .height(40)
+                .iconSize(18)
+                .iconColor($r('sys.color.icon_on_primary'))
+                .backgroundColor(accentHex)
+                .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+                  this.handleSmartPaste(result);
+                })
+            }, (accentHex: string) => accentHex)
           }
           .width('100%')
 
           if (this.searchKeyword.trim().length > 0) {
             Row({ space: 8 }) {
-              this.searchScopeChip(L('按标题', this.appLang), 'title')
-              this.searchScopeChip(L('搜全文 (本地+GitHub)', this.appLang), 'fulltext')
+              this.searchScopeChip('按标题', 'title')
+              this.searchScopeChip('搜全文 (本地+GitHub)', 'fulltext')
               if (this.searchScope === 'fulltext') {
                 Blank()
                 Text(Lf('{0} 篇命中', [String(this.fullTextHits.length)], this.appLang))
@@ -826,11 +832,11 @@ export struct BookshelfTab {
           Row({ space: 8 }) {
             Scroll() {
               Row({ space: 8 }) {
-                this.filterChip(L('全部', this.appLang), 'all')
-                this.filterChip(L('本地', this.appLang), 'local')
-                this.filterChip(L('云端', this.appLang), 'cloud')
-                this.filterChip(L('最近', this.appLang), 'recent')
-                this.filterChip(L('收藏', this.appLang), 'favorite')
+                this.filterChip('全部', 'all')
+                this.filterChip('本地', 'local')
+                this.filterChip('云端', 'cloud')
+                this.filterChip('最近', 'recent')
+                this.filterChip('收藏', 'favorite')
               }
             }
             .layoutWeight(1)
@@ -861,7 +867,7 @@ export struct BookshelfTab {
             .padding({ left: 11, right: 11, top: 7, bottom: 7 })
             .backgroundColor(
               (this.showFilterPanel || this.activeSecondaryFilterCount() > 0)
-                ? $r('sys.color.brand')
+                ? this.appAccent
                 : $r('sys.color.comp_background_list_card')
             )
             .borderRadius(16)
@@ -879,19 +885,19 @@ export struct BookshelfTab {
             Scroll() {
               Row({ space: 6 }) {
                 if (this.formatFilter !== 'all') {
-                  this.activeFilterPill(this.formatFilterLabel(this.formatFilter), () => {
+                  this.activeFilterPill('format', () => {
                     this.formatFilter = 'all';
                     this.reloadDocs();
                   })
                 }
                 if (this.selectedFolderId.length > 0 && this.selectedFolderName().length > 0) {
-                  this.activeFilterPill(`📁 ${this.selectedFolderName()}`, () => {
+                  this.activeFilterPill('folder', () => {
                     this.selectedFolderId = '';
                     this.reloadDocs();
                   })
                 }
                 if (this.selectedTag.length > 0) {
-                  this.activeFilterPill(`#${this.selectedTag}`, () => {
+                  this.activeFilterPill('tag', () => {
                     this.selectedTag = '';
                     this.reloadDocs();
                   })
@@ -925,7 +931,7 @@ export struct BookshelfTab {
                 if (this.activeSecondaryFilterCount() > 0) {
                   Text(L('重置', this.appLang))
                     .fontSize(12)
-                    .fontColor($r('sys.color.brand'))
+                    .fontColor(this.appAccentText)
                     .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                     .onClick(() => {
                       this.clearSecondaryFilters();
@@ -954,12 +960,12 @@ export struct BookshelfTab {
                     .fontColor($r('sys.color.font_tertiary'))
                   Scroll() {
                     Row({ space: 6 }) {
-                      this.formatFilterChip(L('全部格式', this.appLang), 'all')
+                      this.formatFilterChip('全部格式', 'all')
                       this.formatFilterChip('MD', 'md')
                       this.formatFilterChip('SVG', 'svg')
                       this.formatFilterChip('PDF', 'pdf')
-                      this.formatFilterChip(L('代码文本', this.appLang), 'codetext')
-                      this.formatFilterChip(L('表格网页', this.appLang), 'tableweb')
+                      this.formatFilterChip('代码文本', 'codetext')
+                      this.formatFilterChip('表格网页', 'tableweb')
                     }
                   }
                   .align(Alignment.Start)
@@ -991,7 +997,7 @@ export struct BookshelfTab {
                     Text(L('+ 分组', this.appLang))
                       .fontSize(11)
                       .fontWeight(FontWeight.Medium)
-                      .fontColor($r('sys.color.brand'))
+                      .fontColor(this.appAccentText)
                       .backgroundColor($r('sys.color.comp_background_tertiary'))
                       .padding({ left: 9, right: 9, top: 5, bottom: 5 })
                       .borderRadius(11)
@@ -1012,7 +1018,7 @@ export struct BookshelfTab {
                           .fontWeight(this.selectedFolderId === f.id ? FontWeight.Medium : FontWeight.Normal)
                           .fontColor(this.selectedFolderId === f.id ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
                       }
-                      .backgroundColor(this.selectedFolderId === f.id ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                      .backgroundColor(this.selectedFolderId === f.id ? this.appAccent : $r('sys.color.comp_background_tertiary'))
                       .padding({ left: 9, right: 9, top: 5, bottom: 5 })
                       .borderRadius(11)
                       .gesture(
@@ -1057,7 +1063,7 @@ export struct BookshelfTab {
                     Button(L(this.editingFolderId.length > 0 ? '保存' : '创建', this.appLang))
                       .height(34)
                       .fontSize(12)
-                      .backgroundColor($r('sys.color.brand'))
+                      .backgroundColor(this.appAccent)
                       .fontColor($r('sys.color.font_on_primary'))
                       .onClick(() => {
                         this.submitFolderInput();
@@ -1093,8 +1099,8 @@ export struct BookshelfTab {
                         Text(`#${tag}`)
                           .fontSize(11)
                           .fontWeight(this.selectedTag === tag ? FontWeight.Medium : FontWeight.Normal)
-                          .fontColor(this.selectedTag === tag ? $r('sys.color.font_on_primary') : $r('sys.color.font_emphasize'))
-                          .backgroundColor(this.selectedTag === tag ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                          .fontColor(this.selectedTag === tag ? $r('sys.color.font_on_primary') : this.appAccentText)
+                          .backgroundColor(this.selectedTag === tag ? this.appAccent : $r('sys.color.comp_background_tertiary'))
                           .padding({ left: 9, right: 9, top: 5, bottom: 5 })
                           .borderRadius(11)
                           .onClick(() => {
@@ -1154,7 +1160,7 @@ export struct BookshelfTab {
                 Row({ space: 10 }) {
                   SymbolGlyph(hit.doc.sourceType === 'github' ? $r('sys.symbol.cloud') : getFormatSymbol(resolveDocFormat(hit.doc)))
                     .fontSize(20)
-                    .fontColor([$r('sys.color.icon_emphasize')])
+                    .fontColor([this.appAccentText])
                   Text(hit.doc.title)
                     .fontSize(15)
                     .fontWeight(FontWeight.Medium)
@@ -1165,13 +1171,13 @@ export struct BookshelfTab {
                   Text(getFormatBadgeLabel(resolveDocFormat(hit.doc), hit.doc.fileName))
                     .fontSize(10)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.brand'))
+                    .fontColor(this.appAccentText)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .padding({ left: 5, right: 5, top: 2, bottom: 2 })
                     .borderRadius(5)
                   Text(this.sourceLabel(hit.doc))
                     .fontSize(11)
-                    .fontColor($r('sys.color.font_emphasize'))
+                    .fontColor(this.appAccentText)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                     .borderRadius(6)
@@ -1188,7 +1194,7 @@ export struct BookshelfTab {
                   Text(hit.matchCount > 0 ? Lf('命中 {0} 处', [String(hit.matchCount)], this.appLang) : L('标题匹配', this.appLang))
                     .fontSize(11)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.brand'))
+                    .fontColor(this.appAccentText)
                 }
                 .width('100%')
 
@@ -1244,7 +1250,7 @@ export struct BookshelfTab {
                   Stack() {
                     SymbolGlyph($r('sys.symbol.folder_fill'))
                       .fontSize(22)
-                      .fontColor([$r('sys.color.brand')])
+                      .fontColor([this.appAccentText])
                   }
                   .width(42)
                   .height(42)
@@ -1255,7 +1261,7 @@ export struct BookshelfTab {
                 Stack() {
                   SymbolGlyph($r('sys.symbol.folder_fill'))
                     .fontSize(22)
-                    .fontColor([$r('sys.color.brand')])
+                    .fontColor([this.appAccentText])
                 }
                 .width(42)
                 .height(42)
@@ -1275,7 +1281,7 @@ export struct BookshelfTab {
                   Text(folder.providerLabel)
                     .fontSize(10)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.brand'))
+                    .fontColor(this.appAccentText)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .padding({ left: 5, right: 5, top: 2, bottom: 2 })
                     .borderRadius(5)
@@ -1291,7 +1297,7 @@ export struct BookshelfTab {
                   }
 
                   if (folder.lastSyncAt > 0) {
-                    Text(formatRelativeTime(folder.lastSyncAt))
+                    Text(formatRelativeTime(folder.lastSyncAt, this.appLang))
                       .fontSize(12)
                       .fontColor($r('sys.color.font_tertiary'))
                   }
@@ -1321,7 +1327,7 @@ export struct BookshelfTab {
               Stack() {
                 SymbolGlyph(getFormatSymbol(resolveDocFormat(doc)))
                   .fontSize(22)
-                  .fontColor([$r('sys.color.icon_emphasize')])
+                  .fontColor([this.appAccentText])
               }
               .width(42)
               .height(42)
@@ -1340,14 +1346,14 @@ export struct BookshelfTab {
                   Text(getFormatBadgeLabel(resolveDocFormat(doc), doc.fileName))
                     .fontSize(10)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.brand'))
+                    .fontColor(this.appAccentText)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .padding({ left: 5, right: 5, top: 2, bottom: 2 })
                     .borderRadius(5)
 
                   Text(this.sourceLabel(doc))
                     .fontSize(11)
-                    .fontColor($r('sys.color.font_emphasize'))
+                    .fontColor(this.appAccentText)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                     .borderRadius(6)
@@ -1355,7 +1361,7 @@ export struct BookshelfTab {
                   if (doc.tags && doc.tags.length > 0) {
                     Text(`#${doc.tags[0]}`)
                       .fontSize(10)
-                      .fontColor($r('sys.color.font_emphasize'))
+                      .fontColor(this.appAccentText)
                   }
 
                   Text(formatBytes(doc.fileSize))
@@ -1367,7 +1373,7 @@ export struct BookshelfTab {
                       .fontSize(12)
                       .fontColor($r('sys.color.font_secondary'))
                   } else if (doc.lastReadAt > 0) {
-                    Text(formatRelativeTime(doc.lastReadAt))
+                    Text(formatRelativeTime(doc.lastReadAt, this.appLang))
                       .fontSize(12)
                       .fontColor($r('sys.color.font_tertiary'))
                   }
