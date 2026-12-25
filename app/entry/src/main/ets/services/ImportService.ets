@@ -13,6 +13,7 @@ import {
   isIndexableForRepoMode
 } from './FileFormatUtil';
 import { L } from './I18n';
+import { buildRemoteDocId } from './SecurityUtil';
 import { StorageService } from './StorageService';
 
 const DOMAIN: number = 0x0000;
@@ -103,7 +104,7 @@ export function scanAndPrunePackageDir(
         }
         const title: string = extractDocTitle(fmt, name, content);
         const docId: string = sourceType === 'github'
-          ? `gh_${repoId}_${relPath.replace(/[^a-zA-Z0-9_]/g, '_')}`
+          ? buildRemoteDocId('gh', repoId, relPath)
           : `zip_${Date.now()}_${outDocs.length}_${name.replace(/[^a-zA-Z0-9_]/g, '_')}`;
         outDocs.push({
           id: docId,

@@ -111,6 +111,15 @@ struct Index {
       const ok: boolean = await AppLockService.authenticate(L('解锁 MD云阅读', this.appLang));
       if (ok) {
         AppStorage.setOrCreate('isAppLocked', false);
+        setTimeout(() => {
+          this.consumePendingOpenDoc();
+        }, 50);
+        GitHubSyncService.autoSyncDueRepos().catch(() => {
+          // ignore auto-sync failure
+        });
+        WebDavSyncService.autoSyncDueWebDavs().catch(() => {
+          // ignore auto-sync failure
+        });
       }
     } finally {
       AppStorage.setOrCreate('isAppLockPrompting', false);
@@ -119,6 +128,9 @@ struct Index {
   }
 
   consumePendingOpenDoc(): void {
+    if (this.isAppLocked) {
+      return;
+    }
     const docId: string = AppStorage.get<string>('pendingOpenDocId') ?? '';
     if (docId.length > 0) {
       AppStorage.setOrCreate('pendingOpenDocId', '');

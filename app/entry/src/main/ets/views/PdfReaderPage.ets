@@ -5,6 +5,7 @@ import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOpt
 import { DocBookmark, DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings, ResolvedLanguage } from '../models/Models';
 import { ExportService } from '../services/ExportService';
 import { L, Lf } from '../services/I18n';
+import { nextUniqueId } from '../services/SecurityUtil';
 import { cloneSettings, StorageService } from '../services/StorageService';
 import { applyPreferredOrientation, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
 
@@ -118,17 +119,22 @@ export struct PdfReaderPage {
   @State passwordError: string = '';
   @State loadErrorMsg: string = '';
   @State loadingDoc: boolean = false;
+  private disposed: boolean = false;
 
   aboutToDisappear(): void {
-    this.persistProgressNow();
+    this.disposed = true;
+    this.persistProgressNow(true);
     this.releaseSafe();
     setKeepScreenOn(false);
   }
 
-  private persistProgressNow(): void {
+  private persistProgressNow(flushSnapshot: boolean = false): void {
     if (this.doc && this.totalPages > 0) {
       const ratio: number = this.totalPages <= 1 ? 1 : (this.currentPageIndex / (this.totalPages - 1));
-      StorageService.getInstance().updateReadProgress(this.doc.id, Math.max(0, Math.min(1, ratio)));
+      StorageService.getInstance().updateReadProgress(this.doc.id, Math.max(0, Math.min(1, ratio)), flushSnapshot);
+      if (flushSnapshot) {
+        StorageService.getInstance().flushBackupSnapshot();
+      }
     }
   }
 
@@ -150,17 +156,23 @@ export struct PdfReaderPage {
     this.listenersRegistered = true;
     try {
       this.pdfController.registerPageCountChangedListener((count: number) => {
+        if (this.disposed) {
+          return;
+        }
         if (count > 0) {
           this.totalPages = count;
         }
       });
       this.pdfController.registerPageChangedListener((pageIndex: number) => {
+        if (this.disposed) {
+          return;
+        }
         this.currentPageIndex = Math.max(0, pageIndex);
         this.jumpPageInput = String(this.currentPageIndex + 1);
         const now: number = Date.now();
         if (now - this.lastSavedAt > 800) {
           this.lastSavedAt = now;
-          this.persistProgressNow();
+          this.persistProgressNow(false);
         }
       });
     } catch {
@@ -193,6 +205,16 @@ export struct PdfReaderPage {
         password,
         initPage
       );
+      if (this.disposed) {
+        if (parseRes === pdfService.ParseResult.PARSE_SUCCESS) {
+          try {
+            this.pdfController.releaseDocument();
+          } catch {
+            // ignore release after dispose
+          }
+        }
+        return;
+      }
       if (parseRes === pdfService.ParseResult.PARSE_SUCCESS) {
         this.docLoaded = true;
         this.needPassword = false;
@@ -346,7 +368,7 @@ export struct PdfReaderPage {
     const pageNum: number = this.currentPageIndex + 1;
     const ratio: number = this.totalPages <= 1 ? 1 : (this.currentPageIndex / (this.totalPages - 1));
     const bm: DocBookmark = {
-      id: `pbm_${Date.now()}`,
+      id: nextUniqueId('pbm'),
       docId: this.doc.id,
       label: this.newBookmarkLabel.trim().length > 0 ? this.newBookmarkLabel.trim() : Lf('第 {0} 页书签', [String(pageNum)], this.appLang),
       excerpt: `${this.doc.title} · P${pageNum}/${Math.max(1, this.totalPages)}`,

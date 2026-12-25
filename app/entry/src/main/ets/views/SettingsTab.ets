@@ -51,12 +51,12 @@ export struct SettingsTab {
 
   aboutToAppear(): void {
     this.reload();
+    this.mirrorDraft = this.settings.defaultMirrorPrefix;
   }
 
   reload(): void {
     const storage: StorageService = StorageService.getInstance();
     this.settings = storage.getSettings();
-    this.mirrorDraft = this.settings.defaultMirrorPrefix;
     this.stats = storage.getStorageStats();
   }
 
@@ -116,6 +116,9 @@ export struct SettingsTab {
         const next: ReaderSettings = cloneSettings(this.settings);
         next.appLockEnabled = targetVal;
         this.updateSettings(next);
+        WidgetRefreshService.refreshAllForms().catch(() => {
+          // ignore widget refresh failure
+        });
         showToastMsg(uiCtx, L(targetVal ? '已开启应用隐私锁' : '已关闭应用隐私锁', this.appLang));
       } else {
         showToastMsg(uiCtx, L('身份验证未通过', this.appLang));
@@ -551,8 +554,9 @@ export struct SettingsTab {
                   .onClick(async () => {
                     try {
                       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-                      const msg: string = await BackupService.importFullBackup(ctx);
+                      const msg: string = await BackupService.importFullBackup(ctx, this.getUIContext(), this.appLang);
                       if (msg.length > 0) {
+                        this.mirrorDraft = StorageService.getInstance().getSettings().defaultMirrorPrefix;
                         showToastMsg(this.getUIContext(), msg);
                       }
                     } catch (err) {
@@ -624,7 +628,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 多语言适配、边界回弹动效与划词高亮避让', ['1.9.5'], this.appLang))
+            Text(Lf('版本 {0} · 安全加固、备份确认与性能调优', ['1.9.6'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

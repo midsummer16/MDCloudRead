@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
+import { fileIo } from '@kit.CoreFileKit';
 import { BlurStrategy, HdsNavDestination, HdsNavDestinationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
 import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, ResolvedLanguage, ShelfFolder, SyncResult, WebDavConfig } from '../models/Models';
 import { ExportService } from '../services/ExportService';
@@ -205,7 +206,17 @@ export struct RepoDetailPage {
     if (action === 'edit') {
       this.openDoc(doc, true);
     } else if (action === 'copy_local') {
-      const text: string = storage.readDocText(doc);
+      let text: string = '';
+      try {
+        if (!fileIo.accessSync(doc.filePath)) {
+          showToastMsg(uiCtx, L('源文件读取失败，无法创建本地副本', this.appLang));
+          return;
+        }
+        text = fileIo.readTextSync(doc.filePath);
+      } catch {
+        showToastMsg(uiCtx, L('源文件读取失败，无法创建本地副本', this.appLang));
+        return;
+      }
       const copy: DocItem = storage.createLocalDoc(doc.title, text);
       showToastMsg(uiCtx, L('已创建本地可编辑副本', this.appLang));
       this.openDoc(copy, true);
@@ -466,7 +477,7 @@ export struct RepoDetailPage {
                 )
               )
             }
-          }, (doc: DocItem) => `${doc.id}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
+          }, (doc: DocItem) => `${doc.id}_${doc.title}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
         } else {
           ForEach(this.getTreeNodes(), (node: RepoTreeNode) => {
             ListItem() {
@@ -554,7 +565,7 @@ export struct RepoDetailPage {
                 )
               )
             }
-          }, (node: RepoTreeNode) => `${node.path}_${node.isDir}_${node.childCount}_${node.doc ? node.doc.isFavorite : false}_${node.doc ? Math.round(node.doc.scrollProgress * 100) : 0}`)
+          }, (node: RepoTreeNode) => `${node.path}_${node.isDir}_${node.childCount}_${node.doc ? node.doc.title : ''}_${node.doc ? node.doc.isFavorite : false}_${node.doc ? Math.round(node.doc.scrollProgress * 100) : 0}`)
         }
 
         ListItem() {

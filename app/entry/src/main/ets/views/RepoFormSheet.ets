@@ -1,6 +1,7 @@
 import { GitProviderType, ParsedGitHubRepo, RepoConfig, RepoIndexMode, ResolvedLanguage } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L } from '../services/I18n';
+import { normalizeSafeRelPath } from '../services/SecurityUtil';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { showToastMsg } from './ThemeHelper';
@@ -65,33 +66,52 @@ export struct RepoFormSheet {
       showToastMsg(this.getUIContext(), L('请输入有效的仓库地址或 owner/repo', this.appLang));
       return;
     }
+    const rawSub: string = this.subPathInput.trim();
+    const cleanSub: string = rawSub.length > 0 ? normalizeSafeRelPath(rawSub) : '';
+    if (rawSub.length > 0 && cleanSub.length === 0) {
+      showToastMsg(this.getUIContext(), L('子目录路径不合法，禁止包含 .. 或绝对路径', this.appLang));
+      return;
+    }
     const finalProvider: GitProviderType = parsed.provider ?? this.provider;
     const finalBaseUrl: string = this.baseUrlInput.trim().length > 0 ? this.baseUrlInput.trim() : (parsed.baseUrl ?? '');
     this.saving = true;
     try {
       const isNew: boolean = this.editRepo === undefined;
-      const repoId: string = this.editRepo ? this.editRepo.id : `repo_${Date.now()}`;
+      const latest: RepoConfig | undefined = this.editRepo
+        ? (StorageService.getInstance().getRepoById(this.editRepo.id) ?? this.editRepo)
+        : undefined;
+      const repoId: string = latest ? latest.id : `repo_${Date.now()}`;
       const cleanName: string = this.displayNameInput.trim().length > 0
         ? this.displayNameInput.trim()
         : `${parsed.owner}/${parsed.repo}`;
+      const nextBranch: string = this.branchInput.trim() || 'main';
+      const syncSourceChanged: boolean = latest !== undefined && (
+        latest.owner !== parsed.owner ||
+        latest.repo !== parsed.repo ||
+        latest.branch !== nextBranch ||
+        latest.subPath !== cleanSub ||
+        (latest.indexMode ?? 'docs') !== this.indexMode ||
+        (latest.provider ?? 'github') !== finalProvider ||
+        (latest.baseUrl ?? '') !== finalBaseUrl
+      );
 
       const nextRepo: RepoConfig = {
         id: repoId,
         name: cleanName,
         owner: parsed.owner,
         repo: parsed.repo,
-        branch: this.branchInput.trim() || 'main',
-        subPath: this.subPathInput.trim().replace(/^\/+/, '').replace(/\/+$/, ''),
+        branch: nextBranch,
+        subPath: cleanSub,
         isPrivate: this.isPrivate,
         mirrorPrefix: this.mirrorInput.trim(),
         autoSync: this.autoSync,
         syncIntervalMinutes: this.intervalMinutes,
         wifiOnly: this.wifiOnly,
-        lastCommitSha: this.editRepo ? this.editRepo.lastCommitSha : '',
-        lastEtag: this.editRepo ? this.editRepo.lastEtag : '',
-        lastSyncAt: this.editRepo ? this.editRepo.lastSyncAt : 0,
-        docCount: this.editRepo ? this.editRepo.docCount : 0,
-        hasUnreadUpdate: this.editRepo ? this.editRepo.hasUnreadUpdate : false,
+        lastCommitSha: (latest && !syncSourceChanged) ? latest.lastCommitSha : '',
+        lastEtag: (latest && !syncSourceChanged) ? latest.lastEtag : '',
+        lastSyncAt: latest ? latest.lastSyncAt : 0,
+        docCount: latest ? latest.docCount : 0,
+        hasUnreadUpdate: latest ? latest.hasUnreadUpdate : false,
         lastError: '',
         indexMode: this.indexMode,
         provider: finalProvider,

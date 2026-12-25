@@ -7,6 +7,12 @@ import { detectFileFormat, extractDocTitle, extractMarkdownTags, getMimeByFormat
 import { GitHubSyncService } from './GitHubSyncService';
 import { L, Lf } from './I18n';
 import { isAllowedAssetFileName } from './ImportService';
+import {
+  buildRemoteDocId,
+  isSafeEntityId,
+  normalizeSafeRelPath,
+  resolveSameOriginWebDavHref
+} from './SecurityUtil';
 import { StorageService } from './StorageService';
 import { TokenVaultService } from './TokenVaultService';
 
@@ -136,6 +142,11 @@ function parsePropfindXml(xmlText: string, requestUrl: string): Array<DavEntry> 
   return entries;
 }
 
+interface DavCollectState {
+  files: Array<DavEntry>;
+  truncated: boolean;
+}
+
 async function rcpFetch(
   url: string,
   method: string,
@@ -146,7 +157,12 @@ async function rcpFetch(
     requestConfiguration: {
       transfer: {
         autoRedirect: true,
-        maxAutoRedirects: 5
+        maxAutoRedirects: 5,
+        timeout: {
+          connectMs: 15000,
+          transferMs: 45000,
+          inactivityMs: 20000
+        }
       }
     }
   });
@@ -189,6 +205,45 @@ function ensureParentDir(storage: StorageService, filePath: string): void {
   }
 }
 
+function saveWebDavConflictCopy(storage: StorageService, doc: DocItem, bytes: ArrayBuffer): void {
+  const ts: number = Date.now();
+  const dotIdx: number = doc.fileName.lastIndexOf('.');
+  const stem: string = dotIdx > 0 ? doc.fileName.slice(0, dotIdx) : doc.fileName;
+  const ext: string = dotIdx > 0 ? doc.fileName.slice(dotIdx) : '';
+  const conflictName: string = `${stem}.conflict_${ts}${ext}`;
+  const conflictDir: string = `${storage.getLocalDocsDir()}/conflict_${ts}`;
+  const conflictPath: string = `${conflictDir}/${conflictName}`;
+  storage.ensureDir(conflictDir);
+  writeBufferSync(conflictPath, bytes);
+  const fmt: DocFileFormat = detectFileFormat(doc.fileName) ?? 'txt';
+  let content: string | undefined = undefined;
+  if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && bytes.byteLength <= 512 * 1024) {
+    try {
+      content = fileIo.readTextSync(conflictPath);
+    } catch {
+      content = undefined;
+    }
+  }
+  storage.addLocalDocs([{
+    id: `conflict_${ts}`,
+    title: `${doc.title} (${L('冲突副本')})`,
+    fileName: conflictName,
+    relativePath: conflictName,
+    sourceType: 'local',
+    repoId: '',
+    filePath: conflictPath,
+    baseDir: conflictDir,
+    fileSize: bytes.byteLength,
+    updatedAt: ts,
+    lastReadAt: 0,
+    scrollProgress: 0,
+    isFavorite: false,
+    fileFormat: fmt,
+    tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : [],
+    folderId: doc.folderId ?? ''
+  }]);
+}
+
 export class WebDavSyncService {
   private static syncingIds: Set<string> = new Set<string>();
 
@@ -226,9 +281,10 @@ export class WebDavSyncService {
     rootDecoded: string,
     depth: number,
     headers: rcp.RequestHeaders,
-    outFiles: Array<DavEntry>
+    state: DavCollectState
   ): Promise<void> {
-    if (depth > MAX_DEPTH || outFiles.length >= MAX_FILES) {
+    if (depth > MAX_DEPTH || state.files.length >= MAX_FILES) {
+      state.truncated = true;
       return;
     }
     const propUrl: string = dirUrl.endsWith('/') ? dirUrl : `${dirUrl}/`;
@@ -241,20 +297,29 @@ export class WebDavSyncService {
       propHeaders['authorization'] = headers['authorization'];
     }
     const res: DavHttpResponse = await rcpFetch(propUrl, 'PROPFIND', propHeaders, body);
-    if (res.statusCode !== 207 && !(res.statusCode >= 200 && res.statusCode < 300)) {
-      throw new Error(Lf('PROPFIND 失败 (HTTP {0})', [String(res.statusCode)]));
+    const hasMultistatus: boolean = /<(?:\w+:)?multistatus\b/i.test(res.bodyText);
+    const hasResponse: boolean = /<(?:\w+:)?response\b/i.test(res.bodyText);
+    if (res.statusCode !== 207 || !hasMultistatus || !hasResponse) {
+      throw new Error(Lf('PROPFIND 响应异常 (HTTP {0})', [String(res.statusCode)]));
     }
     const entries: Array<DavEntry> = parsePropfindXml(res.bodyText, propUrl);
-    for (let i = 0; i < entries.length && outFiles.length < MAX_FILES; i++) {
+    for (let i = 0; i < entries.length; i++) {
+      if (state.files.length >= MAX_FILES) {
+        state.truncated = true;
+        break;
+      }
       const entry: DavEntry = entries[i];
       if (!entry.decodedPath.startsWith(rootDecoded)) {
         continue;
       }
+      const safeUrl: string = resolveSameOriginWebDavHref(entry.href, origin);
+      if (safeUrl.length === 0) {
+        continue;
+      }
       if (entry.isCollection) {
-        const subUrl: string = entry.href.startsWith('http') ? entry.href : `${origin}${normalizePath(entry.href)}`;
-        await WebDavSyncService.collectRemoteFiles(origin, subUrl, rootDecoded, depth + 1, headers, outFiles);
+        await WebDavSyncService.collectRemoteFiles(origin, safeUrl, rootDecoded, depth + 1, headers, state);
       } else {
-        outFiles.push(entry);
+        state.files.push(entry);
       }
     }
   }
@@ -270,7 +335,10 @@ export class WebDavSyncService {
     }
     const password: string = await TokenVaultService.getWebDavPassword(cfg.id);
     const origin: string = extractOrigin(cfg.serverUrl.trim());
-    const targetUrl: string = doc.remoteHref.startsWith('http') ? doc.remoteHref : `${origin}${normalizePath(doc.remoteHref)}`;
+    const targetUrl: string = resolveSameOriginWebDavHref(doc.remoteHref, origin);
+    if (targetUrl.length === 0) {
+      return { success: false, updated: false, docCount: 0, message: L('远端文档路径无效或跨源，已拒绝访问') };
+    }
     const authHeaders: rcp.RequestHeaders = {};
     if (cfg.username.trim().length > 0 || password.length > 0) {
       authHeaders['authorization'] = encodeBasicAuth(cfg.username.trim(), password);
@@ -279,17 +347,20 @@ export class WebDavSyncService {
     try {
       // Conflict check via HEAD before overwriting remote
       if (doc.remoteEtag && doc.remoteEtag.length > 0) {
-        try {
-          const headRes: DavHttpResponse = await rcpFetch(targetUrl, 'HEAD', authHeaders);
+        const headRes: DavHttpResponse = await rcpFetch(targetUrl, 'HEAD', authHeaders);
+        if (headRes.statusCode !== 405 && headRes.statusCode !== 501) {
+          if (headRes.statusCode === 401 || headRes.statusCode === 403 || headRes.statusCode >= 500) {
+            return {
+              success: false,
+              updated: false,
+              docCount: 0,
+              message: Lf('推送前校验失败 (HTTP {0})', [String(headRes.statusCode)])
+            };
+          }
           if (headRes.statusCode >= 200 && headRes.statusCode < 300 && headRes.etag.length > 0 && headRes.etag !== doc.remoteEtag) {
             const getRes: DavHttpResponse = await rcpFetch(targetUrl, 'GET', authHeaders);
             if (getRes.bodyBytes && getRes.bodyBytes.byteLength > 0) {
-              const conflictName: string = `${doc.fileName}.conflict_${Date.now()}`;
-              const lastSlash: number = doc.filePath.lastIndexOf('/');
-              const parentDir: string = lastSlash > 0 ? doc.filePath.slice(0, lastSlash) : doc.baseDir;
-              const conflictPath: string = `${parentDir}/${conflictName}`;
-              ensureParentDir(storage, conflictPath);
-              writeBufferSync(conflictPath, getRes.bodyBytes);
+              saveWebDavConflictCopy(storage, doc, getRes.bodyBytes);
             }
             return {
               success: false,
@@ -298,8 +369,6 @@ export class WebDavSyncService {
               message: L('远端文件已被其他设备更新，已保留远端副本冲突备份，请手动合并')
             };
           }
-        } catch {
-          // proceed if HEAD not supported by server
         }
       }
 
@@ -310,7 +379,22 @@ export class WebDavSyncService {
       if (authHeaders['authorization'] !== undefined) {
         putHeaders['authorization'] = authHeaders['authorization'];
       }
+      if (doc.remoteEtag && doc.remoteEtag.length > 0) {
+        putHeaders['If-Match'] = `"${doc.remoteEtag}"`;
+      }
       const putRes: DavHttpResponse = await rcpFetch(targetUrl, 'PUT', putHeaders, content);
+      if (putRes.statusCode === 412) {
+        const getRes: DavHttpResponse = await rcpFetch(targetUrl, 'GET', authHeaders);
+        if (getRes.bodyBytes && getRes.bodyBytes.byteLength > 0) {
+          saveWebDavConflictCopy(storage, doc, getRes.bodyBytes);
+        }
+        return {
+          success: false,
+          updated: false,
+          docCount: 1,
+          message: L('远端文件已被其他设备更新，已保留远端副本冲突备份，请手动合并')
+        };
+      }
       if (putRes.statusCode >= 200 && putRes.statusCode < 300) {
         storage.updateDocSyncMeta(doc.id, putRes.etag || doc.remoteEtag || '', false);
         return { success: true, updated: true, docCount: 1, message: L('已保存并同步回 WebDAV') };
@@ -359,17 +443,23 @@ export class WebDavSyncService {
       }
 
       // 2. Recursively list remote entries via PROPFIND
+      if (!isSafeEntityId(cfg.id)) {
+        throw new Error(L('WebDAV 配置 ID 不合法'));
+      }
       const rootUrl: string = joinServerAndPath(cfg.serverUrl, cfg.remotePath);
       const origin: string = extractOrigin(cfg.serverUrl.trim());
       const rootDecoded: string = stripTrailingSlash(safeDecodePath(normalizePath(rootUrl)));
-      const remoteFiles: Array<DavEntry> = [];
-      await WebDavSyncService.collectRemoteFiles(origin, rootUrl, rootDecoded, 0, authHeaders, remoteFiles);
+      const collectState: DavCollectState = { files: [], truncated: false };
+      await WebDavSyncService.collectRemoteFiles(origin, rootUrl, rootDecoded, 0, authHeaders, collectState);
+      const remoteFiles: Array<DavEntry> = collectState.files;
 
       const indexMode: RepoIndexMode = cfg.indexMode ?? 'docs';
       const davRootDir: string = `${storage.getWebDavDir()}/${cfg.id}`;
       storage.ensureDir(davRootDir);
       const nextDocs: Array<DocItem> = [];
+      const seenRelPaths: Set<string> = new Set<string>();
       let downloadedCount: number = 0;
+      let failedCount: number = 0;
 
       for (let i = 0; i < remoteFiles.length; i++) {
         const entry: DavEntry = remoteFiles[i];
@@ -381,13 +471,18 @@ export class WebDavSyncService {
         if (entry.size > MAX_FILE_BYTES) {
           continue;
         }
-        const relPath: string = entry.decodedPath.slice(rootDecoded.length).replace(/^\/+/, '');
-        if (relPath.length === 0 || relPath.includes('..')) {
+        const rawRel: string = entry.decodedPath.slice(rootDecoded.length).replace(/^\/+/, '');
+        const relPath: string = normalizeSafeRelPath(rawRel);
+        if (relPath.length === 0) {
+          continue;
+        }
+        const fileUrl: string = resolveSameOriginWebDavHref(entry.href, origin);
+        if (fileUrl.length === 0) {
           continue;
         }
         const localPath: string = `${davRootDir}/${relPath}`;
         const prevDoc: DocItem | undefined = existingMap.get(relPath);
-        const fileUrl: string = entry.href.startsWith('http') ? entry.href : `${origin}${normalizePath(entry.href)}`;
+        seenRelPaths.add(relPath);
 
         let needsDownload: boolean = true;
         if (!force && prevDoc && fileIo.accessSync(localPath)) {
@@ -402,12 +497,24 @@ export class WebDavSyncService {
         }
 
         if (needsDownload) {
-          const getRes: DavHttpResponse = await rcpFetch(fileUrl, 'GET', authHeaders);
-          if (getRes.statusCode >= 200 && getRes.statusCode < 300 && getRes.bodyBytes) {
-            ensureParentDir(storage, localPath);
-            writeBufferSync(localPath, getRes.bodyBytes);
-            downloadedCount += 1;
-          } else {
+          let dlOk: boolean = false;
+          try {
+            const getRes: DavHttpResponse = await rcpFetch(fileUrl, 'GET', authHeaders);
+            if (getRes.statusCode >= 200 && getRes.statusCode < 300 && getRes.bodyBytes &&
+              getRes.bodyBytes.byteLength <= MAX_FILE_BYTES) {
+              ensureParentDir(storage, localPath);
+              writeBufferSync(localPath, getRes.bodyBytes);
+              downloadedCount += 1;
+              dlOk = true;
+            }
+          } catch {
+            dlOk = false;
+          }
+          if (!dlOk) {
+            failedCount += 1;
+            if (prevDoc && isIndexable && fileIo.accessSync(prevDoc.filePath)) {
+              nextDocs.push(prevDoc);
+            }
             continue;
           }
         }
@@ -424,7 +531,7 @@ export class WebDavSyncService {
             }
           }
           const title: string = extractDocTitle(fmt, entry.name, content);
-          const docId: string = `dav_${cfg.id}_${relPath.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+          const docId: string = buildRemoteDocId('dav', cfg.id, relPath);
           nextDocs.push({
             id: docId,
             title: title,
@@ -433,7 +540,7 @@ export class WebDavSyncService {
             sourceType: 'webdav',
             repoId: '',
             webdavId: cfg.id,
-            remoteHref: entry.href,
+            remoteHref: normalizePath(entry.href),
             remoteEtag: entry.etag,
             localModified: false,
             filePath: localPath,
@@ -444,8 +551,21 @@ export class WebDavSyncService {
             scrollProgress: prevDoc ? prevDoc.scrollProgress : 0,
             isFavorite: prevDoc ? prevDoc.isFavorite : false,
             fileFormat: fmt,
-            tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : (prevDoc ? prevDoc.tags : [])
+            tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : (prevDoc ? prevDoc.tags : []),
+            folderId: prevDoc ? (prevDoc.folderId ?? '') : ''
           });
+        }
+      }
+
+      if (remoteFiles.length > 0 && nextDocs.length === 0 && failedCount > 0) {
+        throw new Error(L('WebDAV 文件下载全部失败，已保留原有缓存'));
+      }
+      if (collectState.truncated) {
+        for (let i = 0; i < existingDocs.length; i++) {
+          const d: DocItem = existingDocs[i];
+          if (!seenRelPaths.has(d.relativePath) && fileIo.accessSync(d.filePath)) {
+            nextDocs.push(d);
+          }
         }
       }
 
@@ -456,13 +576,15 @@ export class WebDavSyncService {
       cfg.lastError = '';
       storage.saveWebDavConfig(cfg);
 
-      hilog.info(DOMAIN, TAG, 'Synced WebDAV %{public}s: total=%{public}d dl=%{public}d push=%{public}d',
-        cfg.name, nextDocs.length, downloadedCount, pushedCount);
+      hilog.info(DOMAIN, TAG, 'Synced WebDAV %{public}s: total=%{public}d dl=%{public}d push=%{public}d fail=%{public}d',
+        cfg.name, nextDocs.length, downloadedCount, pushedCount, failedCount);
+      const extraHint: string = (collectState.truncated ? L('（已达 400 份上限，未覆盖文档已保留）') : '') +
+        (failedCount > 0 ? Lf('（{0} 份下载失败已保留旧版）', [String(failedCount)]) : '');
       return {
         success: true,
         updated: downloadedCount > 0 || pushedCount > 0,
         docCount: nextDocs.length,
-        message: Lf('WebDAV 同步完成：{0} 份（拉取 {1}，推送 {2}）', [String(nextDocs.length), String(downloadedCount), String(pushedCount)])
+        message: `${Lf('WebDAV 同步完成：{0} 份（拉取 {1}，推送 {2}）', [String(nextDocs.length), String(downloadedCount), String(pushedCount)])}${extraHint}`
       };
     } catch (err) {
       const msg: string = GitHubSyncService.formatSyncError(err as Object);

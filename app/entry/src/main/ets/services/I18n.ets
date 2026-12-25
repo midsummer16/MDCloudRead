@@ -24,18 +24,6 @@ export const LANGUAGE_OPTIONS: Array<LanguageOption> = [
   { code: 'fr', nativeLabel: 'Français' }
 ];
 
-const NATIVE_NAMES: Record<string, string> = {
-  'zh-Hans': '简体中文',
-  'zh-Hant': '繁體中文',
-  'en': 'English',
-  'ja': '日本語',
-  'ko': '한국어',
-  'ar': 'العربية',
-  'de': 'Deutsch',
-  'it': 'Italiano',
-  'fr': 'Français'
-};
-
 const SYSTEM_LOCALE_TAGS: Record<string, string> = {
   'zh-Hans': 'zh-Hans',
   'zh-Hant': 'zh-Hant',
@@ -167,7 +155,12 @@ export function toSystemLocaleTag(lang: ResolvedLanguage): string {
 }
 
 export function getLanguageNativeName(lang: ResolvedLanguage): string {
-  return NATIVE_NAMES[lang] ?? 'English';
+  for (let i = 0; i < LANGUAGE_OPTIONS.length; i++) {
+    if (LANGUAGE_OPTIONS[i].code === lang) {
+      return LANGUAGE_OPTIONS[i].nativeLabel;
+    }
+  }
+  return 'English';
 }
 
 export function getCurrentLang(): ResolvedLanguage {

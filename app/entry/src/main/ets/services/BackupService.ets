@@ -1,8 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
-import { DocAnnotation, DocBookmark, DocItem, ReaderSettings, RepoConfig, ShelfFolder, WebDavConfig } from '../models/Models';
+import { DocAnnotation, DocBookmark, DocItem, ReaderSettings, RepoConfig, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
+import { chooseDialogOption } from '../views/ThemeHelper';
 import { L, Lf } from './I18n';
+import { normalizeSafeRelPath } from './SecurityUtil';
 import { StorageService } from './StorageService';
 
 interface BackupManifest {
@@ -18,7 +20,7 @@ interface BackupManifest {
   settings: ReaderSettings;
 }
 
-function copyDirRecursive(srcDir: string, dstDir: string, storage: StorageService): void {
+function copyDirRecursive(srcDir: string, dstDir: string, storage: StorageService, overwrite: boolean = true): void {
   if (!fileIo.accessSync(srcDir)) {
     return;
   }
@@ -36,8 +38,8 @@ function copyDirRecursive(srcDir: string, dstDir: string, storage: StorageServic
     try {
       const st: fileIo.Stat = fileIo.statSync(srcPath);
       if (st.isDirectory()) {
-        copyDirRecursive(srcPath, dstPath, storage);
-      } else {
+        copyDirRecursive(srcPath, dstPath, storage, overwrite);
+      } else if (overwrite || !fileIo.accessSync(dstPath)) {
         fileIo.copyFileSync(srcPath, dstPath);
       }
     } catch {
@@ -54,31 +56,10 @@ function toRelUnderLocalDocs(absPath: string, localDocsDir: string): string {
   return '';
 }
 
-function writeBufferToUri(uri: string, filePath: string): void {
-  const srcFile: fileIo.File = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
+function copyFileStream(src: string, dst: string): void {
+  const srcFile: fileIo.File = fileIo.openSync(src, fileIo.OpenMode.READ_ONLY);
   const dstFile: fileIo.File = fileIo.openSync(
-    uri,
-    fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-  );
-  try {
-    const buf: ArrayBuffer = new ArrayBuffer(65536);
-    while (true) {
-      const n: number = fileIo.readSync(srcFile.fd, buf);
-      if (n <= 0) {
-        break;
-      }
-      fileIo.writeSync(dstFile.fd, buf, { length: n });
-    }
-  } finally {
-    fileIo.closeSync(srcFile);
-    fileIo.closeSync(dstFile);
-  }
-}
-
-function copyUriToFile(uri: string, destPath: string): void {
-  const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-  const dstFile: fileIo.File = fileIo.openSync(
-    destPath,
+    dst,
     fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
   );
   try {
@@ -133,7 +114,7 @@ export class BackupService {
 
       const manifest: BackupManifest = {
         schemaVersion: 3,
-        appVersion: '1.9.5',
+        appVersion: '1.9.6',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),
@@ -160,7 +141,7 @@ export class BackupService {
       if (!uris || uris.length === 0) {
         return false;
       }
-      writeBufferToUri(uris[0], tmpZip);
+      copyFileStream(tmpZip, uris[0]);
       return true;
     } finally {
       storage.removeDirRecursive(stageDir);
@@ -174,12 +155,16 @@ export class BackupService {
     }
   }
 
-  static async importFullBackup(context: common.UIAbilityContext): Promise<string> {
+  static async importFullBackup(
+    context: common.UIAbilityContext,
+    uiCtx: UIContext,
+    lang?: ResolvedLanguage
+  ): Promise<string> {
     const storage: StorageService = StorageService.getInstance();
     const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
     const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 1;
-    options.fileSuffixFilters = [`${L('ZIP 备份包 (.zip)')}|.zip`];
+    options.fileSuffixFilters = [`${L('ZIP 备份包 (.zip)', lang)}|.zip`];
 
     const uris: Array<string> = await docPicker.select(options);
     if (!uris || uris.length === 0) {
@@ -193,7 +178,7 @@ export class BackupService {
     storage.ensureDir(extractDir);
 
     try {
-      copyUriToFile(uris[0], tmpZip);
+      copyFileStream(uris[0], tmpZip);
       await zlib.decompressFile(tmpZip, extractDir, {});
 
       let rootDir: string = extractDir;
@@ -208,55 +193,99 @@ export class BackupService {
       }
       const manifestPath: string = `${rootDir}/manifest.json`;
       if (!fileIo.accessSync(manifestPath)) {
-        throw new Error(L('备份包缺少 manifest.json，请确认是 MD云阅读导出的备份'));
+        throw new Error(L('备份包缺少 manifest.json，请确认是 MD云阅读导出的备份', lang));
       }
       const rawJson: string = fileIo.readTextSync(manifestPath);
       const manifest: BackupManifest = JSON.parse(rawJson) as BackupManifest;
+      const manifestDocs: Array<DocItem> = Array.isArray(manifest.docs) ? manifest.docs : [];
+      const repos: Array<RepoConfig> = Array.isArray(manifest.repos) ? manifest.repos : [];
+      const webdavs: Array<WebDavConfig> = Array.isArray(manifest.webdavs) ? manifest.webdavs : [];
+
+      const choice: number = await chooseDialogOption(
+        uiCtx,
+        L('确认恢复整库备份', lang),
+        Lf(
+          '备份含 {0} 份本地文档、{1} 个 Git 仓、{2} 个 WebDAV。\n「智能合并」将保留本地较新文档与当前设置；「覆盖恢复」将用备份覆盖同名文档与设置。',
+          [String(manifestDocs.length), String(repos.length), String(webdavs.length)],
+          lang
+        ),
+        [
+          { text: L('取消', lang), color: '#5C6270' },
+          { text: L('智能合并', lang), color: '#0A59F7' },
+          { text: L('覆盖恢复', lang), color: '#E84026' }
+        ]
+      );
+      if (choice <= 0) {
+        return '';
+      }
+      const overwriteMode: boolean = choice === 2;
 
       const localDocsDir: string = storage.getLocalDocsDir();
-      if (fileIo.accessSync(`${rootDir}/local_docs`)) {
-        copyDirRecursive(`${rootDir}/local_docs`, localDocsDir, storage);
-      }
+      const backupLocalDir: string = `${rootDir}/local_docs`;
       if (fileIo.accessSync(`${rootDir}/fonts`)) {
-        copyDirRecursive(`${rootDir}/fonts`, storage.getFontsDir(), storage);
+        copyDirRecursive(`${rootDir}/fonts`, storage.getFontsDir(), storage, overwriteMode);
+      }
+
+      const existingMap: Map<string, DocItem> = new Map<string, DocItem>();
+      const curDocs: Array<DocItem> = storage.getAllDocs();
+      for (let i = 0; i < curDocs.length; i++) {
+        existingMap.set(curDocs[i].id, curDocs[i]);
+      }
+
+      if (overwriteMode && fileIo.accessSync(backupLocalDir)) {
+        copyDirRecursive(backupLocalDir, localDocsDir, storage, true);
       }
 
       const restoredDocs: Array<DocItem> = [];
-      if (Array.isArray(manifest.docs)) {
-        for (let i = 0; i < manifest.docs.length; i++) {
-          const d: DocItem = manifest.docs[i];
-          const relFile: string = (d.filePath.startsWith('/') || d.filePath.includes('..')) ? '' : d.filePath;
-          if (relFile.length === 0) {
+      for (let i = 0; i < manifestDocs.length; i++) {
+        const d: DocItem = manifestDocs[i];
+        const relFile: string = normalizeSafeRelPath(d.filePath ?? '');
+        if (relFile.length === 0) {
+          continue;
+        }
+        const safeBase: string = normalizeSafeRelPath(d.baseDir ?? '');
+        const absFile: string = `${localDocsDir}/${relFile}`;
+        const absBase: string = safeBase.length > 0 ? `${localDocsDir}/${safeBase}` : localDocsDir;
+        if (!overwriteMode) {
+          const existing: DocItem | undefined = existingMap.get(d.id);
+          if (existing && existing.updatedAt >= d.updatedAt) {
             continue;
           }
-          const absFile: string = `${localDocsDir}/${relFile}`;
-          const safeBase: string = (!d.baseDir.startsWith('/') && !d.baseDir.includes('..')) ? d.baseDir : '';
-          const absBase: string = safeBase.length > 0 ? `${localDocsDir}/${safeBase}` : localDocsDir;
-          if (fileIo.accessSync(absFile)) {
-            restoredDocs.push({
-              id: d.id,
-              title: d.title,
-              fileName: d.fileName,
-              relativePath: d.relativePath,
-              sourceType: d.sourceType,
-              repoId: d.repoId,
-              filePath: absFile,
-              baseDir: absBase,
-              fileSize: d.fileSize,
-              updatedAt: d.updatedAt,
-              lastReadAt: d.lastReadAt,
-              scrollProgress: d.scrollProgress,
-              isFavorite: d.isFavorite,
-              fileFormat: d.fileFormat,
-              tags: d.tags,
-              folderId: d.folderId
-            });
+          const srcFile: string = `${backupLocalDir}/${relFile}`;
+          if (!fileIo.accessSync(srcFile)) {
+            continue;
           }
+          const parentSlash: number = absFile.lastIndexOf('/');
+          if (parentSlash > 0) {
+            storage.ensureDir(absFile.slice(0, parentSlash));
+          }
+          fileIo.copyFileSync(srcFile, absFile);
+          if (safeBase.length > 0 && fileIo.accessSync(`${backupLocalDir}/${safeBase}`)) {
+            copyDirRecursive(`${backupLocalDir}/${safeBase}`, absBase, storage, false);
+          }
+        }
+        if (fileIo.accessSync(absFile)) {
+          restoredDocs.push({
+            id: d.id,
+            title: d.title,
+            fileName: d.fileName,
+            relativePath: d.relativePath,
+            sourceType: d.sourceType,
+            repoId: d.repoId,
+            filePath: absFile,
+            baseDir: absBase,
+            fileSize: d.fileSize,
+            updatedAt: d.updatedAt,
+            lastReadAt: d.lastReadAt,
+            scrollProgress: d.scrollProgress,
+            isFavorite: d.isFavorite,
+            fileFormat: d.fileFormat,
+            tags: d.tags,
+            folderId: d.folderId
+          });
         }
       }
 
-      const repos: Array<RepoConfig> = Array.isArray(manifest.repos) ? manifest.repos : [];
-      const webdavs: Array<WebDavConfig> = Array.isArray(manifest.webdavs) ? manifest.webdavs : [];
       storage.importBackupSnapshot(
         restoredDocs,
         repos,
@@ -264,10 +293,11 @@ export class BackupService {
         manifest.settings,
         Array.isArray(manifest.bookmarks) ? manifest.bookmarks : undefined,
         Array.isArray(manifest.annotations) ? manifest.annotations : undefined,
-        Array.isArray(manifest.folders) ? manifest.folders : undefined
+        Array.isArray(manifest.folders) ? manifest.folders : undefined,
+        overwriteMode
       );
 
-      return Lf('已恢复 {0} 份文档、{1} 个 Git 仓、{2} 个 WebDAV（私有凭据需重填）', [String(restoredDocs.length), String(repos.length), String(webdavs.length)]);
+      return Lf('已恢复 {0} 份文档、{1} 个 Git 仓、{2} 个 WebDAV（私有凭据需重填）', [String(restoredDocs.length), String(repos.length), String(webdavs.length)], lang);
     } finally {
       storage.removeDirRecursive(extractDir);
       try {

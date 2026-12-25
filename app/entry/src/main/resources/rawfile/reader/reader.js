@@ -1133,11 +1133,31 @@
   }
 
   function sanitizeUrlAttr(val) {
-    var trimmed = (val || '').trim();
+    var trimmed = (val || '').replace(/[\u0000-\u0020]+/g, '');
     if (!trimmed) return '';
     if (/^(javascript|vbscript|file):/i.test(trimmed)) return '';
-    if (/^data:/i.test(trimmed) && !/^data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml);/i.test(trimmed)) return '';
+    if (/^data:/i.test(trimmed) && !/^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(trimmed)) return '';
     return trimmed;
+  }
+
+  function sanitizeCssText(css) {
+    var out = (css || '').replace(/\/\*[\s\S]*?\*\//g, '');
+    out = out.replace(/\\([0-9a-fA-F]{1,6})[\t\r\n\f ]?/g, function (_m, hex) {
+      var code = parseInt(hex, 16);
+      return (!isNaN(code) && code > 0 && code <= 0x10ffff) ? String.fromCodePoint(code) : '';
+    });
+    out = out.replace(/\\([^\r\n\f0-9a-fA-F])/g, '$1');
+    out = out.replace(/@import\b[^;{}]*;?/gi, '');
+    out = out.replace(/expression\s*\(/gi, 'none(');
+    out = out.replace(/url\s*\(\s*([^)]*)\)/gi, function (_m, inner) {
+      var raw = (inner || '').trim().replace(/^['"]|['"]$/g, '').replace(/[\u0000-\u0020]+/g, '');
+      if (raw.charAt(0) === '#' || /^https:\/\/cloudread\.local\//i.test(raw) ||
+        /^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(raw)) {
+        return 'url(' + inner + ')';
+      }
+      return 'none';
+    });
+    return out;
   }
 
   function isUnsafeExternalSvgHref(val) {
@@ -1145,7 +1165,8 @@
   }
 
   function sanitizeSvgElementTree(el) {
-    var forbidden = ['script', 'iframe', 'object', 'embed', 'link', 'audio', 'video', 'form', 'input', 'button', 'meta'];
+    var forbidden = ['script', 'iframe', 'object', 'embed', 'link', 'audio', 'video', 'form', 'input', 'button', 'meta',
+      'animate', 'animatetransform', 'animatemotion', 'set', 'foreignobject', 'handler', 'discard'];
     var children = el.children ? Array.prototype.slice.call(el.children) : [];
     for (var i = 0; i < children.length; i++) {
       var child = children[i];
@@ -1164,13 +1185,18 @@
         var value = attr.value || '';
         if (name.indexOf('on') === 0) {
           el.removeAttribute(attr.name);
-        } else if (name === 'href' || name === 'xlink:href' || name === 'src') {
+        } else if (name === 'href' || name === 'xlink:href' || name === 'src' || name === 'action' || name === 'formaction') {
           var cleanUrl = sanitizeUrlAttr(value);
           if (!cleanUrl || isUnsafeExternalSvgHref(cleanUrl)) {
             el.removeAttribute(attr.name);
           }
-        } else if (name === 'style' && /url\s*\(\s*['"]?https?:/i.test(value)) {
-          el.removeAttribute(attr.name);
+        } else if (name === 'style') {
+          var cleanSvgStyle = sanitizeCssText(value).trim();
+          if (!cleanSvgStyle) {
+            el.removeAttribute(attr.name);
+          } else {
+            el.setAttribute(attr.name, cleanSvgStyle);
+          }
         }
       }
     }
@@ -1187,8 +1213,7 @@
     sanitizeSvgElementTree(svgEl);
     var styleTags = svgEl.querySelectorAll('style');
     for (var i = 0; i < styleTags.length; i++) {
-      var stText = styleTags[i].textContent || '';
-      styleTags[i].textContent = stText.replace(/@import[^;]*;?/gi, '').replace(/url\s*\(\s*['"]?https?:[^)]*\)/gi, 'none');
+      styleTags[i].textContent = sanitizeCssText(styleTags[i].textContent || '');
     }
     var vb = svgEl.getAttribute('viewBox');
     var natW = parseSvgPixelAttr(svgEl.getAttribute('width'));
@@ -1985,8 +2010,7 @@
     var styles = doc.querySelectorAll('style');
     for (var s = 0; s < styles.length; s++) {
       if (keepStyles) {
-        var cleanedCss = (styles[s].textContent || '').replace(/@import[^;]*;?/gi, '').replace(/url\s*\(\s*['"]?https?:[^)]*\)/gi, 'none');
-        extractedStyles += cleanedCss + '\n';
+        extractedStyles += sanitizeCssText(styles[s].textContent || '') + '\n';
       }
       if (styles[s].parentNode) styles[s].parentNode.removeChild(styles[s]);
     }
@@ -1999,7 +2023,7 @@
         var attrVal = attrs[a].value || '';
         if (attrName.indexOf('on') === 0) {
           el.removeAttribute(attrs[a].name);
-        } else if (attrName === 'src' || attrName === 'href') {
+        } else if (attrName === 'src' || attrName === 'href' || attrName === 'action' || attrName === 'formaction') {
           var safe = sanitizeUrlAttr(attrVal);
           if (!safe) {
             el.removeAttribute(attrs[a].name);
@@ -2007,8 +2031,17 @@
             var resolved = resolveRelativeUrl(safe);
             if (resolved) el.setAttribute('src', resolved);
           }
-        } else if (!keepStyles && attrName === 'style') {
-          el.removeAttribute('style');
+        } else if (attrName === 'style') {
+          if (!keepStyles) {
+            el.removeAttribute('style');
+          } else {
+            var cleanedInline = sanitizeCssText(attrVal).trim();
+            if (!cleanedInline) {
+              el.removeAttribute('style');
+            } else {
+              el.setAttribute('style', cleanedInline);
+            }
+          }
         }
       }
     }

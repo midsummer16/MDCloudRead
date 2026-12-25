@@ -18,6 +18,7 @@ import {
 } from '../models/Models';
 import { detectFileFormat, extractDocTitle, extractMarkdownTags, getFormatBadgeLabel, resolveDocFormat } from './FileFormatUtil';
 import { isRtlLang, L, Lf } from './I18n';
+import { isSafeEntityId, sanitizeEntityId } from './SecurityUtil';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadStorage';
@@ -357,7 +358,7 @@ export class StorageService {
     const owner: string = raw.owner ?? '';
     const repo: string = raw.repo ?? '';
     return {
-      id: raw.id ?? `repo_${Date.now()}`,
+      id: sanitizeEntityId(raw.id, 'repo'),
       name: raw.name ?? `${owner}/${repo}`,
       owner: owner,
       repo: repo,
@@ -382,7 +383,7 @@ export class StorageService {
 
   private normalizeWebDav(raw: Partial<WebDavConfig>): WebDavConfig {
     return {
-      id: raw.id ?? `dav_${Date.now()}`,
+      id: sanitizeEntityId(raw.id, 'dav'),
       name: raw.name ?? (raw.serverUrl ?? 'WebDAV 网盘'),
       serverUrl: raw.serverUrl ?? '',
       remotePath: raw.remotePath ?? '/',
@@ -822,6 +823,8 @@ export class StorageService {
       this.removeDirRecursive(target.baseDir);
     }
     this.saveDocsInternal(remaining);
+    const removedIds: Set<string> = new Set<string>([docId]);
+    this.purgeMetaForDocIds(removedIds);
     this.bumpDataRevision();
   }
 
@@ -838,17 +841,25 @@ export class StorageService {
     return nextState;
   }
 
-  updateReadProgress(docId: string, ratio: number): void {
+  updateReadProgress(docId: string, ratio: number, notifyUi: boolean = true): void {
     const docs: Array<DocItem> = this.getAllDocs();
     const idx: number = docs.findIndex((d: DocItem) => d.id === docId);
-    if (idx < 0) {
+    if (idx < 0 || !this.prefs) {
       return;
     }
     const clamped: number = Math.max(0, Math.min(1, ratio));
     docs[idx].scrollProgress = clamped;
     docs[idx].lastReadAt = Date.now();
-    this.saveDocsInternal(docs);
-    this.bumpDataRevision();
+    // Skip disk snapshot during high-frequency scroll writes; caller flushes on exit.
+    this.prefs.putSync(KEY_DOCS, JSON.stringify(docs));
+    this.prefs.flushSync();
+    if (notifyUi) {
+      this.bumpDataRevision();
+    }
+  }
+
+  flushBackupSnapshot(): void {
+    this.writeBackupSnapshot();
   }
 
   getRepos(): Array<RepoConfig> {
@@ -880,12 +891,81 @@ export class StorageService {
     this.bumpDataRevision();
   }
 
+  private purgeMetaForDocIds(removedIds: Set<string>): void {
+    if (!this.prefs || removedIds.size === 0) {
+      return;
+    }
+    const curBms: Array<DocBookmark> = this.getBookmarks();
+    const nextBms: Array<DocBookmark> = curBms.filter((b: DocBookmark) => !removedIds.has(b.docId));
+    const curAnns: Array<DocAnnotation> = this.getAnnotations();
+    const nextAnns: Array<DocAnnotation> = curAnns.filter((a: DocAnnotation) => !removedIds.has(a.docId));
+    let changed: boolean = false;
+    if (nextBms.length !== curBms.length) {
+      this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(nextBms));
+      changed = true;
+    }
+    if (nextAnns.length !== curAnns.length) {
+      this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(nextAnns));
+      changed = true;
+    }
+    if (changed) {
+      this.prefs.flushSync();
+      this.writeBackupSnapshot();
+    }
+  }
+
+  private migrateDocMetaIds(idRemap: Map<string, string>): void {
+    if (!this.prefs || idRemap.size === 0) {
+      return;
+    }
+    const curBms: Array<DocBookmark> = this.getBookmarks();
+    let bmChanged: boolean = false;
+    for (let i = 0; i < curBms.length; i++) {
+      const nextId: string | undefined = idRemap.get(curBms[i].docId);
+      if (nextId !== undefined) {
+        curBms[i].docId = nextId;
+        bmChanged = true;
+      }
+    }
+    const curAnns: Array<DocAnnotation> = this.getAnnotations();
+    let annChanged: boolean = false;
+    for (let i = 0; i < curAnns.length; i++) {
+      const nextId: string | undefined = idRemap.get(curAnns[i].docId);
+      if (nextId !== undefined) {
+        curAnns[i].docId = nextId;
+        annChanged = true;
+      }
+    }
+    if (bmChanged) {
+      this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(curBms));
+    }
+    if (annChanged) {
+      this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(curAnns));
+    }
+    if (bmChanged || annChanged) {
+      this.prefs.flushSync();
+      this.writeBackupSnapshot();
+    }
+  }
+
   deleteRepo(repoId: string): void {
     const repos: Array<RepoConfig> = this.getRepos().filter((r: RepoConfig) => r.id !== repoId);
     this.saveReposInternal(repos);
-    const docs: Array<DocItem> = this.getAllDocs().filter((d: DocItem) => d.repoId !== repoId);
-    this.saveDocsInternal(docs);
-    this.removeDirRecursive(`${this.getReposDir()}/${repoId}`);
+    const allDocs: Array<DocItem> = this.getAllDocs();
+    const removedIds: Set<string> = new Set<string>();
+    const keptDocs: Array<DocItem> = [];
+    for (let i = 0; i < allDocs.length; i++) {
+      if (allDocs[i].repoId === repoId) {
+        removedIds.add(allDocs[i].id);
+      } else {
+        keptDocs.push(allDocs[i]);
+      }
+    }
+    this.saveDocsInternal(keptDocs);
+    this.purgeMetaForDocIds(removedIds);
+    if (isSafeEntityId(repoId)) {
+      this.removeDirRecursive(`${this.getReposDir()}/${repoId}`);
+    }
     this.bumpDataRevision();
   }
 
@@ -902,15 +982,18 @@ export class StorageService {
   replaceRepoDocs(repoId: string, newDocs: Array<DocItem>): void {
     const existing: Array<DocItem> = this.getAllDocs();
     const oldMap: Map<string, DocItem> = new Map<string, DocItem>();
+    const oldIdCounts: Map<string, number> = new Map<string, number>();
     const kept: Array<DocItem> = [];
     for (let i = 0; i < existing.length; i++) {
       const item: DocItem = existing[i];
       if (item.sourceType === 'github' && item.repoId === repoId) {
         oldMap.set(item.relativePath, item);
+        oldIdCounts.set(item.id, (oldIdCounts.get(item.id) ?? 0) + 1);
       } else {
         kept.push(item);
       }
     }
+    const idRemap: Map<string, string> = new Map<string, string>();
     for (let i = 0; i < newDocs.length; i++) {
       const doc: DocItem = newDocs[i];
       const prev: DocItem | undefined = oldMap.get(doc.relativePath);
@@ -918,10 +1001,15 @@ export class StorageService {
         doc.isFavorite = prev.isFavorite;
         doc.scrollProgress = prev.scrollProgress;
         doc.lastReadAt = prev.lastReadAt;
+        doc.folderId = prev.folderId ?? '';
+        if (prev.id !== doc.id && (oldIdCounts.get(prev.id) ?? 0) === 1) {
+          idRemap.set(prev.id, doc.id);
+        }
       }
       kept.push(doc);
     }
     this.saveDocsInternal(kept);
+    this.migrateDocMetaIds(idRemap);
     this.bumpDataRevision();
   }
 
@@ -957,9 +1045,21 @@ export class StorageService {
   deleteWebDavConfig(webdavId: string): void {
     const list: Array<WebDavConfig> = this.getWebDavConfigs().filter((w: WebDavConfig) => w.id !== webdavId);
     this.saveWebDavInternal(list);
-    const docs: Array<DocItem> = this.getAllDocs().filter((d: DocItem) => d.webdavId !== webdavId);
-    this.saveDocsInternal(docs);
-    this.removeDirRecursive(`${this.getWebDavDir()}/${webdavId}`);
+    const allDocs: Array<DocItem> = this.getAllDocs();
+    const removedIds: Set<string> = new Set<string>();
+    const keptDocs: Array<DocItem> = [];
+    for (let i = 0; i < allDocs.length; i++) {
+      if (allDocs[i].webdavId === webdavId) {
+        removedIds.add(allDocs[i].id);
+      } else {
+        keptDocs.push(allDocs[i]);
+      }
+    }
+    this.saveDocsInternal(keptDocs);
+    this.purgeMetaForDocIds(removedIds);
+    if (isSafeEntityId(webdavId)) {
+      this.removeDirRecursive(`${this.getWebDavDir()}/${webdavId}`);
+    }
     this.bumpDataRevision();
   }
 
@@ -976,15 +1076,18 @@ export class StorageService {
   replaceWebDavDocs(webdavId: string, newDocs: Array<DocItem>): void {
     const existing: Array<DocItem> = this.getAllDocs();
     const oldMap: Map<string, DocItem> = new Map<string, DocItem>();
+    const oldIdCounts: Map<string, number> = new Map<string, number>();
     const kept: Array<DocItem> = [];
     for (let i = 0; i < existing.length; i++) {
       const item: DocItem = existing[i];
       if (item.sourceType === 'webdav' && item.webdavId === webdavId) {
         oldMap.set(item.relativePath, item);
+        oldIdCounts.set(item.id, (oldIdCounts.get(item.id) ?? 0) + 1);
       } else {
         kept.push(item);
       }
     }
+    const idRemap: Map<string, string> = new Map<string, string>();
     for (let i = 0; i < newDocs.length; i++) {
       const doc: DocItem = newDocs[i];
       const prev: DocItem | undefined = oldMap.get(doc.relativePath);
@@ -992,10 +1095,15 @@ export class StorageService {
         doc.isFavorite = prev.isFavorite;
         doc.scrollProgress = prev.scrollProgress;
         doc.lastReadAt = prev.lastReadAt;
+        doc.folderId = prev.folderId ?? '';
+        if (prev.id !== doc.id && (oldIdCounts.get(prev.id) ?? 0) === 1) {
+          idRemap.set(prev.id, doc.id);
+        }
       }
       kept.push(doc);
     }
     this.saveDocsInternal(kept);
+    this.migrateDocMetaIds(idRemap);
     this.bumpDataRevision();
   }
 
@@ -1019,19 +1127,36 @@ export class StorageService {
     restoredSettings?: Partial<ReaderSettings>,
     restoredBookmarks?: Array<DocBookmark>,
     restoredAnnotations?: Array<DocAnnotation>,
-    restoredFolders?: Array<ShelfFolder>
+    restoredFolders?: Array<ShelfFolder>,
+    overwriteExisting: boolean = false
   ): number {
     const currentDocs: Array<DocItem> = this.getAllDocs();
-    const docIdSet: Set<string> = new Set<string>();
-    const mergedDocs: Array<DocItem> = [];
+    const docMap: Map<string, DocItem> = new Map<string, DocItem>();
+    const order: Array<string> = [];
+    for (let i = 0; i < currentDocs.length; i++) {
+      docMap.set(currentDocs[i].id, currentDocs[i]);
+      order.push(currentDocs[i].id);
+    }
     for (let i = 0; i < restoredLocalDocs.length; i++) {
       const normalized: DocItem = this.normalizeDoc(restoredLocalDocs[i]);
-      docIdSet.add(normalized.id);
-      mergedDocs.push(normalized);
+      const existing: DocItem | undefined = docMap.get(normalized.id);
+      if (!existing) {
+        docMap.set(normalized.id, normalized);
+        order.unshift(normalized.id);
+      } else if (overwriteExisting || normalized.updatedAt > existing.updatedAt) {
+        docMap.set(normalized.id, normalized);
+      }
     }
-    for (let i = 0; i < currentDocs.length; i++) {
-      if (!docIdSet.has(currentDocs[i].id)) {
-        mergedDocs.push(currentDocs[i]);
+    const mergedDocs: Array<DocItem> = [];
+    const seenMerged: Set<string> = new Set<string>();
+    for (let i = 0; i < order.length; i++) {
+      const id: string = order[i];
+      if (!seenMerged.has(id)) {
+        seenMerged.add(id);
+        const d: DocItem | undefined = docMap.get(id);
+        if (d) {
+          mergedDocs.push(d);
+        }
       }
     }
     this.saveDocsInternal(mergedDocs);
@@ -1095,7 +1220,7 @@ export class StorageService {
       this.prefs.flushSync();
     }
 
-    if (restoredSettings && this.prefs) {
+    if (overwriteExisting && restoredSettings && this.prefs) {
       const normalized: ReaderSettings = this.normalizeSettings(restoredSettings);
       // Avoid locking out a target device that may not have biometrics enrolled.
       normalized.appLockEnabled = false;
@@ -1474,6 +1599,27 @@ export class StorageService {
   }
 
   buildWidgetPayload(): WidgetCardPayload {
+    const settings: ReaderSettings = this.getSettings();
+    if (settings.appLockEnabled) {
+      return {
+        count: 0,
+        item0Id: '',
+        item0Title: '',
+        item0Meta: '',
+        item1Id: '',
+        item1Title: '',
+        item1Meta: '',
+        item2Id: '',
+        item2Title: '',
+        item2Meta: '',
+        appTitle: L('MD云阅读'),
+        newBtn: L('+ 新建'),
+        emptyTitle: L('隐私锁已开启'),
+        emptyDesc: L('点击验证身份后查看文档'),
+        isRtl: isRtlLang(),
+        accentColor: getAccentPreset(settings.accentColor).lightFill
+      };
+    }
     const picked: Array<DocItem> = [];
     const seen: Set<string> = new Set<string>();
     const recent: Array<DocItem> = this.getRecentDocs();

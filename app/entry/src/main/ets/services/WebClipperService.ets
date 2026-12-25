@@ -117,6 +117,9 @@ export class WebClipperService {
     if (url.length === 0) {
       throw new Error(L('请输入网页 URL'));
     }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url) && !/^https?:\/\//i.test(url)) {
+      throw new Error(L('仅支持 http:// 或 https:// 网页链接'));
+    }
     if (!/^https?:\/\//i.test(url)) {
       url = `https://${url}`;
     }
@@ -125,7 +128,12 @@ export class WebClipperService {
       requestConfiguration: {
         transfer: {
           autoRedirect: true,
-          maxAutoRedirects: 5
+          maxAutoRedirects: 5,
+          timeout: {
+            connectMs: 15000,
+            transferMs: 30000,
+            inactivityMs: 15000
+          }
         }
       }
     });

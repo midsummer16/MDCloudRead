@@ -276,13 +276,16 @@ export default class EntryAbility extends UIAbility {
       Date.now() - this.lastBackgroundAt > LOCK_TIMEOUT_MS) {
       AppStorage.setOrCreate('isAppLocked', true);
     }
+    const isLocked: boolean = AppStorage.get<boolean>('isAppLocked') ?? false;
     this.refreshClipboardFlag();
-    GitHubSyncService.autoSyncDueRepos().catch((err: Error) => {
-      hilog.warn(DOMAIN, TAG, 'autoSyncDueRepos error: %{public}s', err.message);
-    });
-    WebDavSyncService.autoSyncDueWebDavs().catch((err: Error) => {
-      hilog.warn(DOMAIN, TAG, 'autoSyncDueWebDavs error: %{public}s', err.message);
-    });
+    if (!isLocked) {
+      GitHubSyncService.autoSyncDueRepos().catch((err: Error) => {
+        hilog.warn(DOMAIN, TAG, 'autoSyncDueRepos error: %{public}s', err.message);
+      });
+      WebDavSyncService.autoSyncDueWebDavs().catch((err: Error) => {
+        hilog.warn(DOMAIN, TAG, 'autoSyncDueWebDavs error: %{public}s', err.message);
+      });
+    }
   }
 
   onBackground(): void {

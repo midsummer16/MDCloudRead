@@ -6,7 +6,7 @@ import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { RepoFormSheet } from './RepoFormSheet';
-import { copyTextToClipboard, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
+import { copyTextToClipboard, confirmActionDialog, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
 import { WebDavFormSheet } from './WebDavFormSheet';
 
 @Component
@@ -149,6 +149,16 @@ export struct GitHubTab {
       StorageService.getInstance().markWebDavRead(cfg.id);
       showToastMsg(uiCtx, L('已标记已读', this.appLang));
     } else if (action === 'remove') {
+      const ok: boolean = await confirmActionDialog(
+        uiCtx,
+        Lf('移除网盘「{0}」？', [cfg.name], this.appLang),
+        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
+        L('移除', this.appLang),
+        L('取消', this.appLang)
+      );
+      if (!ok) {
+        return;
+      }
       StorageService.getInstance().deleteWebDavConfig(cfg.id);
       TokenVaultService.removeWebDavPassword(cfg.id);
       showToastMsg(uiCtx, Lf('已移除网盘 {0}', [cfg.name], this.appLang));
@@ -193,6 +203,16 @@ export struct GitHubTab {
       StorageService.getInstance().markRepoRead(repo.id);
       showToastMsg(uiCtx, L('已标记已读', this.appLang));
     } else if (action === 'remove') {
+      const ok: boolean = await confirmActionDialog(
+        uiCtx,
+        Lf('移除仓库「{0}」？', [repo.name], this.appLang),
+        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
+        L('移除', this.appLang),
+        L('取消', this.appLang)
+      );
+      if (!ok) {
+        return;
+      }
       StorageService.getInstance().deleteRepo(repo.id);
       TokenVaultService.removeToken(repo.id);
       showToastMsg(uiCtx, Lf('已移除仓库 {0}', [repo.name], this.appLang));
@@ -241,7 +261,17 @@ export struct GitHubTab {
     .backgroundColor($r('sys.color.alert'))
     .borderRadius(18)
     .margin({ left: 8 })
-    .onClick(() => {
+    .onClick(async () => {
+      const ok: boolean = await confirmActionDialog(
+        this.getUIContext(),
+        Lf('移除仓库「{0}」？', [repo.name], this.appLang),
+        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
+        L('移除', this.appLang),
+        L('取消', this.appLang)
+      );
+      if (!ok) {
+        return;
+      }
       StorageService.getInstance().deleteRepo(repo.id);
       TokenVaultService.removeToken(repo.id);
       showToastMsg(this.getUIContext(), Lf('已移除仓库 {0}', [repo.name], this.appLang));
@@ -260,7 +290,17 @@ export struct GitHubTab {
     .backgroundColor($r('sys.color.alert'))
     .borderRadius(18)
     .margin({ left: 8 })
-    .onClick(() => {
+    .onClick(async () => {
+      const ok: boolean = await confirmActionDialog(
+        this.getUIContext(),
+        Lf('移除网盘「{0}」？', [cfg.name], this.appLang),
+        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
+        L('移除', this.appLang),
+        L('取消', this.appLang)
+      );
+      if (!ok) {
+        return;
+      }
       StorageService.getInstance().deleteWebDavConfig(cfg.id);
       TokenVaultService.removeWebDavPassword(cfg.id);
       showToastMsg(this.getUIContext(), Lf('已移除网盘 {0}', [cfg.name], this.appLang));
@@ -505,7 +545,7 @@ export struct GitHubTab {
                 )
               }
               .swipeAction({ end: { builder: () => { this.swipeDeleteWebDav(cfg); } } })
-            }, (cfg: WebDavConfig) => `${cfg.id}_${cfg.lastSyncAt}_${cfg.docCount}_${cfg.hasUnreadUpdate}_${cfg.lastError}`)
+            }, (cfg: WebDavConfig) => `${cfg.id}_${cfg.name}_${cfg.serverUrl}_${cfg.remotePath}_${cfg.lastSyncAt}_${cfg.docCount}_${cfg.hasUnreadUpdate}_${cfg.lastError}`)
           }
 
           if (this.repos.length > 0) {
@@ -660,7 +700,7 @@ export struct GitHubTab {
                 )
               }
               .swipeAction({ end: { builder: () => { this.swipeDeleteRepo(repo); } } })
-            }, (repo: RepoConfig) => `${repo.id}_${repo.lastSyncAt}_${repo.docCount}_${repo.hasUnreadUpdate}_${repo.lastError}`)
+            }, (repo: RepoConfig) => `${repo.id}_${repo.name}_${repo.owner}_${repo.repo}_${repo.branch}_${repo.subPath}_${repo.lastSyncAt}_${repo.docCount}_${repo.hasUnreadUpdate}_${repo.lastError}`)
           }
 
           ListItem() {

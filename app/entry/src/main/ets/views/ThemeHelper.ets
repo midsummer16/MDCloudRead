@@ -179,6 +179,42 @@ export async function showActionMenuList(
   }
 }
 
+export async function chooseDialogOption(
+  uiCtx: UIContext,
+  title: string,
+  message: string,
+  btns: Array<promptAction.Button>
+): Promise<number> {
+  if (btns.length === 0) {
+    return -1;
+  }
+  try {
+    const res = await uiCtx.getPromptAction().showDialog({
+      title: title,
+      message: message,
+      buttons: btns
+    });
+    return res.index;
+  } catch {
+    return -1;
+  }
+}
+
+export async function confirmActionDialog(
+  uiCtx: UIContext,
+  title: string,
+  message: string,
+  confirmText: string,
+  cancelText: string,
+  confirmColor: string = '#E84026'
+): Promise<boolean> {
+  const idx: number = await chooseDialogOption(uiCtx, title, message, [
+    { text: cancelText, color: '#5C6270' },
+    { text: confirmText, color: confirmColor }
+  ]);
+  return idx === 1;
+}
+
 export function copyTextToClipboard(text: string): boolean {
   try {
     const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();

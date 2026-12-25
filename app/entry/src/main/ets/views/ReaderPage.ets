@@ -32,11 +32,12 @@ import {
 } from '../services/FileFormatUtil';
 import { getReaderI18nPayload, L, Lf } from '../services/I18n';
 import { ImportedFontInfo, ImportService } from '../services/ImportService';
+import { nextUniqueId } from '../services/SecurityUtil';
 import { cloneSettings, StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { WidgetRefreshService } from '../services/WidgetRefreshService';
-import { applyPreferredOrientation, copyTextToClipboard, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
+import { applyPreferredOrientation, confirmActionDialog, copyTextToClipboard, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
 
 interface MdQuickAction {
   label: string;
@@ -333,7 +334,7 @@ export struct ReaderPage {
       const now: number = Date.now();
       if (this.doc && now - this.lastProgressSavedAt > 900) {
         this.lastProgressSavedAt = now;
-        StorageService.getInstance().updateReadProgress(this.doc.id, clamped);
+        StorageService.getInstance().updateReadProgress(this.doc.id, clamped, false);
       }
     },
     (code: string) => {
@@ -377,6 +378,10 @@ export struct ReaderPage {
     },
     (relPath: string) => {
       if (!this.doc) {
+        return;
+      }
+      if (this.isEditing) {
+        showToastMsg(this.getUIContext(), L('请先保存或退出编辑后再跳转文档', this.appLang));
         return;
       }
       const nextDoc: DocItem | undefined = StorageService.getInstance().findDocByRelativePath(this.doc.baseDir, relPath);
@@ -443,6 +448,9 @@ export struct ReaderPage {
       clearTimeout(this.previewTimer);
       this.previewTimer = -1;
     }
+    if (this.isEditing && this.doc && this.editDraft !== this.editInitText) {
+      StorageService.getInstance().saveLocalDocText(this.doc.id, this.editDraft);
+    }
     this.ttsService.stopAndRelease();
     setKeepScreenOn(false);
     this.persistProgressNow();
@@ -450,7 +458,8 @@ export struct ReaderPage {
 
   private persistProgressNow(): void {
     if (this.doc) {
-      StorageService.getInstance().updateReadProgress(this.doc.id, this.lastProgressRatio);
+      StorageService.getInstance().updateReadProgress(this.doc.id, this.lastProgressRatio, true);
+      StorageService.getInstance().flushBackupSnapshot();
       WidgetRefreshService.refreshAllForms().catch(() => {
         // ignore widget refresh failure
       });
@@ -600,6 +609,10 @@ export struct ReaderPage {
       });
       return;
     }
+    if (this.isEditing) {
+      showToastMsg(this.getUIContext(), L('请先保存或退出编辑后再跳转文档', this.appLang));
+      return;
+    }
     const found: DocItem | undefined = StorageService.getInstance().findDocByWikiTarget(target);
     if (!found) {
       showToastMsg(this.getUIContext(), Lf('未找到双链文档: [[{0}]]', [target], this.appLang));
@@ -644,7 +657,7 @@ export struct ReaderPage {
         this.showNoteOverlay = true;
       } else {
         const ann: DocAnnotation = {
-          id: `ann_${Date.now()}`,
+          id: nextUniqueId('ann'),
           docId: this.doc.id,
           quote: quote,
           prefix: payload.prefix ?? '',
@@ -766,7 +779,7 @@ export struct ReaderPage {
     if (idx === 0) {
       const total: number = Math.max(1, this.tocItems.length);
       const bm: DocBookmark = {
-        id: `hbm_${Date.now()}`,
+        id: nextUniqueId('hbm'),
         docId: this.doc.id,
         label: item.text.trim().slice(0, 32),
         excerpt: item.text.trim(),
@@ -840,7 +853,7 @@ export struct ReaderPage {
       }
     }
     const bm: DocBookmark = {
-      id: `bm_${Date.now()}`,
+      id: nextUniqueId('bm'),
       docId: this.doc.id,
       label: labelText,
       excerpt: excerpt,
@@ -855,6 +868,10 @@ export struct ReaderPage {
   }
 
   private exportAnnotationsToNote(): void {
+    if (this.isEditing) {
+      showToastMsg(this.getUIContext(), L('请先退出编辑再导出读书笔记', this.appLang));
+      return;
+    }
     if (!this.doc || this.docAnnotations.length === 0) {
       showToastMsg(this.getUIContext(), L('当前文档暂无高亮批注', this.appLang));
       return;
@@ -2162,7 +2179,19 @@ export struct ReaderPage {
                     .fontSize(13)
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .fontColor($r('sys.color.font_primary'))
-                    .onClick(() => {
+                    .onClick(async () => {
+                      if (this.editDraft !== this.editInitText) {
+                        const discard: boolean = await confirmActionDialog(
+                          this.getUIContext(),
+                          L('放弃未保存的修改？', this.appLang),
+                          L('离开编辑将丢失当前未保存的内容。', this.appLang),
+                          L('放弃修改', this.appLang),
+                          L('继续编辑', this.appLang)
+                        );
+                        if (!discard) {
+                          return;
+                        }
+                      }
                       if (this.previewTimer !== -1) {
                         clearTimeout(this.previewTimer);
                         this.previewTimer = -1;
@@ -2176,9 +2205,14 @@ export struct ReaderPage {
                     .backgroundColor(this.appAccent)
                     .fontColor($r('sys.color.font_on_primary'))
                     .onClick(async () => {
+                      if (this.previewTimer !== -1) {
+                        clearTimeout(this.previewTimer);
+                        this.previewTimer = -1;
+                      }
                       if (this.doc && StorageService.getInstance().saveLocalDocText(this.doc.id, this.editDraft)) {
                         const refreshed: DocItem | undefined = StorageService.getInstance().getDocById(this.doc.id);
                         this.doc = refreshed;
+                        this.editInitText = this.editDraft;
                         this.isEditing = false;
                         this.renderCurrentDoc();
                         if (refreshed && refreshed.sourceType === 'webdav') {
@@ -2590,7 +2624,7 @@ export struct ReaderPage {
                       StorageService.getInstance().updateAnnotationNote(this.editingAnnId, this.noteDraftText.trim(), this.noteDraftColor);
                     } else {
                       StorageService.getInstance().addAnnotation({
-                        id: `ann_${Date.now()}`,
+                        id: nextUniqueId('ann'),
                         docId: this.doc.id,
                         quote: this.noteDraftQuote,
                         prefix: this.noteDraftPrefix,

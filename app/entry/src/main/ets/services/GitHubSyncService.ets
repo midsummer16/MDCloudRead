@@ -6,6 +6,14 @@ import { DocItem, GitProviderType, ParsedGitHubRepo, ReaderSettings, RepoConfig,
 import { isIndexableForRepoMode } from './FileFormatUtil';
 import { L, Lf } from './I18n';
 import { scanAndPrunePackageDir } from './ImportService';
+import {
+  isHttpsDowngrade,
+  isSafeEntityId,
+  isSameOrigin,
+  normalizeSafeRelPath,
+  redactUrlSecrets,
+  resolveRedirectUrl
+} from './SecurityUtil';
 import { StorageService } from './StorageService';
 import { TokenVaultService } from './TokenVaultService';
 
@@ -162,7 +170,7 @@ export class GitHubSyncService {
     if (code === 2300060 || code === 2300058 || lower.indexOf('ssl') >= 0 || lower.indexOf('certificate') >= 0) {
       return L('HTTPS 证书校验失败，请检查系统时间或网络');
     }
-    const clean: string = rawMsg.replace(/\s+/g, ' ').trim();
+    const clean: string = redactUrlSecrets(rawMsg.replace(/\s+/g, ' ').trim());
     if (clean.length === 0 || clean === '[object Object]') {
       return code > 0 ? Lf('网络请求异常 ({0})', [String(code)]) : L('同步发生未知网络异常');
     }
@@ -221,18 +229,26 @@ export class GitHubSyncService {
       if (res.responseCode >= 300 && res.responseCode < 400 && redirectsLeft > 0) {
         const location: string = GitHubSyncService.getHeaderCaseInsensitive(normHeaders, 'location');
         if (location.length > 0) {
+          const resolvedUrl: string = resolveRedirectUrl(url, location);
+          if (resolvedUrl.length === 0) {
+            throw new Error(L('重定向地址无效'));
+          }
+          if (isHttpsDowngrade(url, resolvedUrl)) {
+            throw new Error(L('已拦截不安全的 HTTPS 降级重定向'));
+          }
+          const sameOrigin: boolean = isSameOrigin(url, resolvedUrl);
           const nextHeaders: Record<string, string> = {};
-          const oldHost: string = GitHubSyncService.extractHost(url);
-          const nextHost: string = GitHubSyncService.extractHost(location);
           const headerKeys: Array<string> = Object.keys(headers);
           for (let i = 0; i < headerKeys.length; i++) {
             const hk: string = headerKeys[i];
-            if (hk.toLowerCase() === 'authorization' && oldHost !== nextHost) {
+            const hkLower: string = hk.toLowerCase();
+            if (!sameOrigin && (hkLower === 'authorization' || hkLower === 'private-token' ||
+              hkLower === 'x-auth-token' || hkLower === 'cookie')) {
               continue;
             }
             nextHeaders[hk] = headers[hk];
           }
-          return await GitHubSyncService.requestUrl(location, nextHeaders, expectBinary, redirectsLeft - 1);
+          return await GitHubSyncService.requestUrl(resolvedUrl, nextHeaders, expectBinary, redirectsLeft - 1);
         }
       }
 
@@ -316,7 +332,7 @@ export class GitHubSyncService {
         }
       }
     } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'resolveDefaultBranch meta query failed: %{public}s', JSON.stringify(err));
+      hilog.warn(DOMAIN, TAG, 'resolveDefaultBranch meta query failed: %{public}s', redactUrlSecrets(JSON.stringify(err)));
     }
     if (current === 'main') {
       return 'master';
@@ -362,11 +378,17 @@ export class GitHubSyncService {
     }
 
     let entries: Array<GiteeTreeEntry> = [];
+    let isTreeTruncated: boolean = false;
     try {
       const parsed: GiteeTreePayload = JSON.parse(treeRes.textData) as GiteeTreePayload;
-      if (Array.isArray(parsed.tree)) {
-        entries = parsed.tree;
+      if (!Array.isArray(parsed.tree)) {
+        const msg: string = L('Gitee 目录树响应异常，已保留现有缓存');
+        repo.lastError = msg;
+        storage.saveRepo(repo);
+        return { success: false, updated: false, docCount: repo.docCount, message: msg };
       }
+      entries = parsed.tree;
+      isTreeTruncated = parsed.truncated === true;
     } catch {
       const msg: string = L('Gitee 目录树响应解析失败');
       repo.lastError = msg;
@@ -374,7 +396,14 @@ export class GitHubSyncService {
       return { success: false, updated: false, docCount: repo.docCount, message: msg };
     }
 
-    const cleanSub: string = repo.subPath.trim().replace(/^\/+/, '').replace(/\/+$/, '');
+    const rawSub: string = repo.subPath.trim();
+    const cleanSub: string = rawSub.length > 0 ? normalizeSafeRelPath(rawSub) : '';
+    if (rawSub.length > 0 && cleanSub.length === 0) {
+      const msg: string = L('子目录路径不合法，禁止包含 .. 或绝对路径');
+      repo.lastError = msg;
+      storage.saveRepo(repo);
+      return { success: false, updated: false, docCount: repo.docCount, message: msg };
+    }
     const subPrefix: string = cleanSub.length > 0 ? `${cleanSub}/` : '';
     const indexMode = repo.indexMode ?? 'docs';
     const candidates: Array<string> = [];
@@ -384,8 +413,8 @@ export class GitHubSyncService {
       if (item.type !== 'blob' || !item.path) {
         continue;
       }
-      const fullRel: string = item.path.replace(/^\/+/, '');
-      if (fullRel.length === 0 || fullRel.includes('..')) {
+      const fullRel: string = normalizeSafeRelPath(item.path.replace(/^\/+/, ''));
+      if (fullRel.length === 0) {
         continue;
       }
       if (subPrefix.length > 0 && !fullRel.startsWith(subPrefix)) {
@@ -404,6 +433,12 @@ export class GitHubSyncService {
 
     const totalMatched: number = candidates.length;
     if (totalMatched === 0) {
+      if (isTreeTruncated) {
+        const msg: string = L('Gitee 目录树被截断，请配置子目录（如 docs）后重试');
+        repo.lastError = msg;
+        storage.saveRepo(repo);
+        return { success: false, updated: false, docCount: repo.docCount, message: msg };
+      }
       const msg: string = cleanSub.length > 0
         ? Lf('子目录 {0} 下未找到可索引文档', [cleanSub])
         : L('仓库中未找到可索引文档');
@@ -468,7 +503,7 @@ export class GitHubSyncService {
           GitHubSyncService.writeArrayBufferToFile(destPath, res.binaryData);
           downloadedCount += 1;
         } catch (err) {
-          hilog.warn(DOMAIN, TAG, 'Gitee raw download failed %{public}s: %{public}s', fullRel, JSON.stringify(err));
+          hilog.warn(DOMAIN, TAG, 'Gitee raw download failed %{public}s: %{public}s', fullRel, redactUrlSecrets(JSON.stringify(err)));
         }
       }
     };
@@ -486,6 +521,12 @@ export class GitHubSyncService {
       return { success: false, updated: false, docCount: repo.docCount, message: msg };
     }
 
+    if (!isSafeEntityId(repo.id)) {
+      const msg: string = L('仓库配置 ID 不合法');
+      repo.lastError = msg;
+      storage.saveRepo(repo);
+      return { success: false, updated: false, docCount: repo.docCount, message: msg };
+    }
     const repoRoot: string = `${storage.getReposDir()}/${repo.id}`;
     storage.ensureDir(storage.getReposDir());
     storage.removeDirRecursive(repoRoot);
@@ -495,7 +536,9 @@ export class GitHubSyncService {
     scanAndPrunePackageDir(repoRoot, repoRoot, '', 'github', repo.id, newDocs, indexMode);
     storage.replaceRepoDocs(repo.id, newDocs);
 
-    repo.lastCommitSha = nextSha;
+    if (!isTreeTruncated) {
+      repo.lastCommitSha = nextSha;
+    }
     repo.lastEtag = '';
     repo.lastSyncAt = Date.now();
     repo.docCount = newDocs.length;
@@ -503,9 +546,11 @@ export class GitHubSyncService {
     repo.lastError = '';
     storage.saveRepo(repo);
 
-    const suffix: string = totalMatched > MAX_GITEE_DOCS
-      ? Lf('（共匹配 {0} 篇，大仓可配置子目录如 docs）', [String(totalMatched)])
-      : '';
+    const suffix: string = isTreeTruncated
+      ? L('（Gitee 目录树已截断，建议配置子目录后重试）')
+      : (totalMatched > MAX_GITEE_DOCS
+        ? Lf('（共匹配 {0} 篇，大仓可配置子目录如 docs）', [String(totalMatched)])
+        : '');
     hilog.info(DOMAIN, TAG, 'Synced Gitee repo %{public}s/%{public}s@%{public}s: %{public}d/%{public}d docs',
       repo.owner, repo.repo, branch, newDocs.length, totalMatched);
     return {
@@ -591,8 +636,12 @@ export class GitHubSyncService {
         // ignore
       }
     }
-    const cleanSub: string = subPath.trim().replace(/^\/+/, '').replace(/\/+$/, '');
-    if (cleanSub.length > 0) {
+    const rawSub: string = subPath.trim();
+    if (rawSub.length > 0) {
+      const cleanSub: string = normalizeSafeRelPath(rawSub);
+      if (cleanSub.length === 0) {
+        throw new Error(L('子目录路径不合法，禁止包含 .. 或绝对路径'));
+      }
       const subDir: string = `${topDir}/${cleanSub}`;
       if (!fileIo.accessSync(subDir)) {
         throw new Error(Lf('仓库中未找到子目录: {0}', [cleanSub]));
@@ -657,7 +706,9 @@ export class GitHubSyncService {
         }
       }
 
-      if (checkRes.statusCode === 304) {
+      const repoRootCheck: string = `${storage.getReposDir()}/${repo.id}`;
+      const hasLocalCache: boolean = isSafeEntityId(repo.id) && repo.docCount > 0 && fileIo.accessSync(repoRootCheck);
+      if (checkRes.statusCode === 304 && hasLocalCache) {
         repo.lastSyncAt = Date.now();
         repo.lastError = '';
         storage.saveRepo(repo);
@@ -683,7 +734,7 @@ export class GitHubSyncService {
         if (respEtag.length > 0) {
           nextEtag = respEtag;
         }
-        if (!force && remoteSha.length > 0 && remoteSha === repo.lastCommitSha && repo.docCount > 0) {
+        if (!force && remoteSha.length > 0 && remoteSha === repo.lastCommitSha && hasLocalCache) {
           repo.lastSyncAt = Date.now();
           repo.lastEtag = nextEtag;
           repo.lastError = '';
@@ -760,6 +811,9 @@ export class GitHubSyncService {
       GitHubSyncService.writeArrayBufferToFile(tmpZip, dlRes.binaryData);
       await zlib.decompressFile(tmpZip, tmpExtract, {});
 
+      if (!isSafeEntityId(repo.id)) {
+        throw new Error(L('仓库配置 ID 不合法'));
+      }
       const sourceContentDir: string = GitHubSyncService.resolveExtractedContentRoot(tmpExtract, repo.subPath);
       const repoRoot: string = `${storage.getReposDir()}/${repo.id}`;
       storage.ensureDir(storage.getReposDir());
@@ -789,7 +843,7 @@ export class GitHubSyncService {
       const msg: string = GitHubSyncService.formatSyncError(err as Object);
       repo.lastError = msg;
       storage.saveRepo(repo);
-      hilog.error(DOMAIN, TAG, 'syncRepo error: %{public}s', msg);
+      hilog.error(DOMAIN, TAG, 'syncRepo error: %{public}s', redactUrlSecrets(msg));
       return { success: false, updated: false, docCount: repo.docCount, message: msg };
     } finally {
       GitHubSyncService.syncingIds.delete(repo.id);

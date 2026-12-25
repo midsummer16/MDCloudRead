@@ -11,7 +11,7 @@ import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { WebClipperService } from '../services/WebClipperService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
-import { formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
+import { formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, confirmActionDialog, showActionMenuList, showToastMsg } from './ThemeHelper';
 
 type FilterKind = 'all' | 'local' | 'cloud' | 'recent' | 'favorite';
 
@@ -37,6 +37,7 @@ export struct BookshelfTab {
   private lastHandledNewDocSeq: number = 0;
   private lastHandledClipSeq: number = 0;
   private pendingAssignDocId: string = '';
+  private searchDebounceTimer: number = -1;
 
   @StorageProp('dataRevision') @Watch('reloadDocs') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
@@ -83,6 +84,13 @@ export struct BookshelfTab {
       setTimeout(() => {
         this.openNewDocSheet();
       }, 100);
+    }
+  }
+
+  aboutToDisappear(): void {
+    if (this.searchDebounceTimer !== -1) {
+      clearTimeout(this.searchDebounceTimer);
+      this.searchDebounceTimer = -1;
     }
   }
 
@@ -304,6 +312,16 @@ export struct BookshelfTab {
       }
       showToastMsg(uiCtx, L('已标记已读', this.appLang));
     } else if (action === 'remove') {
+      const ok: boolean = await confirmActionDialog(
+        uiCtx,
+        Lf('移除同步源「{0}」？', [folder.name], this.appLang),
+        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
+        L('移除', this.appLang),
+        L('取消', this.appLang)
+      );
+      if (!ok) {
+        return;
+      }
       if (folder.kind === 'webdav') {
         storage.deleteWebDavConfig(folder.id);
         TokenVaultService.removeWebDavPassword(folder.id);
@@ -501,6 +519,16 @@ export struct BookshelfTab {
         showToastMsg(uiCtx, Lf('分享失败: {0}', [msg], this.appLang));
       }
     } else if (action === 'delete') {
+      const ok: boolean = await confirmActionDialog(
+        uiCtx,
+        Lf('移除文档「{0}」？', [doc.title.slice(0, 18)], this.appLang),
+        L('移除后本地文件与相关书签批注将一并删除，不可撤销。', this.appLang),
+        L('移除', this.appLang),
+        L('取消', this.appLang)
+      );
+      if (!ok) {
+        return;
+      }
       StorageService.getInstance().deleteLocalDoc(doc.id);
       showToastMsg(uiCtx, L('已移除文档', this.appLang));
     }
@@ -875,7 +903,17 @@ export struct BookshelfTab {
       .backgroundColor($r('sys.color.alert'))
       .borderRadius(18)
       .margin({ left: 8 })
-      .onClick(() => {
+      .onClick(async () => {
+        const ok: boolean = await confirmActionDialog(
+          this.getUIContext(),
+          Lf('移除文档「{0}」？', [doc.title.slice(0, 18)], this.appLang),
+          L('移除后本地文件与相关书签批注将一并删除，不可撤销。', this.appLang),
+          L('移除', this.appLang),
+          L('取消', this.appLang)
+        );
+        if (!ok) {
+          return;
+        }
         StorageService.getInstance().deleteLocalDoc(doc.id);
         showToastMsg(this.getUIContext(), L('已移除文档', this.appLang));
       })
@@ -895,7 +933,18 @@ export struct BookshelfTab {
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onChange((val: string) => {
                 this.searchKeyword = val;
-                this.reloadDocs();
+                if (this.searchDebounceTimer !== -1) {
+                  clearTimeout(this.searchDebounceTimer);
+                  this.searchDebounceTimer = -1;
+                }
+                if (val.trim().length === 0) {
+                  this.reloadDocs();
+                } else {
+                  this.searchDebounceTimer = setTimeout(() => {
+                    this.searchDebounceTimer = -1;
+                    this.reloadDocs();
+                  }, 300);
+                }
               })
 
             // Recreate PasteButton on accent change so security component stays static per instance.
@@ -974,6 +1023,7 @@ export struct BookshelfTab {
               if (!this.showFilterPanel) {
                 this.showNewFolderBar = false;
                 this.editingFolderId = '';
+                this.pendingAssignDocId = '';
               }
             })
           }
@@ -1047,6 +1097,7 @@ export struct BookshelfTab {
                   this.showFilterPanel = false;
                   this.showNewFolderBar = false;
                   this.editingFolderId = '';
+                  this.pendingAssignDocId = '';
                 })
               }
               .width('100%')
@@ -1102,6 +1153,7 @@ export struct BookshelfTab {
                       .onClick(() => {
                         if (this.showNewFolderBar && this.editingFolderId.length === 0) {
                           this.showNewFolderBar = false;
+                          this.pendingAssignDocId = '';
                         } else {
                           this.editingFolderId = '';
                           this.newFolderName = '';
@@ -1178,6 +1230,7 @@ export struct BookshelfTab {
                       this.showNewFolderBar = false;
                       this.editingFolderId = '';
                       this.newFolderName = '';
+                      this.pendingAssignDocId = '';
                     })
                   }
                   .width('100%')
@@ -1445,7 +1498,7 @@ export struct BookshelfTab {
               )
             )
           }
-        }, (folder: CloudFolderCardItem) => `${folder.kind}_${folder.id}_${folder.docCount}_${folder.subDirCount}_${folder.hasUnreadUpdate}_${folder.lastSyncAt}`)
+        }, (folder: CloudFolderCardItem) => `${folder.kind}_${folder.id}_${folder.name}_${folder.docCount}_${folder.subDirCount}_${folder.hasUnreadUpdate}_${folder.lastSyncAt}`)
 
         ForEach(this.docs, (doc: DocItem) => {
           ListItem() {
@@ -1542,7 +1595,7 @@ export struct BookshelfTab {
             start: { builder: () => { this.swipeFolderAction(doc); } },
             end: { builder: () => { this.swipeDeleteAction(doc); } }
           })
-        }, (doc: DocItem) => `${doc.id}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
+        }, (doc: DocItem) => `${doc.id}_${doc.title}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
       }
 
       ListItem() {

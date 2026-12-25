@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.9.5` (`versionCode: 1000023`)** |
+| 当前版本 | **`v1.9.6` (`versionCode: 1000024`)** |
 | 适用设备 | HarmonyOS 手机（浅/深色自适应，横竖屏与陀螺仪旋转） |
-| 安装包体 | 约 **`6.0 MB`**（`6,294,086` 字节，全离线渲染引擎） |
+| 安装包体 | 约 **`6.10 MB`**（`6,394,714` 字节，全离线渲染引擎） |
 
 ---
 
@@ -46,6 +46,27 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.9.6` (`versionCode: 1000024`) — 档位 B 安全加固、数据防丢、隐私锁联动与性能调优
+- **新增纯 TS 安全与标识工具（`SecurityUtil.ts`）**：
+  - UTF-8 稳定双哈希 `computeStablePathHash()` 与 `buildRemoteDocId()`，彻底消除中文/标点路径（如 `笔记一.md` 与 `笔记二.md`）文档 ID 碰撞（`ImportService.ets` / `WebDavSyncService.ets`）；并在 `replaceRepoDocs()` / `replaceWebDavDocs()` 中为旧版唯一 ID 自动迁移既有书签与批注；
+  - 新增 `isSafeEntityId()` / `sanitizeEntityId()` / `normalizeSafeRelPath()`（允许文件名含双点如 `report..final.md`，拒绝 `..` 段与绝对路径）、`isSameOrigin()` / `isHttpsDowngrade()` / `resolveRedirectUrl()` / `resolveSameOriginWebDavHref()`（保留局域网 `http://` NAS/Alist/Gitea）、`redactUrlSecrets()` 与单调递增 `nextUniqueId()`。
+- **同步与网络防丢/防泄露（`WebDavSyncService.ets` / `GitHubSyncService.ets` / `WebClipperService.ets` / `RepoFormSheet.ets` / `WebDavFormSheet.ets`）**：
+  - WebDAV `<d:href>` 严格同源校验；PROPFIND 要求 `207` 且包含有效 `multistatus`/`response` 防止异常 `200` 页清空索引；为 `rcp` 会话配置 `connectMs/transferMs/inactivityMs` 超时防锁死（网页剪藏亦限制仅 `http(s)` 并加超时）；
+  - WebDAV 推送前校验仅忽略 `405/501`，PUT 附带 `If-Match`，`412`/ETag 冲突副本入库本地书架且保留原扩展名；单文件下载失败与 400 文件截断时保留旧版/未覆盖索引并提示；
+  - GitHub/Gitee/GitLab/Gitea：重定向解析相对 `Location`、拦截 HTTPS→HTTP 降级、跨源剥离 `authorization`/`private-token`/`x-auth-token`/`cookie`；日志与 `formatSyncError()` 统一脱敏 `access_token` 与认证头；Gitee `tree` 缺失直接保留缓存，`truncated: true` 不冻结 `lastCommitSha`；校验 `subPath` 与仓库 ID 防路径穿越；`304`/同 SHA 短路增加本地缓存存在性检查；编辑仓库/网盘重读最新状态防覆盖后台 SHA，变更源参数时清缓存。
+- **数据安全、删除确认与编辑保护（`BackupService.ets` / `StorageService.ets` / `BookshelfTab.ets` / `GitHubTab.ets` / `ReaderPage.ets` / `RepoDetailPage.ets` / `ThemeHelper.ets`）**：
+  - `ThemeHelper.ets` 新增 `chooseDialogOption()` / `confirmActionDialog()`（保留 `showActionMenuList` 元组分支适配 ArkTS 严格类型）；
+  - 整库 `.zip` 备份恢复先解析 `manifest.json` 并弹出「取消 / 智能合并（保留较新本地文档与当前设置）/ 覆盖恢复」确认，同时修复 `report..final.md` 被误跳过问题，合并重复拷贝函数 `copyFileStream()`；
+  - 移除仓库、网盘、同步源与本地文档（长按菜单与左滑）全部增加二次确认；删文档/同步源时级联清理孤儿书签与批注；
+  - 修复 `replaceRepoDocs()` / `replaceWebDavDocs()` 覆盖云文档自定义 `folderId` 的回归；
+  - 阅读器编辑态拦截双链/相对链接跳转防覆盖另一篇文档，拦截导出读书笔记；退出页面自动保存未提交草稿，点「取消」有改动时弹窗确认；「保存并预览」先清 `previewTimer` 并同步 `editInitText`；`另存为本地可编辑副本` 增加可读性检查；书架取消新建分组时清 `pendingAssignDocId`。
+- **阅读器清洗、隐私锁与性能调优（`reader.js` / `EntryAbility.ets` / `Index.ets` / `SettingsTab.ets` / `PdfReaderPage.ets` / `I18n.ets`）**：
+  - SVG 清洗禁用 `animate`/`animateTransform`/`animateMotion`/`set`/`foreignObject`/`handler`/`discard`，移除 URL 前剔除控制字符并禁止 `data:image/svg+xml`；新增 `sanitizeCssText()` 解码 CSS 转义并过滤 `@import` / 外链 `url(...)` / `expression()`（不添加会破坏离线引擎的 `script-src 'none'`）；
+  - 开启应用隐私锁时桌面卡片隐藏文档标题并提示解锁，锁定时 `onForeground` 暂缓自动同步与待打开文档跳转，解锁后自动补齐；
+  - 阅读滚动进度与磁盘快照/全库 `dataRevision` 广播解耦（退出阅读时统一刷新），书架搜索加 300ms 防抖，`SettingsTab.mirrorDraft` 仅在进入时初始化，`PdfReaderPage` 增加 `disposed` 守卫，`ForEach` key 补齐 `name`/`branch`/`title` 等字段，精简 `I18n.ets` 重复语言名映射。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 同步补齐 37 个词条（各 **`619`** 键，占位符校验通过）；版本递增至 `v1.9.6 (1000024)`，同步更新 `BackupService.ets` 与 `SettingsTab.ets`。
+- **验证**：Node 单元自检（`SecurityUtil` + `reader.js` 清洗 + `index.html` 核验）打印 `ALL TESTS PASSED`；`make lint` 零缺陷（`No defects found in your code.`）；`make build` 成功（`23.3s`，总耗时 `0:25.61`，峰值 RSS `759.7 MiB`）；`make sign` 成功，签名包 **`6,394,714` B (`6.10 MB`)**；当前未连接真机（`hdc list targets` 为 `[Empty]`），待连接设备后执行 `make run` 原地覆盖验收。
 
 ### `v1.9.5` (`versionCode: 1000023`) — 全场景长按交互体系（云同步目录/子目录/文档 + 全应用拓展）
 - **抽离复用工具与批量持久化（`Models.ets` / `ThemeHelper.ets` / `StorageService.ets`）**：

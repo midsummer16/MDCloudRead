@@ -49,6 +49,9 @@ export struct WebDavFormSheet {
     const cleanPathRaw: string = this.remotePathInput.trim();
     const cleanPath: string = cleanPathRaw.length === 0 ? '/' : (cleanPathRaw.startsWith('/') ? cleanPathRaw : `/${cleanPathRaw}`);
     const fallbackName: string = cleanServer.replace(/^https?:\/\//i, '').split('/')[0] || L('WebDAV 网盘', this.appLang);
+    const latest: WebDavConfig | undefined = this.editConfig
+      ? (StorageService.getInstance().getWebDavById(this.editConfig.id) ?? this.editConfig)
+      : undefined;
     return {
       id: id,
       name: this.nameInput.trim().length > 0 ? this.nameInput.trim() : fallbackName,
@@ -59,9 +62,9 @@ export struct WebDavFormSheet {
       syncIntervalMinutes: this.intervalMinutes,
       wifiOnly: this.wifiOnly,
       indexMode: this.indexMode,
-      lastSyncAt: this.editConfig ? this.editConfig.lastSyncAt : 0,
-      docCount: this.editConfig ? this.editConfig.docCount : 0,
-      hasUnreadUpdate: this.editConfig ? this.editConfig.hasUnreadUpdate : false,
+      lastSyncAt: latest ? latest.lastSyncAt : 0,
+      docCount: latest ? latest.docCount : 0,
+      hasUnreadUpdate: latest ? latest.hasUnreadUpdate : false,
       lastError: ''
     };
   }
