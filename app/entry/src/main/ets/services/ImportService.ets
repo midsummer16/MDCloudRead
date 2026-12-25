@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocFileFormat, DocItem, RepoIndexMode } from '../models/Models';
 import {
@@ -17,6 +18,11 @@ const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadImport';
 
 const ALLOWED_IMG_EXTS: Array<string> = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp'];
+
+export interface ImportedFontInfo {
+  fileName: string;
+  displayName: string;
+}
 
 export function isMarkdownFileName(name: string): boolean {
   const lower: string = name.toLowerCase();
@@ -302,5 +308,49 @@ export class ImportService {
       hilog.warn(DOMAIN, TAG, 'importExternalUri failed %{public}s: %{public}s', uri, JSON.stringify(err));
       return undefined;
     }
+  }
+
+  static async importCustomFont(context: common.UIAbilityContext): Promise<ImportedFontInfo | null> {
+    const storage: StorageService = StorageService.getInstance();
+    const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
+    const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
+    options.maxSelectNumber = 1;
+    options.fileSuffixFilters = ['字体文件 (.ttf, .otf, .woff2)|.ttf,.otf,.woff2'];
+
+    const uris: Array<string> = await docPicker.select(options);
+    if (!uris || uris.length === 0) {
+      return null;
+    }
+    const uri: string = uris[0];
+    const rawName: string = decodeUriFileName(uri, `font_${Date.now()}.ttf`);
+    const safeName: string = rawName.replace(/[^a-zA-Z0-9._\u4e00-\u9fa5-]/g, '_');
+    const finalName: string = /\.(ttf|otf|woff2)$/i.test(safeName) ? safeName : `${safeName}.ttf`;
+    storage.ensureDir(storage.getFontsDir());
+    const destPath: string = `${storage.getFontsDir()}/${finalName}`;
+    ImportService.copyUriToSandbox(uri, destPath);
+    const displayName: string = finalName.replace(/\.(ttf|otf|woff2)$/i, '');
+    return {
+      fileName: finalName,
+      displayName: displayName
+    };
+  }
+
+  static async importPhotoToDocDir(docBaseDir: string): Promise<string> {
+    const photoPicker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker();
+    const opts: photoAccessHelper.PhotoSelectOptions = {
+      MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE,
+      maxSelectNumber: 1
+    };
+    const res: photoAccessHelper.PhotoSelectResult = await photoPicker.select(opts);
+    if (!res || !res.photoUris || res.photoUris.length === 0) {
+      return '';
+    }
+    const storage: StorageService = StorageService.getInstance();
+    const imagesDir: string = `${docBaseDir}/images`;
+    storage.ensureDir(imagesDir);
+    const imgFileName: string = `img_${Date.now()}.jpg`;
+    const destPath: string = `${imagesDir}/${imgFileName}`;
+    ImportService.copyUriToSandbox(res.photoUris[0], destPath);
+    return `images/${imgFileName}`;
   }
 }

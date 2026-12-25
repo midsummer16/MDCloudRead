@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.6.0` (`versionCode: 1000010`)** |
+| 当前版本 | **`v1.7.0` (`versionCode: 1000011`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.3 MB`**（`5,467,143` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.3 MB`**（`5,510,166` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -143,6 +143,14 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.7.0` (`versionCode: 1000011`) — Mermaid/宽表全屏缩放、横屏分屏编辑、沉浸阅读、新主题与自定义字体
+- **Mermaid 图表与宽表格全屏缩放**：`reader.js` / `reader.css` 为 `.mermaid-wrap` 与 `.table-wrap` 新增「全屏缩放 / 全屏表格」按钮，支持双指无损缩放（`0.3x~8x`）、单指拖动平移与双击复位。
+- **横屏「左写右看」实时分屏预览 & 零权限相册插图**：`ReaderPage.ets` 横屏编辑 Markdown 时自动以 50/50 双栏保活 `Web` 进行 300ms 防抖实时预览；语法栏新增「插图」，调用 `photoAccessHelper.PhotoViewPicker`（零媒体权限）拷入文档 `images/` 目录并自动插入相对引用。
+- **沉浸式全屏与顶部阅读进度条**：单击正文非交互区域通过 `HdsNavDestination.hideTitleBar` 隐藏/唤出标题栏，顶部固定 `2.5px` 阅读进度条。
+- **护眼新主题与自定义本地字体**：新增 **豆沙护眼绿 (`#E3EDCD`)** 与 **OLED 纯黑 (`#000000`)** 主题；支持导入 `.ttf/.otf/.woff2` 至 `${filesDir}/fonts/`（通过 `Web.onInterceptRequest` 离线提供，零包体增加），并纳入整库 `.zip` 备份恢复。
+- **代码块增强与盘古之白**：Markdown 代码块支持可选行号列与超 25 行自动折叠/展开，新增中英文混排自动加空格开关；`StorageService.ets` 新增 `cloneSettings()` 防止设置项被局部覆盖。
+- **验证**：`node --check reader.js` 通过；`make lint` 零缺陷；`make build` 成功（`17.37s`，峰值 RSS `661.6 MiB`）；`make sign` 成功，签名包 **`5,510,166` B (`5.3 MB`)**（较 `v1.6.0` 仅增 `+42.0 KB`）；`hdc list targets` 当前 `[Empty]`，待连接真机原地覆盖验收。
 
 ### `v1.6.0` (`versionCode: 1000010`) — 全格式文内书签、划线高亮批注、标签/文件夹与 Obsidian 双链
 - **全格式文内多点书签**：`ReaderPage.ets`（MD/TXT/HTML 等）与 `PdfReaderPage.ets`（PDF）目录半模态新增「书签」分页，支持记录阅读位置/页码、自动摘要、备注与一键跳转/删除。

@@ -14,6 +14,7 @@ import {
   OrientationModeSetting,
   ReaderNavParam,
   ReaderSettings,
+  ReaderThemeMode,
   TocItem
 } from '../models/Models';
 import { ExportService } from '../services/ExportService';
@@ -24,7 +25,8 @@ import {
   isTtsSupportedFormat,
   resolveDocFormat
 } from '../services/FileFormatUtil';
-import { StorageService } from '../services/StorageService';
+import { ImportedFontInfo, ImportService } from '../services/ImportService';
+import { cloneSettings, StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
@@ -65,6 +67,10 @@ interface RenderPayload {
   initialSearchKeyword?: string;
   initialAnchor?: string;
   annotations?: Array<DocAnnotation>;
+  customFontUrl?: string;
+  codeLineNumbers?: boolean;
+  codeAutoCollapse?: boolean;
+  panguSpacing?: boolean;
 }
 
 interface BookmarkContextPayload {
@@ -89,6 +95,10 @@ interface StylePayload {
   leftPad?: number;
   rightPad?: number;
   bottomPad?: number;
+  customFontUrl?: string;
+  codeLineNumbers?: boolean;
+  codeAutoCollapse?: boolean;
+  panguSpacing?: boolean;
 }
 
 interface TocStatePayload {
@@ -111,6 +121,7 @@ class CloudReadBridge {
   private onWiki: (target: string, anchor: string) => void;
   private onSelAnn: (jsonStr: string) => void;
   private onTapAnn: (annId: string) => void;
+  private onImmersive: () => void;
 
   constructor(
     onToc: (tocJson: string) => void,
@@ -125,7 +136,8 @@ class CloudReadBridge {
     onSvgErr: (msg: string) => void,
     onWiki: (target: string, anchor: string) => void,
     onSelAnn: (jsonStr: string) => void,
-    onTapAnn: (annId: string) => void
+    onTapAnn: (annId: string) => void,
+    onImmersive: () => void
   ) {
     this.onToc = onToc;
     this.onStats = onStats;
@@ -140,6 +152,7 @@ class CloudReadBridge {
     this.onWiki = onWiki;
     this.onSelAnn = onSelAnn;
     this.onTapAnn = onTapAnn;
+    this.onImmersive = onImmersive;
   }
 
   onTocReady(tocJson: string): void {
@@ -193,6 +206,10 @@ class CloudReadBridge {
   onAnnotationTap(annId: string): void {
     this.onTapAnn(annId);
   }
+
+  onToggleImmersive(): void {
+    this.onImmersive();
+  }
 }
 
 function getMimeType(filePath: string): string {
@@ -217,6 +234,7 @@ export struct ReaderPage {
   private webReady: boolean = false;
   private pendingSearchKeyword: string = '';
   private pendingAnchor: string = '';
+  private previewTimer: number = -1;
   private ttsService: TtsService = new TtsService();
 
   @StorageProp('isDarkMode') @Watch('onSystemThemeChanged') isDarkMode: boolean = false;
@@ -256,6 +274,7 @@ export struct ReaderPage {
 
   @State isEditing: boolean = false;
   @State editText: string = '';
+  @State immersiveMode: boolean = false;
 
   @State tocTab: 'toc' | 'bookmarks' | 'annotations' | 'backlinks' = 'toc';
   @State docBookmarks: Array<DocBookmark> = [];
@@ -379,6 +398,11 @@ export struct ReaderPage {
     },
     (annId: string) => {
       this.handleAnnotationTap(annId);
+    },
+    () => {
+      if (!this.isEditing) {
+        this.immersiveMode = !this.immersiveMode;
+      }
     }
   );
 
@@ -392,6 +416,10 @@ export struct ReaderPage {
   }
 
   aboutToDisappear(): void {
+    if (this.previewTimer !== -1) {
+      clearTimeout(this.previewTimer);
+      this.previewTimer = -1;
+    }
     this.ttsService.stopAndRelease();
     setKeepScreenOn(false);
     this.persistProgressNow();
@@ -407,7 +435,65 @@ export struct ReaderPage {
     if (this.settings.readerTheme === 'paper') {
       return 'paper';
     }
+    if (this.settings.readerTheme === 'green') {
+      return 'green';
+    }
+    if (this.settings.readerTheme === 'oled') {
+      return 'oled';
+    }
     return this.isDarkMode ? 'dark' : 'light';
+  }
+
+  private resolveThemeBgHex(): string {
+    if (this.settings.readerTheme === 'paper') {
+      return '#F6F1E7';
+    }
+    if (this.settings.readerTheme === 'green') {
+      return '#E3EDCD';
+    }
+    if (this.settings.readerTheme === 'oled') {
+      return '#000000';
+    }
+    return this.isDarkMode ? '#0F1115' : '#FFFFFF';
+  }
+
+  private resolveCustomFontUrl(): string {
+    const fn: string = this.settings.customFontFile ?? '';
+    return fn.length > 0 ? `https://cloudread.local/fonts/${encodeURIComponent(fn)}` : '';
+  }
+
+  private scheduleLivePreview(): void {
+    if (!this.webReady || !this.isEditing || !this.isLandscape || this.currentDocFormat() !== 'md') {
+      return;
+    }
+    if (this.previewTimer !== -1) {
+      clearTimeout(this.previewTimer);
+    }
+    this.previewTimer = setTimeout(() => {
+      this.previewTimer = -1;
+      const bytes: Uint8Array = this.textEncoder.encodeInto(this.editText);
+      const b64: string = this.base64Helper.encodeToStringSync(bytes);
+      this.webController.runJavaScript(`window.crPreviewMarkdown('${b64}')`).catch(() => {
+        // ignore live preview error
+      });
+    }, 300);
+  }
+
+  private async handleInsertPhoto(): Promise<void> {
+    if (!this.doc) {
+      return;
+    }
+    try {
+      const relPath: string = await ImportService.importPhotoToDocDir(this.doc.baseDir);
+      if (relPath.length > 0) {
+        this.insertMdSnippet(`![图片](${relPath})\n`, true);
+        this.scheduleLivePreview();
+        showToastMsg(this.getUIContext(), '图片已插入');
+      }
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : '插图失败';
+      showToastMsg(this.getUIContext(), msg);
+    }
   }
 
   onSystemThemeChanged(): void {
@@ -670,7 +756,11 @@ export struct ReaderPage {
       initialScrollRatio: this.doc.scrollProgress,
       initialSearchKeyword: kwToApply.length > 0 ? kwToApply : undefined,
       initialAnchor: anchorToApply.length > 0 ? anchorToApply : undefined,
-      annotations: this.docAnnotations
+      annotations: this.docAnnotations,
+      customFontUrl: this.resolveCustomFontUrl(),
+      codeLineNumbers: this.settings.codeLineNumbers ?? true,
+      codeAutoCollapse: this.settings.codeAutoCollapse ?? true,
+      panguSpacing: this.settings.panguSpacing ?? false
     };
     const bytes: Uint8Array = this.textEncoder.encodeInto(JSON.stringify(payload));
     const b64: string = this.base64Helper.encodeToStringSync(bytes);
@@ -693,7 +783,11 @@ export struct ReaderPage {
       marginX: this.settings.marginX,
       leftPad: Math.max(this.settings.marginX, Math.round(this.leftAvoidVp + 12)),
       rightPad: Math.max(this.settings.marginX, Math.round(this.rightAvoidVp + 12)),
-      bottomPad: Math.max(48, Math.round(this.bottomAvoidVp + 36))
+      bottomPad: Math.max(48, Math.round(this.bottomAvoidVp + 36)),
+      customFontUrl: this.resolveCustomFontUrl(),
+      codeLineNumbers: this.settings.codeLineNumbers ?? true,
+      codeAutoCollapse: this.settings.codeAutoCollapse ?? true,
+      panguSpacing: this.settings.panguSpacing ?? false
     };
     const jsonArg: string = JSON.stringify(JSON.stringify(style));
     this.webController.runJavaScript(`window.crApplyStyle(${jsonArg})`).catch(() => {
@@ -900,6 +994,47 @@ export struct ReaderPage {
   }
 
   private handleInterceptAsset(url: string): WebResourceResponse | null {
+    const fontPrefix: string = 'https://cloudread.local/fonts/';
+    if (url.startsWith(fontPrefix)) {
+      try {
+        const fontName: string = decodeURIComponent(url.slice(fontPrefix.length).split('?')[0].split('#')[0]);
+        if (fontName.includes('..') || fontName.length === 0) {
+          return null;
+        }
+        const fontPath: string = `${StorageService.getInstance().getFontsDir()}/${fontName}`;
+        if (!fileIo.accessSync(fontPath)) {
+          return null;
+        }
+        const stFont: fileIo.Stat = fileIo.statSync(fontPath);
+        if (stFont.isDirectory() || stFont.size <= 0 || stFont.size > 40 * 1024 * 1024) {
+          return null;
+        }
+        const fBuf: ArrayBuffer = new ArrayBuffer(stFont.size);
+        const fFile: fileIo.File = fileIo.openSync(fontPath, fileIo.OpenMode.READ_ONLY);
+        try {
+          fileIo.readSync(fFile.fd, fBuf);
+        } finally {
+          fileIo.closeSync(fFile);
+        }
+        const lowerFont: string = fontPath.toLowerCase();
+        let fontMime: string = 'font/ttf';
+        if (lowerFont.endsWith('.woff2')) {
+          fontMime = 'font/woff2';
+        } else if (lowerFont.endsWith('.otf')) {
+          fontMime = 'font/otf';
+        }
+        const fResp: WebResourceResponse = new WebResourceResponse();
+        fResp.setResponseData(fBuf);
+        fResp.setResponseEncoding('utf-8');
+        fResp.setResponseMimeType(fontMime);
+        fResp.setResponseCode(200);
+        fResp.setReasonMessage('OK');
+        fResp.setResponseIsReady(true);
+        return fResp;
+      } catch {
+        return null;
+      }
+    }
     const prefix: string = 'https://cloudread.local/pkg/';
     if (!this.doc || !url.startsWith(prefix)) {
       return null;
@@ -1041,6 +1176,25 @@ export struct ReaderPage {
   }
 
   @Builder
+  private readerThemeChip(label: string, mode: ReaderThemeMode) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.settings.readerTheme === mode ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.settings.readerTheme === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.settings.readerTheme === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 8, right: 8, top: 8, bottom: 8 })
+      .borderRadius(12)
+      .layoutWeight(1)
+      .textAlign(TextAlign.Center)
+      .onClick(() => {
+        const next: ReaderSettings = cloneSettings(this.settings);
+        next.readerTheme = mode;
+        this.settings = next;
+        this.pushStyleOnly();
+      })
+  }
+
+  @Builder
   private orientationChip(label: string, mode: OrientationModeSetting) {
     Text(label)
       .fontSize(12)
@@ -1052,17 +1206,9 @@ export struct ReaderPage {
       .layoutWeight(1)
       .textAlign(TextAlign.Center)
       .onClick(() => {
-        this.settings = {
-          themeMode: this.settings.themeMode,
-          readerTheme: this.settings.readerTheme,
-          fontSize: this.settings.fontSize,
-          lineHeight: this.settings.lineHeight,
-          marginX: this.settings.marginX,
-          globalWifiOnly: this.settings.globalWifiOnly,
-          defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-          keepScreenOn: this.settings.keepScreenOn,
-          orientationMode: mode
-        };
+        const next: ReaderSettings = cloneSettings(this.settings);
+        next.orientationMode = mode;
+        this.settings = next;
         applyPreferredOrientation(mode);
         this.pushStyleOnly(true);
       })
@@ -1445,49 +1591,70 @@ export struct ReaderPage {
             Text('阅读配色')
               .fontSize(13)
               .fontColor($r('sys.color.font_secondary'))
-            Row({ space: 10 }) {
-              Button('跟随系统浅/深色')
-                .layoutWeight(1)
-                .height(38)
-                .fontSize(13)
-                .backgroundColor(this.settings.readerTheme === 'auto' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
-                .fontColor(this.settings.readerTheme === 'auto' ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
-                .onClick(() => {
-                  this.settings = {
-                    themeMode: this.settings.themeMode,
-                    readerTheme: 'auto',
-                    fontSize: this.settings.fontSize,
-                    lineHeight: this.settings.lineHeight,
-                    marginX: this.settings.marginX,
-                    globalWifiOnly: this.settings.globalWifiOnly,
-                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                    keepScreenOn: this.settings.keepScreenOn,
-                    orientationMode: this.settings.orientationMode
-                  };
-                  this.pushStyleOnly();
+            Row({ space: 6 }) {
+              this.readerThemeChip('跟随系统', 'auto')
+              this.readerThemeChip('暖纸感', 'paper')
+              this.readerThemeChip('护眼绿', 'green')
+              this.readerThemeChip('OLED纯黑', 'oled')
+            }
+            .width('100%')
+
+            Divider().color($r('sys.color.comp_divider'))
+
+            Row({ space: 8 }) {
+              Column({ space: 2 }) {
+                Text('正文字体')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_secondary'))
+                Text(this.settings.customFontName && this.settings.customFontName.length > 0 ? this.settings.customFontName : '系统默认字体')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Button('导入字体')
+                .height(30)
+                .fontSize(12)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .fontColor($r('sys.color.font_emphasize'))
+                .onClick(async () => {
+                  try {
+                    const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+                    const info: ImportedFontInfo | null = await ImportService.importCustomFont(ctx);
+                    if (info) {
+                      const next: ReaderSettings = cloneSettings(this.settings);
+                      next.customFontFile = info.fileName;
+                      next.customFontName = info.displayName;
+                      this.settings = next;
+                      this.pushStyleOnly();
+                      showToastMsg(this.getUIContext(), `已应用字体：${info.displayName}`);
+                    }
+                  } catch (err) {
+                    const msg: string = err instanceof Error ? err.message : '导入字体失败';
+                    showToastMsg(this.getUIContext(), msg);
+                  }
                 })
 
-              Button('护眼纸感')
-                .layoutWeight(1)
-                .height(38)
-                .fontSize(13)
-                .backgroundColor(this.settings.readerTheme === 'paper' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
-                .fontColor(this.settings.readerTheme === 'paper' ? $r('sys.color.font_on_primary') : $r('sys.color.font_primary'))
-                .onClick(() => {
-                  this.settings = {
-                    themeMode: this.settings.themeMode,
-                    readerTheme: 'paper',
-                    fontSize: this.settings.fontSize,
-                    lineHeight: this.settings.lineHeight,
-                    marginX: this.settings.marginX,
-                    globalWifiOnly: this.settings.globalWifiOnly,
-                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                    keepScreenOn: this.settings.keepScreenOn,
-                    orientationMode: this.settings.orientationMode
-                  };
-                  this.pushStyleOnly();
-                })
+              if (this.settings.customFontFile && this.settings.customFontFile.length > 0) {
+                Button('恢复')
+                  .height(30)
+                  .fontSize(12)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_secondary'))
+                  .onClick(() => {
+                    const next: ReaderSettings = cloneSettings(this.settings);
+                    next.customFontFile = '';
+                    next.customFontName = '';
+                    this.settings = next;
+                    this.pushStyleOnly();
+                  })
+              }
             }
+            .width('100%')
 
             Divider().color($r('sys.color.comp_divider'))
 
@@ -1522,19 +1689,61 @@ export struct ReaderPage {
 
               Toggle({ type: ToggleType.Switch, isOn: this.settings.keepScreenOn })
                 .onChange((val: boolean) => {
-                  this.settings = {
-                    themeMode: this.settings.themeMode,
-                    readerTheme: this.settings.readerTheme,
-                    fontSize: this.settings.fontSize,
-                    lineHeight: this.settings.lineHeight,
-                    marginX: this.settings.marginX,
-                    globalWifiOnly: this.settings.globalWifiOnly,
-                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                    keepScreenOn: val,
-                    orientationMode: this.settings.orientationMode
-                  };
+                  const next: ReaderSettings = cloneSettings(this.settings);
+                  next.keepScreenOn = val;
+                  this.settings = next;
                   setKeepScreenOn(val);
                   this.pushStyleOnly();
+                })
+            }
+            .width('100%')
+
+            Divider().color($r('sys.color.comp_divider'))
+
+            Row() {
+              Text('代码块显示行号')
+                .fontSize(14)
+                .fontColor($r('sys.color.font_primary'))
+                .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.settings.codeLineNumbers ?? true })
+                .onChange((val: boolean) => {
+                  const next: ReaderSettings = cloneSettings(this.settings);
+                  next.codeLineNumbers = val;
+                  this.settings = next;
+                  this.pushStyleOnly();
+                  this.renderCurrentDoc();
+                })
+            }
+            .width('100%')
+
+            Row() {
+              Text('长代码自动折叠 (>25行)')
+                .fontSize(14)
+                .fontColor($r('sys.color.font_primary'))
+                .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.settings.codeAutoCollapse ?? true })
+                .onChange((val: boolean) => {
+                  const next: ReaderSettings = cloneSettings(this.settings);
+                  next.codeAutoCollapse = val;
+                  this.settings = next;
+                  this.pushStyleOnly();
+                  this.renderCurrentDoc();
+                })
+            }
+            .width('100%')
+
+            Row() {
+              Text('中英文混排自动加空格')
+                .fontSize(14)
+                .fontColor($r('sys.color.font_primary'))
+                .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.settings.panguSpacing ?? false })
+                .onChange((val: boolean) => {
+                  const next: ReaderSettings = cloneSettings(this.settings);
+                  next.panguSpacing = val;
+                  this.settings = next;
+                  this.pushStyleOnly();
+                  this.renderCurrentDoc();
                 })
             }
             .width('100%')
@@ -1672,53 +1881,13 @@ export struct ReaderPage {
             .backgroundColor($r('sys.color.background_secondary'))
           }
 
-          Stack() {
-            Web({ src: $rawfile('reader/index.html'), controller: this.webController })
-              .width('100%')
-              .height('100%')
-              .visibility(this.isEditing ? Visibility.None : Visibility.Visible)
-              .javaScriptAccess(true)
-              .domStorageAccess(true)
-              .fileAccess(false)
-              .darkMode(WebDarkMode.Auto)
-              .backgroundColor(this.settings.readerTheme === 'paper'
-                ? '#F6F1E7'
-                : (this.isDarkMode ? '#0F1115' : '#FFFFFF'))
-              .javaScriptProxy({
-                object: this.bridge,
-                name: 'cloudReadBridge',
-                methodList: [
-                  'onTocReady',
-                  'onDocStats',
-                  'onScrollProgress',
-                  'copyCode',
-                  'openImage',
-                  'openExternalUrl',
-                  'openRelativeDoc',
-                  'onSearchResult',
-                  'onSvgPngReady',
-                  'onSvgPngError',
-                  'openWikiLink',
-                  'onSelectionAnnotate',
-                  'onAnnotationTap'
-                ],
-                controller: this.webController
-              })
-              .onInterceptRequest((event) => {
-                if (!event || !event.request) {
-                  return null;
-                }
-                return this.handleInterceptAsset(event.request.getRequestUrl());
-              })
-              .onPageEnd(() => {
-                this.webReady = true;
-                this.renderCurrentDoc();
-              })
-
+          Row() {
             if (this.isEditing) {
               Column({ space: this.isLandscape ? 6 : 10 }) {
                 Row({ space: 10 }) {
-                  Text(`轻量编辑模式 (${getFormatBadgeLabel(this.currentDocFormat(), this.doc?.fileName)})`)
+                  Text(this.isLandscape && this.currentDocFormat() === 'md'
+                    ? '分屏编辑 · 右侧实时预览'
+                    : `轻量编辑模式 (${getFormatBadgeLabel(this.currentDocFormat(), this.doc?.fileName)})`)
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_secondary'))
@@ -1729,7 +1898,12 @@ export struct ReaderPage {
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .fontColor($r('sys.color.font_primary'))
                     .onClick(() => {
+                      if (this.previewTimer !== -1) {
+                        clearTimeout(this.previewTimer);
+                        this.previewTimer = -1;
+                      }
                       this.isEditing = false;
+                      this.renderCurrentDoc();
                     })
                   Button('保存并预览')
                     .height(30)
@@ -1756,6 +1930,17 @@ export struct ReaderPage {
                 if (this.currentDocFormat() === 'md') {
                   Scroll() {
                     Row({ space: 6 }) {
+                      Button('插图')
+                        .height(28)
+                        .fontSize(12)
+                        .padding({ left: 10, right: 10 })
+                        .backgroundColor($r('sys.color.brand'))
+                        .fontColor($r('sys.color.font_on_primary'))
+                        .borderRadius(10)
+                        .onClick(() => {
+                          this.handleInsertPhoto();
+                        })
+
                       ForEach(MD_QUICK_ACTIONS, (act: MdQuickAction) => {
                         Button(act.label)
                           .height(28)
@@ -1766,6 +1951,7 @@ export struct ReaderPage {
                           .borderRadius(10)
                           .onClick(() => {
                             this.insertMdSnippet(act.snippet, act.blockLine);
+                            this.scheduleLivePreview();
                           })
                       }, (act: MdQuickAction) => act.label)
 
@@ -1778,6 +1964,7 @@ export struct ReaderPage {
                         .borderRadius(10)
                         .onClick(() => {
                           this.insertTodayDate();
+                          this.scheduleLivePreview();
                         })
                     }
                   }
@@ -1795,18 +1982,61 @@ export struct ReaderPage {
                   .borderRadius(16)
                   .onChange((val: string) => {
                     this.editText = val;
+                    this.scheduleLivePreview();
                   })
               }
-              .width('100%')
+              .width(this.isLandscape && this.currentDocFormat() === 'md' ? '50%' : '100%')
               .height('100%')
               .backgroundColor($r('sys.color.background_secondary'))
               .padding({
-                left: Math.max(14, this.leftAvoidVp + 10),
-                right: Math.max(14, this.rightAvoidVp + 10),
+                left: Math.max(12, this.leftAvoidVp + 8),
+                right: this.isLandscape && this.currentDocFormat() === 'md' ? 8 : Math.max(12, this.rightAvoidVp + 8),
                 top: 6,
                 bottom: Math.max(10, this.bottomAvoidVp + 8)
               })
             }
+
+            Web({ src: $rawfile('reader/index.html'), controller: this.webController })
+              .layoutWeight(this.isEditing && !(this.isLandscape && this.currentDocFormat() === 'md') ? 0 : 1)
+              .width(this.isEditing && !(this.isLandscape && this.currentDocFormat() === 'md') ? 0 : undefined)
+              .height('100%')
+              .visibility(this.isEditing && !(this.isLandscape && this.currentDocFormat() === 'md') ? Visibility.None : Visibility.Visible)
+              .javaScriptAccess(true)
+              .domStorageAccess(true)
+              .fileAccess(false)
+              .darkMode(WebDarkMode.Auto)
+              .backgroundColor(this.resolveThemeBgHex())
+              .javaScriptProxy({
+                object: this.bridge,
+                name: 'cloudReadBridge',
+                methodList: [
+                  'onTocReady',
+                  'onDocStats',
+                  'onScrollProgress',
+                  'copyCode',
+                  'openImage',
+                  'openExternalUrl',
+                  'openRelativeDoc',
+                  'onSearchResult',
+                  'onSvgPngReady',
+                  'onSvgPngError',
+                  'openWikiLink',
+                  'onSelectionAnnotate',
+                  'onAnnotationTap',
+                  'onToggleImmersive'
+                ],
+                controller: this.webController
+              })
+              .onInterceptRequest((event) => {
+                if (!event || !event.request) {
+                  return null;
+                }
+                return this.handleInterceptAsset(event.request.getRequestUrl());
+              })
+              .onPageEnd(() => {
+                this.webReady = true;
+                this.renderCurrentDoc();
+              })
           }
           .layoutWeight(1)
           .width('100%')
@@ -2124,6 +2354,7 @@ export struct ReaderPage {
       })
     }
     .titleMode(HdsNavDestinationTitleMode.MINI)
+    .hideTitleBar(this.immersiveMode && !this.isEditing, true)
     .titleBar({
       avoidLayoutSafeArea: true,
       enableComponentSafeArea: true,

@@ -132,7 +132,31 @@ export function createDefaultSettings(): ReaderSettings {
     globalWifiOnly: false,
     defaultMirrorPrefix: '',
     keepScreenOn: false,
-    orientationMode: 'sensor'
+    orientationMode: 'sensor',
+    customFontFile: '',
+    customFontName: '',
+    codeLineNumbers: true,
+    codeAutoCollapse: true,
+    panguSpacing: false
+  };
+}
+
+export function cloneSettings(src: ReaderSettings): ReaderSettings {
+  return {
+    themeMode: src.themeMode,
+    readerTheme: src.readerTheme,
+    fontSize: src.fontSize,
+    lineHeight: src.lineHeight,
+    marginX: src.marginX,
+    globalWifiOnly: src.globalWifiOnly,
+    defaultMirrorPrefix: src.defaultMirrorPrefix,
+    keepScreenOn: src.keepScreenOn,
+    orientationMode: src.orientationMode,
+    customFontFile: src.customFontFile ?? '',
+    customFontName: src.customFontName ?? '',
+    codeLineNumbers: src.codeLineNumbers ?? true,
+    codeAutoCollapse: src.codeAutoCollapse ?? true,
+    panguSpacing: src.panguSpacing ?? false
   };
 }
 
@@ -157,6 +181,7 @@ export class StorageService {
     this.ensureDir(this.getLocalDocsDir());
     this.ensureDir(this.getReposDir());
     this.ensureDir(this.getWebDavDir());
+    this.ensureDir(this.getFontsDir());
     this.ensureDir(this.getTmpDir());
     this.prefs = preferences.getPreferencesSync(context, { name: PREF_NAME });
     this.restoreFromBackupIfNeeded();
@@ -194,6 +219,10 @@ export class StorageService {
 
   getWebDavDir(): string {
     return `${this.filesDir}/webdav`;
+  }
+
+  getFontsDir(): string {
+    return `${this.filesDir}/fonts`;
   }
 
   getTmpDir(): string {
@@ -330,7 +359,12 @@ export class StorageService {
       globalWifiOnly: raw.globalWifiOnly ?? defaults.globalWifiOnly,
       defaultMirrorPrefix: raw.defaultMirrorPrefix ?? defaults.defaultMirrorPrefix,
       keepScreenOn: raw.keepScreenOn ?? defaults.keepScreenOn,
-      orientationMode: raw.orientationMode ?? defaults.orientationMode
+      orientationMode: raw.orientationMode ?? defaults.orientationMode,
+      customFontFile: raw.customFontFile ?? defaults.customFontFile,
+      customFontName: raw.customFontName ?? defaults.customFontName,
+      codeLineNumbers: raw.codeLineNumbers ?? defaults.codeLineNumbers,
+      codeAutoCollapse: raw.codeAutoCollapse ?? defaults.codeAutoCollapse,
+      panguSpacing: raw.panguSpacing ?? defaults.panguSpacing
     };
   }
 
@@ -1266,11 +1300,12 @@ export class StorageService {
     const localSize: number = this.computeDirSize(this.getLocalDocsDir());
     const repoSize: number = this.computeDirSize(this.getReposDir());
     const webdavSize: number = this.computeDirSize(this.getWebDavDir());
+    const fontSizeBytes: number = this.computeDirSize(this.getFontsDir());
     const tmpSize: number = this.computeDirSize(this.getTmpDir());
     return {
       docCount: docs.length,
       repoCount: repos.length + webdavs.length,
-      totalBytes: localSize + repoSize + webdavSize + tmpSize,
+      totalBytes: localSize + repoSize + webdavSize + fontSizeBytes + tmpSize,
       tmpBytes: tmpSize
     };
   }

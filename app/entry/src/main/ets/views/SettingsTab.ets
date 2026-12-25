@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
-import { OrientationModeSetting, ReaderSettings, StorageStats, ThemeModeSetting } from '../models/Models';
+import { OrientationModeSetting, ReaderSettings, ReaderThemeMode, StorageStats, ThemeModeSetting } from '../models/Models';
 import { BackupService } from '../services/BackupService';
-import { StorageService } from '../services/StorageService';
+import { cloneSettings, StorageService } from '../services/StorageService';
 import { applyAppColorMode, applyPreferredOrientation, formatBytes, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
 
 @Component
@@ -47,17 +47,9 @@ export struct SettingsTab {
       .onClick(() => {
         const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
         applyAppColorMode(ctx, mode);
-        this.updateSettings({
-          themeMode: mode,
-          readerTheme: this.settings.readerTheme,
-          fontSize: this.settings.fontSize,
-          lineHeight: this.settings.lineHeight,
-          marginX: this.settings.marginX,
-          globalWifiOnly: this.settings.globalWifiOnly,
-          defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-          keepScreenOn: this.settings.keepScreenOn,
-          orientationMode: this.settings.orientationMode
-        });
+        const next: ReaderSettings = cloneSettings(this.settings);
+        next.themeMode = mode;
+        this.updateSettings(next);
       })
   }
 
@@ -72,17 +64,25 @@ export struct SettingsTab {
       .borderRadius(14)
       .onClick(() => {
         applyPreferredOrientation(mode);
-        this.updateSettings({
-          themeMode: this.settings.themeMode,
-          readerTheme: this.settings.readerTheme,
-          fontSize: this.settings.fontSize,
-          lineHeight: this.settings.lineHeight,
-          marginX: this.settings.marginX,
-          globalWifiOnly: this.settings.globalWifiOnly,
-          defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-          keepScreenOn: this.settings.keepScreenOn,
-          orientationMode: mode
-        });
+        const next: ReaderSettings = cloneSettings(this.settings);
+        next.orientationMode = mode;
+        this.updateSettings(next);
+      })
+  }
+
+  @Builder
+  private readerThemeChip(label: string, mode: ReaderThemeMode) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.settings.readerTheme === mode ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.settings.readerTheme === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.settings.readerTheme === mode ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .borderRadius(12)
+      .onClick(() => {
+        const next: ReaderSettings = cloneSettings(this.settings);
+        next.readerTheme = mode;
+        this.updateSettings(next);
       })
   }
 
@@ -132,35 +132,20 @@ export struct SettingsTab {
 
             Divider().color($r('sys.color.comp_divider'))
 
-            Row() {
-              Column({ space: 2 }) {
-                Text('默认使用护眼纸感阅读背景')
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('sys.color.font_primary'))
-                Text('开启后阅读器优先采用暖色纸感底色')
-                  .fontSize(12)
-                  .fontColor($r('sys.color.font_tertiary'))
+            Column({ space: 8 }) {
+              Text('默认阅读背景配色')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+              Row({ space: 8 }) {
+                this.readerThemeChip('跟随系统', 'auto')
+                this.readerThemeChip('暖纸感', 'paper')
+                this.readerThemeChip('护眼绿', 'green')
+                this.readerThemeChip('OLED纯黑', 'oled')
               }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              Toggle({ type: ToggleType.Switch, isOn: this.settings.readerTheme === 'paper' })
-                .onChange((val: boolean) => {
-                  this.updateSettings({
-                    themeMode: this.settings.themeMode,
-                    readerTheme: val ? 'paper' : 'auto',
-                    fontSize: this.settings.fontSize,
-                    lineHeight: this.settings.lineHeight,
-                    marginX: this.settings.marginX,
-                    globalWifiOnly: this.settings.globalWifiOnly,
-                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                    keepScreenOn: this.settings.keepScreenOn,
-                    orientationMode: this.settings.orientationMode
-                  });
-                })
             }
             .width('100%')
+            .alignItems(HorizontalAlign.Start)
           }
           .padding(16)
           .backgroundColor($r('sys.color.comp_background_list_card'))
@@ -195,17 +180,9 @@ export struct SettingsTab {
 
               Toggle({ type: ToggleType.Switch, isOn: this.settings.globalWifiOnly })
                 .onChange((val: boolean) => {
-                  this.updateSettings({
-                    themeMode: this.settings.themeMode,
-                    readerTheme: this.settings.readerTheme,
-                    fontSize: this.settings.fontSize,
-                    lineHeight: this.settings.lineHeight,
-                    marginX: this.settings.marginX,
-                    globalWifiOnly: val,
-                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                    keepScreenOn: this.settings.keepScreenOn,
-                    orientationMode: this.settings.orientationMode
-                  });
+                  const next: ReaderSettings = cloneSettings(this.settings);
+                  next.globalWifiOnly = val;
+                  this.updateSettings(next);
                 })
             }
             .width('100%')
@@ -228,17 +205,9 @@ export struct SettingsTab {
                   .backgroundColor($r('sys.color.brand'))
                   .fontColor($r('sys.color.font_on_primary'))
                   .onClick(() => {
-                    this.updateSettings({
-                      themeMode: this.settings.themeMode,
-                      readerTheme: this.settings.readerTheme,
-                      fontSize: this.settings.fontSize,
-                      lineHeight: this.settings.lineHeight,
-                      marginX: this.settings.marginX,
-                      globalWifiOnly: this.settings.globalWifiOnly,
-                      defaultMirrorPrefix: this.mirrorDraft.trim(),
-                      keepScreenOn: this.settings.keepScreenOn,
-                      orientationMode: this.settings.orientationMode
-                    });
+                    const next: ReaderSettings = cloneSettings(this.settings);
+                    next.defaultMirrorPrefix = this.mirrorDraft.trim();
+                    this.updateSettings(next);
                     showToastMsg(this.getUIContext(), '默认镜像已保存');
                   })
               }
@@ -350,7 +319,7 @@ export struct SettingsTab {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('版本 1.6.0 · 统一书架 / 云同步 / 文内书签 / 划线批注 / 双链与标签分组')
+          Text('版本 1.7.0 · 全屏图表/表格、分屏编辑插图、沉浸阅读、护眼主题与自定义字体')
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }

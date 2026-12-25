@@ -10,7 +10,7 @@ export type RepoIndexMode = 'docs' | 'all';
 
 export type ThemeModeSetting = 'system' | 'light' | 'dark';
 
-export type ReaderThemeMode = 'auto' | 'paper';
+export type ReaderThemeMode = 'auto' | 'paper' | 'green' | 'oled';
 
 export type OrientationModeSetting = 'sensor' | 'system' | 'portrait';
 
@@ -86,6 +86,11 @@ export interface ReaderSettings {
   defaultMirrorPrefix: string;
   keepScreenOn: boolean;
   orientationMode: OrientationModeSetting;
+  customFontFile?: string;
+  customFontName?: string;
+  codeLineNumbers?: boolean;
+  codeAutoCollapse?: boolean;
+  panguSpacing?: boolean;
 }
 
 export interface TocItem {

@@ -20,6 +20,10 @@
   var currentAnnotations = [];
   var selTimer = null;
   var pendingSelData = null;
+  var codeLineNumbersEnabled = true;
+  var codeAutoCollapseEnabled = true;
+  var panguSpacingEnabled = false;
+  var zoomState = { scale: 1, tx: 0, ty: 0 };
   var svgState = {
     sanitizedMarkup: '',
     bg: 'checker',
@@ -127,11 +131,31 @@
       root.setAttribute('data-theme', currentTheme);
       var lightLink = document.getElementById('hljs-light');
       var darkLink = document.getElementById('hljs-dark');
+      var isDarkVariant = (currentTheme === 'dark' || currentTheme === 'oled');
       if (lightLink && darkLink) {
-        lightLink.disabled = currentTheme === 'dark';
-        darkLink.disabled = currentTheme !== 'dark';
+        lightLink.disabled = isDarkVariant;
+        darkLink.disabled = !isDarkVariant;
       }
     }
+    if (style.customFontUrl !== undefined) {
+      var fontStyleEl = document.getElementById('cr-custom-font-style');
+      if (!fontStyleEl) {
+        fontStyleEl = document.createElement('style');
+        fontStyleEl.id = 'cr-custom-font-style';
+        document.head.appendChild(fontStyleEl);
+      }
+      var fUrl = String(style.customFontUrl || '').trim();
+      if (fUrl) {
+        fontStyleEl.textContent = '@font-face { font-family: "CRCustomFont"; src: url("' + fUrl.replace(/"/g, '') + '"); font-display: swap; }';
+        root.style.setProperty('--cr-font-family', '"CRCustomFont", "HarmonyOS Sans SC", "HarmonyOS Sans", sans-serif');
+      } else {
+        fontStyleEl.textContent = '';
+        root.style.setProperty('--cr-font-family', '"HarmonyOS Sans SC", "HarmonyOS Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif');
+      }
+    }
+    if (style.codeLineNumbers !== undefined) codeLineNumbersEnabled = !!style.codeLineNumbers;
+    if (style.codeAutoCollapse !== undefined) codeAutoCollapseEnabled = !!style.codeAutoCollapse;
+    if (style.panguSpacing !== undefined) panguSpacingEnabled = !!style.panguSpacing;
     if (style.fontSize) root.style.setProperty('--cr-font-size', style.fontSize + 'px');
     if (style.lineHeight) root.style.setProperty('--cr-line-height', String(style.lineHeight));
     if (style.marginX !== undefined) {
@@ -420,13 +444,27 @@
 
       var label = lang ? escapeHtml(lang) : 'TEXT';
       var b64Code = encodeBase64Utf8(code);
+      var rawLines = code.replace(/\r\n/g, '\n').split('\n');
+      if (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') rawLines.pop();
+      var lineCount = rawLines.length;
+      var shouldCollapse = codeAutoCollapseEnabled && lineCount > 25;
+      var bodyCodeHtml = '';
+      if (codeLineNumbersEnabled && lineCount >= 2) {
+        bodyCodeHtml = buildNumberedCodeHtml(code, lang);
+      } else {
+        bodyCodeHtml = '<pre><code class="hljs">' + highlighted + '</code></pre>';
+      }
+      var toggleHtml = shouldCollapse
+        ? '<button type="button" class="code-collapse-btn" data-total-lines="' + lineCount + '">展开全部 ' + lineCount + ' 行</button>'
+        : '';
       return (
-        '<div class="code-wrap">' +
+        '<div class="code-wrap' + (shouldCollapse ? ' is-collapsed' : '') + '">' +
         '<div class="code-header">' +
-        '<span class="code-lang">' + label + '</span>' +
+        '<span class="code-lang">' + label + (lineCount >= 2 ? (' · ' + lineCount + ' 行') : '') + '</span>' +
         '<button type="button" class="copy-btn" data-code="' + b64Code + '">复制</button>' +
         '</div>' +
-        '<pre><code class="hljs">' + highlighted + '</code></pre>' +
+        bodyCodeHtml +
+        toggleHtml +
         '</div>\n'
       );
     };
@@ -591,7 +629,7 @@
     window.mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
-      theme: currentTheme === 'dark' ? 'dark' : 'default'
+      theme: (currentTheme === 'dark' || currentTheme === 'oled') ? 'dark' : 'default'
     });
 
     for (var i = 0; i < nodes.length; i++) {
@@ -626,6 +664,20 @@
         }, 1200);
       });
     }
+
+    var collapseBtns = container.querySelectorAll('.code-collapse-btn');
+    for (var cb = 0; cb < collapseBtns.length; cb++) {
+      collapseBtns[cb].addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var wrap = this.closest('.code-wrap');
+        if (!wrap) return;
+        var nowCollapsed = wrap.classList.toggle('is-collapsed');
+        var total = this.getAttribute('data-total-lines') || '';
+        this.textContent = nowCollapsed ? ('展开全部 ' + total + ' 行') : '收起代码';
+      });
+    }
+
+    enhanceZoomableBlocks(container);
 
     var imgs = container.querySelectorAll('img');
     for (var j = 0; j < imgs.length; j++) {
@@ -2121,6 +2173,234 @@
     });
   };
 
+  function applyPanguSpacing(container) {
+    if (!panguSpacingEnabled || !container) return;
+    var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+        var p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest('pre, code, .katex, .mermaid-wrap, .fmt-toolbar, .code-header, .cr-gutter, script, style')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    var n;
+    while ((n = walker.nextNode())) {
+      var v = n.nodeValue;
+      var next = v
+        .replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, '$1 $2')
+        .replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, '$1 $2');
+      if (next !== v) n.nodeValue = next;
+    }
+  }
+
+  function applyZoomTransform() {
+    var inner = document.getElementById('cr-zoom-inner');
+    var pct = document.getElementById('cr-zoom-pct');
+    if (inner) {
+      inner.style.transform = 'translate(' + zoomState.tx.toFixed(1) + 'px,' + zoomState.ty.toFixed(1) + 'px) scale(' + zoomState.scale.toFixed(3) + ')';
+    }
+    if (pct) pct.textContent = Math.round(zoomState.scale * 100) + '%';
+  }
+
+  function openFullscreenZoom(cloneEl, titleText) {
+    var existing = document.getElementById('cr-zoom-modal');
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    zoomState.scale = 1;
+    zoomState.tx = 0;
+    zoomState.ty = 0;
+
+    var modal = document.createElement('div');
+    modal.id = 'cr-zoom-modal';
+    modal.className = 'cr-zoom-modal';
+    modal.innerHTML = '<div class="cr-zoom-bar">' +
+      '<span class="cr-zoom-title">' + escapeHtml(titleText || '全屏预览') + '</span>' +
+      '<button type="button" class="fmt-btn" id="cr-zm-out">−</button>' +
+      '<span class="fmt-meta" id="cr-zoom-pct">100%</span>' +
+      '<button type="button" class="fmt-btn" id="cr-zm-in">+</button>' +
+      '<button type="button" class="fmt-btn" id="cr-zm-fit">复位</button>' +
+      '<button type="button" class="fmt-btn primary" id="cr-zm-close">关闭</button>' +
+      '</div>' +
+      '<div class="cr-zoom-stage" id="cr-zoom-stage"><div class="cr-zoom-inner" id="cr-zoom-inner"></div></div>';
+    document.body.appendChild(modal);
+
+    var inner = document.getElementById('cr-zoom-inner');
+    if (inner && cloneEl) inner.appendChild(cloneEl);
+
+    document.getElementById('cr-zm-close').addEventListener('click', function () {
+      if (modal.parentNode) modal.parentNode.removeChild(modal);
+    });
+    document.getElementById('cr-zm-in').addEventListener('click', function () {
+      zoomState.scale = Math.min(8, zoomState.scale * 1.25);
+      applyZoomTransform();
+    });
+    document.getElementById('cr-zm-out').addEventListener('click', function () {
+      zoomState.scale = Math.max(0.3, zoomState.scale / 1.25);
+      applyZoomTransform();
+    });
+    document.getElementById('cr-zm-fit').addEventListener('click', function () {
+      zoomState.scale = 1;
+      zoomState.tx = 0;
+      zoomState.ty = 0;
+      applyZoomTransform();
+    });
+
+    var stage = document.getElementById('cr-zoom-stage');
+    var ptrs = {};
+    var lastX = 0;
+    var lastY = 0;
+    var startDist = 0;
+    var startScale = 1;
+    var lastTap = 0;
+    function listPtrs() {
+      var ks = Object.keys(ptrs);
+      var out = [];
+      for (var i = 0; i < ks.length; i++) out.push(ptrs[ks[i]]);
+      return out;
+    }
+    stage.addEventListener('pointerdown', function (ev) {
+      try { stage.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
+      ptrs[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      var arr = listPtrs();
+      if (arr.length === 1) {
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        var now = Date.now();
+        if (now - lastTap < 280) {
+          zoomState.scale = zoomState.scale > 1.2 ? 1 : 2.2;
+          if (zoomState.scale === 1) { zoomState.tx = 0; zoomState.ty = 0; }
+          applyZoomTransform();
+          lastTap = 0;
+        } else {
+          lastTap = now;
+        }
+      } else if (arr.length >= 2) {
+        var dx = arr[0].x - arr[1].x;
+        var dy = arr[0].y - arr[1].y;
+        startDist = Math.max(10, Math.sqrt(dx * dx + dy * dy));
+        startScale = zoomState.scale;
+      }
+    });
+    stage.addEventListener('pointermove', function (ev) {
+      if (!Object.prototype.hasOwnProperty.call(ptrs, ev.pointerId)) return;
+      ptrs[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      var arr = listPtrs();
+      if (arr.length === 1) {
+        zoomState.tx += ev.clientX - lastX;
+        zoomState.ty += ev.clientY - lastY;
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        applyZoomTransform();
+      } else if (arr.length >= 2 && startDist > 0) {
+        var dx = arr[0].x - arr[1].x;
+        var dy = arr[0].y - arr[1].y;
+        zoomState.scale = Math.max(0.3, Math.min(8, startScale * (Math.sqrt(dx * dx + dy * dy) / startDist)));
+        applyZoomTransform();
+      }
+    });
+    function endPtr(ev) {
+      delete ptrs[ev.pointerId];
+      var arr = listPtrs();
+      if (arr.length === 1) { lastX = arr[0].x; lastY = arr[0].y; }
+    }
+    stage.addEventListener('pointerup', endPtr);
+    stage.addEventListener('pointercancel', endPtr);
+  }
+
+  function enhanceZoomableBlocks(container) {
+    var mmdWraps = container.querySelectorAll('.mermaid-wrap');
+    for (var i = 0; i < mmdWraps.length; i++) {
+      if (mmdWraps[i].querySelector('.cr-expand-btn')) continue;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cr-expand-btn';
+      btn.textContent = '全屏缩放';
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var wrap = this.closest('.mermaid-wrap');
+        var svg = wrap ? wrap.querySelector('svg') : null;
+        if (svg) openFullscreenZoom(svg.cloneNode(true), 'Mermaid 图表');
+      });
+      mmdWraps[i].appendChild(btn);
+    }
+
+    var tblWraps = container.querySelectorAll('.table-wrap');
+    for (var j = 0; j < tblWraps.length; j++) {
+      if (tblWraps[j].querySelector('.cr-expand-btn')) continue;
+      var tbtn = document.createElement('button');
+      tbtn.type = 'button';
+      tbtn.className = 'cr-expand-btn';
+      tbtn.textContent = '全屏表格';
+      tbtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var wrap = this.closest('.table-wrap');
+        var tbl = wrap ? wrap.querySelector('table') : null;
+        if (tbl) openFullscreenZoom(tbl.cloneNode(true), '表格全屏预览');
+      });
+      tblWraps[j].appendChild(tbtn);
+    }
+  }
+
+  function updateTopProgressBar(ratio) {
+    var bar = document.getElementById('cr-top-progress');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'cr-top-progress';
+      bar.className = 'cr-top-progress';
+      document.body.appendChild(bar);
+    }
+    bar.style.width = Math.round(Math.max(0, Math.min(1, ratio)) * 1000) / 10 + '%';
+  }
+
+  function renderMarkdownBody(mdText, container) {
+    var fm = extractFrontmatter(mdText);
+    var codeCtx = protectCodeSegments(fm.body);
+    var wikiCtx = preprocessWikilinks(codeCtx.text);
+    var detailsCtx = preprocessDetails(wikiCtx.text, codeCtx.codeTokens);
+    var fnCtx = preprocessFootnotes(detailsCtx.text, codeCtx.codeTokens);
+    var restoredText = restoreCodeSegments(fnCtx.text, codeCtx.codeTokens);
+
+    var mathResult = renderMathInMarkdown(restoredText);
+    var md = createMarkdownEngine();
+    var html = md.render(mathResult.text);
+
+    html = html.replace(/@@CRMATH_(\d+)@@/g, function (_, n) {
+      return mathResult.tokens[Number(n)] || '';
+    });
+    html = restoreDetailsHtml(html, detailsCtx.tokens);
+    html = restoreFootnotesHtml(html, fnCtx, md, mathResult.tokens);
+    html = restoreWikilinksHtml(html, wikiCtx.tokens);
+
+    var fmHtml = renderFrontmatterCard(fm.entries);
+    container.innerHTML = (fmHtml + html) || '<p class="loading-tip">（空文档）</p>';
+
+    enhanceTaskLists(container);
+    enhanceAlerts(container);
+    applyPanguSpacing(container);
+    buildTocFromDom(container);
+    computeDocStats(container);
+    bindInteractions(container);
+    renderMermaidBlocks();
+  }
+
+  window.crPreviewMarkdown = function (b64Text) {
+    try {
+      var text = decodeBase64Utf8(b64Text);
+      currentRawText = text;
+      var savedRatio = lastStableRatio;
+      var container = document.getElementById('md-content');
+      if (!container) return;
+      renderMarkdownBody(text, container);
+      if (savedRatio > 0.01) {
+        window.crScrollToRatio(savedRatio);
+      }
+    } catch (e) {
+      // ignore live preview error
+    }
+  };
+
   window.crRender = function (payloadBase64) {
     try {
       var raw = decodeBase64Utf8(payloadBase64);
@@ -2165,6 +2445,7 @@
       } else if (currentFormat === 'txt') {
         txtState.mode = /\.log$/i.test(currentFileName) ? 'mono' : 'prose';
         renderTxtView(container);
+        applyPanguSpacing(container);
       } else if (currentFormat === 'csv') {
         renderCsvView(container);
       } else if (currentFormat === 'html') {
@@ -2172,33 +2453,7 @@
         htmlState.rawHtml = currentRawText;
         renderHtmlView(container);
       } else {
-        var fm = extractFrontmatter(currentRawText);
-        var codeCtx = protectCodeSegments(fm.body);
-        var wikiCtx = preprocessWikilinks(codeCtx.text);
-        var detailsCtx = preprocessDetails(wikiCtx.text, codeCtx.codeTokens);
-        var fnCtx = preprocessFootnotes(detailsCtx.text, codeCtx.codeTokens);
-        var restoredText = restoreCodeSegments(fnCtx.text, codeCtx.codeTokens);
-
-        var mathResult = renderMathInMarkdown(restoredText);
-        var md = createMarkdownEngine();
-        var html = md.render(mathResult.text);
-
-        html = html.replace(/@@CRMATH_(\d+)@@/g, function (_, n) {
-          return mathResult.tokens[Number(n)] || '';
-        });
-        html = restoreDetailsHtml(html, detailsCtx.tokens);
-        html = restoreFootnotesHtml(html, fnCtx, md, mathResult.tokens);
-        html = restoreWikilinksHtml(html, wikiCtx.tokens);
-
-        var fmHtml = renderFrontmatterCard(fm.entries);
-        container.innerHTML = (fmHtml + html) || '<p class="loading-tip">（空文档）</p>';
-
-        enhanceTaskLists(container);
-        enhanceAlerts(container);
-        buildTocFromDom(container);
-        computeDocStats(container);
-        bindInteractions(container);
-        renderMermaidBlocks();
+        renderMarkdownBody(currentRawText, container);
         notifyMetaReady();
       }
 
@@ -2243,10 +2498,25 @@
     if (Math.abs((window.innerWidth || 0) - lastViewportWidth) <= 10) {
       lastStableRatio = ratio;
     }
+    updateTopProgressBar(ratio);
     if (bridge() && typeof bridge().onScrollProgress === 'function') {
       bridge().onScrollProgress(ratio);
     }
   }, { passive: true });
+
+  document.addEventListener('click', function (ev) {
+    if (currentFormat === 'svg' || currentFormat === 'csv') return;
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+    var target = ev.target;
+    if (!target || !target.closest) return;
+    if (target.closest('a, button, input, summary, mark, img, pre, .code-wrap, .mermaid-wrap, .table-wrap, .fmt-toolbar, .svg-stage, #cr-zoom-modal, #cr-sel-bar')) {
+      return;
+    }
+    if (bridge() && typeof bridge().onToggleImmersive === 'function') {
+      bridge().onToggleImmersive();
+    }
+  });
 
   window.addEventListener('resize', function () {
     var curW = window.innerWidth || 0;

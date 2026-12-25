@@ -144,6 +144,7 @@ export class BackupService {
       };
       storage.writeTextFile(`${stageDir}/manifest.json`, JSON.stringify(manifest));
       copyDirRecursive(localDocsDir, `${stageDir}/local_docs`, storage);
+      copyDirRecursive(storage.getFontsDir(), `${stageDir}/fonts`, storage);
 
       await zlib.compressFile(stageDir, tmpZip, {});
 
@@ -214,6 +215,9 @@ export class BackupService {
       const localDocsDir: string = storage.getLocalDocsDir();
       if (fileIo.accessSync(`${rootDir}/local_docs`)) {
         copyDirRecursive(`${rootDir}/local_docs`, localDocsDir, storage);
+      }
+      if (fileIo.accessSync(`${rootDir}/fonts`)) {
+        copyDirRecursive(`${rootDir}/fonts`, storage.getFontsDir(), storage);
       }
 
       const restoredDocs: Array<DocItem> = [];

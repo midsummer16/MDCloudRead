@@ -3,7 +3,7 @@ import { pdfService, PdfView, pdfViewManager } from '@kit.PDFKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
 import { DocBookmark, DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings } from '../models/Models';
 import { ExportService } from '../services/ExportService';
-import { StorageService } from '../services/StorageService';
+import { cloneSettings, StorageService } from '../services/StorageService';
 import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
 
 const MAX_BOOKMARKS: number = 300;
@@ -431,17 +431,9 @@ export struct PdfReaderPage {
       .layoutWeight(1)
       .textAlign(TextAlign.Center)
       .onClick(() => {
-        this.settings = {
-          themeMode: this.settings.themeMode,
-          readerTheme: this.settings.readerTheme,
-          fontSize: this.settings.fontSize,
-          lineHeight: this.settings.lineHeight,
-          marginX: this.settings.marginX,
-          globalWifiOnly: this.settings.globalWifiOnly,
-          defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-          keepScreenOn: this.settings.keepScreenOn,
-          orientationMode: mode
-        };
+        const next: ReaderSettings = cloneSettings(this.settings);
+        next.orientationMode = mode;
+        this.settings = next;
         applyPreferredOrientation(mode);
         StorageService.getInstance().saveSettings(this.settings);
       })
@@ -819,17 +811,9 @@ export struct PdfReaderPage {
 
               Toggle({ type: ToggleType.Switch, isOn: this.settings.keepScreenOn })
                 .onChange((val: boolean) => {
-                  this.settings = {
-                    themeMode: this.settings.themeMode,
-                    readerTheme: this.settings.readerTheme,
-                    fontSize: this.settings.fontSize,
-                    lineHeight: this.settings.lineHeight,
-                    marginX: this.settings.marginX,
-                    globalWifiOnly: this.settings.globalWifiOnly,
-                    defaultMirrorPrefix: this.settings.defaultMirrorPrefix,
-                    keepScreenOn: val,
-                    orientationMode: this.settings.orientationMode
-                  };
+                  const next: ReaderSettings = cloneSettings(this.settings);
+                  next.keepScreenOn = val;
+                  this.settings = next;
                   setKeepScreenOn(val);
                   StorageService.getInstance().saveSettings(this.settings);
                 })
