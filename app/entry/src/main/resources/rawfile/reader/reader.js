@@ -2084,6 +2084,36 @@
     pendingSelData = null;
   }
 
+  function computeSelectionBarTop(rectTop, rectBottom, viewportH, barH) {
+    var topPos;
+    if (rectTop < 88) {
+      // Near top edge, HarmonyOS flips its copy/select menu below rectBottom (~32-92px)
+      topPos = rectBottom + 108;
+    } else {
+      // Normally system menu sits above selection and teardrop handles below (~36px)
+      topPos = rectBottom + 44;
+    }
+    var maxTop = Math.max(12, viewportH - barH - 16);
+    if (topPos > maxTop) {
+      topPos = maxTop;
+    }
+    if (topPos < 12) {
+      topPos = 12;
+    }
+    return Math.round(topPos);
+  }
+
+  function positionSelectionToolbar(rect) {
+    var bar = ensureSelectionToolbar();
+    bar.style.display = 'flex';
+    var barW = bar.offsetWidth || 216;
+    var barH = bar.offsetHeight || 40;
+    var topPos = computeSelectionBarTop(rect.top, rect.bottom, window.innerHeight, barH);
+    var leftPos = Math.max(12, Math.min(window.innerWidth - barW - 12, rect.left + (rect.width / 2) - (barW / 2)));
+    bar.style.top = topPos + 'px';
+    bar.style.left = Math.round(leftPos) + 'px';
+  }
+
   function handleSelectionChange() {
     if (currentFormat !== 'md' && currentFormat !== 'txt' && currentFormat !== 'html') {
       hideSelectionToolbar();
@@ -2111,22 +2141,30 @@
     var suffix = pos >= 0 ? plain.slice(pos + text.length, pos + text.length + 20) : '';
     pendingSelData = { quote: text, prefix: prefix, suffix: suffix };
 
-    var rect = range.getBoundingClientRect();
-    var bar = ensureSelectionToolbar();
-    bar.style.display = 'flex';
-    var topPos = Math.max(10, rect.top - 48);
-    if (rect.top < 64) {
-      topPos = Math.min(window.innerHeight - 54, rect.bottom + 10);
-    }
-    var leftPos = Math.max(12, Math.min(window.innerWidth - 210, rect.left + (rect.width / 2) - 96));
-    bar.style.top = Math.round(topPos) + 'px';
-    bar.style.left = Math.round(leftPos) + 'px';
+    positionSelectionToolbar(range.getBoundingClientRect());
   }
 
   document.addEventListener('selectionchange', function () {
     if (selTimer) clearTimeout(selTimer);
     selTimer = setTimeout(handleSelectionChange, 150);
   });
+
+  window.addEventListener('scroll', function () {
+    if (!pendingSelData) return;
+    var bar = document.getElementById('cr-sel-bar');
+    if (!bar || bar.style.display === 'none') return;
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      hideSelectionToolbar();
+      return;
+    }
+    var rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) {
+      bar.style.display = 'none';
+      return;
+    }
+    positionSelectionToolbar(rect);
+  }, { passive: true });
 
   window.crUpdateAnnotations = function (jsonStr) {
     try {

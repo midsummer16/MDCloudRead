@@ -409,6 +409,7 @@ export struct RepoFormSheet {
         .alignItems(HorizontalAlign.Center)
       }
       .layoutWeight(1)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .width('100%')
     .height('100%')

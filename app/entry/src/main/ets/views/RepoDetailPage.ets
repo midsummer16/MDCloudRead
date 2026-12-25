@@ -391,7 +391,7 @@ export struct RepoDetailPage {
       })
       .backgroundColor($r('sys.color.background_secondary'))
       .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .titleMode(HdsNavDestinationTitleMode.MINI)
     .bindToScrollable([this.scroller])

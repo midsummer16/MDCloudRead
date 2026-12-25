@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.8.4` (`versionCode: 1000016`)** |
+| 当前版本 | **`v1.8.5` (`versionCode: 1000017`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.5 MB`**（`5,715,128` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.5 MB`**（`5,721,663` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -155,6 +155,18 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.8.5` (`versionCode: 1000017`) — 全页面边界弹性回弹（UX 2.1.5.3.3）与四色高亮栏下方避让
+- **举一反三补齐全部可滚动容器边界动效**（对齐华为《通用应用 UX 体验标准》2.1.5.3.3）：
+  - 4 个主 `List`（`BookshelfTab` / `GitHubTab` / `SettingsTab` / `RepoDetailPage`）升级为 `.edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })`，短列表/空态也能回弹；
+  - 6 个半模态 `List`（`ReaderPage` 书签/批注/双链/目录、`PdfReaderPage` 用户书签/目录）补齐 `.edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })`；
+  - 10 个 `Scroll()`（4 个横向筛选/语法工具栏 + 6 个表单/设置半模态纵向滚动容器）补齐 `.edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })`，上下/左右到边均回弹；
+  - `ReaderPage` 的 `Web` 组件开启 `.overScrollMode(OverScrollMode.ALWAYS)`。
+- **四色高亮栏改为选区下方显示，避免遮挡系统「复制/全选」互动窗（`reader.js` / `reader.css`）**：
+  - 新增 `computeSelectionBarTop()` 与 `positionSelectionToolbar()`：常规位置放置于 `rectBottom + 44`（避开上方系统菜单与下方拖拽水滴），贴近顶部（`rectTop < 88`）系统菜单下翻时自动避让至 `rectBottom + 108`，贴底时钳位至视口底部；
+  - 补充 `scroll` 滚动跟随定位及 `.cr-sel-bar` 的 `user-select: none; touch-action: manipulation;`。
+- **版本与备份清单**：`app.json5` 递增至 `1000017 / "1.8.5"`，`SettingsTab.ets` 与 `BackupService.ets` 同步更新。
+- **验证**：`node --check reader.js` 与 `computeSelectionBarTop` 自检通过（`SELECTION_BAR_SELF_CHECK_OK`）；审计确认 `List(10) + Scroll(10) = 20` 处 `Spring + alwaysEnabled`、`Web(1)` 处 `OverScrollMode.ALWAYS`；`make lint` 零缺陷；`make build` 成功（`21.2s`，总耗时 `0:23.40`，峰值 RSS `745.3 MiB`）；`make sign` 成功，签名包 **`5,721,663` B (`5.5 MB`)**；真机 `8AZUT26815010264` 原地覆盖安装 `hdc install -r` 成功（`bm dump` 确认 `1000017 / 1.8.5`）；拉起时手机处于锁屏（`10106102`），待解锁后目视复核回弹与划词避让效果；`hilog` 零崩溃。
 
 ### `v1.8.4` (`versionCode: 1000016`) — 放宽锚点伪标签过滤正则至含中文
 - **彻底清理中英文编号锚点伪标签（`StorageService.ets`）**：提取共享正则 `ANCHOR_SLUG_TAG_RE = /^\d+-[a-z0-9_\-\u4e00-\u9fa5]+$/i`，同时在 `normalizeDoc()` 与 `getAllTags()` 生效，使书架顶部标签栏与单篇文档卡片角标立即隐藏历史同步缓存中的 `#31-步骤一-定义副表拼接窗口`、`#323-sql函数的返回值类型是nullable` 等伪标签（保留 `#HarmonyOS`、`#2026`、`#学习笔记`、`#笔记-2026` 等正常标签）。

@@ -601,6 +601,7 @@ export struct BookshelfTab {
     }
     .width('100%')
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .backgroundColor($r('sys.color.background_secondary'))
   }
 
@@ -666,6 +667,7 @@ export struct BookshelfTab {
     }
     .width('100%')
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .backgroundColor($r('sys.color.background_secondary'))
   }
 
@@ -827,6 +829,7 @@ export struct BookshelfTab {
           .align(Alignment.Start)
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .width('100%')
 
           if (this.showFormatFilterBar) {
@@ -843,6 +846,7 @@ export struct BookshelfTab {
             .align(Alignment.Start)
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
             .width('100%')
           }
 
@@ -893,6 +897,7 @@ export struct BookshelfTab {
           .align(Alignment.Start)
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .width('100%')
 
           if (this.showNewFolderBar) {
@@ -1247,7 +1252,7 @@ export struct BookshelfTab {
     })
     .backgroundColor($r('sys.color.background_secondary'))
     .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .width('100%')
     .height('100%')

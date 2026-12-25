@@ -386,7 +386,7 @@ export struct SettingsTab {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('版本 1.8.4 · 目录弹窗优化、中英文锚点标签过滤与同步异常提示升级')
+          Text('版本 1.8.5 · 全页面边界回弹动效与划词高亮栏下方避让优化')
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -411,6 +411,6 @@ export struct SettingsTab {
     })
     .backgroundColor($r('sys.color.background_secondary'))
     .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 }

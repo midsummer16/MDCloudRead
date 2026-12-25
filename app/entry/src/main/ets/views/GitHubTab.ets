@@ -547,7 +547,7 @@ export struct GitHubTab {
           right: Math.max(16, this.rightAvoidVp + 12)
         })
         .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
       .width('100%')
       .height('100%')

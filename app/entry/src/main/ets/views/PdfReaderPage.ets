@@ -559,6 +559,7 @@ export struct PdfReaderPage {
             }
             .layoutWeight(1)
             .width('100%')
+            .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           }
         } else {
         Row() {
@@ -670,6 +671,7 @@ export struct PdfReaderPage {
           }
           .layoutWeight(1)
           .width('100%')
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         }
         }
       }
@@ -839,6 +841,7 @@ export struct PdfReaderPage {
     }
     .width('100%')
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .backgroundColor($r('sys.color.background_secondary'))
   }
 

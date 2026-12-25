@@ -1079,6 +1079,9 @@ mark.cr-hl-pulse {
   background-color: rgba(28, 30, 36, 0.92);
   backdrop-filter: blur(12px);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
 }
 
 .cr-sel-dot {

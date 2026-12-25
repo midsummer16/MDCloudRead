@@ -1367,6 +1367,7 @@ export struct ReaderPage {
               }
               .layoutWeight(1)
               .width('100%')
+              .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
             }
           }
           .layoutWeight(1)
@@ -1454,6 +1455,7 @@ export struct ReaderPage {
               }
               .layoutWeight(1)
               .width('100%')
+              .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
             }
           }
           .layoutWeight(1)
@@ -1517,6 +1519,7 @@ export struct ReaderPage {
               }
               .layoutWeight(1)
               .width('100%')
+              .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
             }
           }
           .layoutWeight(1)
@@ -1571,6 +1574,7 @@ export struct ReaderPage {
           }
           .layoutWeight(1)
           .padding({ left: 8, right: 8, bottom: 20 })
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         }
       }
       .width('100%')
@@ -1816,6 +1820,7 @@ export struct ReaderPage {
     }
     .width('100%')
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .backgroundColor($r('sys.color.background_secondary'))
   }
 
@@ -1978,6 +1983,7 @@ export struct ReaderPage {
                   }
                   .scrollable(ScrollDirection.Horizontal)
                   .scrollBar(BarState.Off)
+                  .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
                   .width('100%')
                 }
 
@@ -2013,6 +2019,7 @@ export struct ReaderPage {
               .domStorageAccess(true)
               .fileAccess(false)
               .darkMode(WebDarkMode.Auto)
+              .overScrollMode(OverScrollMode.ALWAYS)
               .backgroundColor(this.resolveThemeBgHex())
               .javaScriptProxy({
                 object: this.bridge,
