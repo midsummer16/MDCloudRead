@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -35,7 +36,7 @@ import { cloneSettings, StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { WidgetRefreshService } from '../services/WidgetRefreshService';
-import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
+import { applyPreferredOrientation, copyTextToClipboard, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
 
 interface MdQuickAction {
   label: string;
@@ -690,6 +691,97 @@ export struct ReaderPage {
       }
     }
     return undefined;
+  }
+
+  private async openProgressQuickMenu(): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const hasNearby: boolean = this.findNearbyBookmark() !== undefined;
+    const btns: Array<promptAction.Button> = [
+      { text: L('跳至文档末尾', this.appLang), color: this.appAccentText },
+      { text: L(hasNearby ? '取消书签' : '添加书签', this.appLang), color: this.appAccentText },
+      { text: L(this.immersiveMode ? '退出沉浸阅读' : '开启沉浸阅读', this.appLang), color: this.appAccentText }
+    ];
+    const idx: number = await showActionMenuList(uiCtx, L('快捷阅读操作', this.appLang), btns);
+    if (idx === 0) {
+      this.webController.runJavaScript('window.crScrollToRatio(1)').catch(() => {
+        // ignore scroll end error
+      });
+    } else if (idx === 1) {
+      this.toggleQuickBookmark();
+    } else if (idx === 2) {
+      this.immersiveMode = !this.immersiveMode;
+    }
+  }
+
+  private async openBookmarkActionMenu(bm: DocBookmark): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const btns: Array<promptAction.Button> = [
+      { text: L('复制书签摘要', this.appLang), color: this.appAccentText },
+      { text: L('删除书签', this.appLang), color: '#E84026' }
+    ];
+    const idx: number = await showActionMenuList(uiCtx, bm.label.slice(0, 18), btns);
+    if (idx === 0) {
+      if (copyTextToClipboard(`${bm.label}\n${bm.excerpt}`)) {
+        showToastMsg(uiCtx, L('已复制', this.appLang));
+      }
+    } else if (idx === 1) {
+      StorageService.getInstance().deleteBookmark(bm.id);
+      this.refreshMetaLists();
+    }
+  }
+
+  private async openAnnotationActionMenu(ann: DocAnnotation): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const btns: Array<promptAction.Button> = [
+      { text: L('编辑批注与颜色', this.appLang), color: this.appAccentText },
+      { text: L('复制摘录与批注', this.appLang), color: this.appAccentText },
+      { text: L('删除高亮', this.appLang), color: '#E84026' }
+    ];
+    const idx: number = await showActionMenuList(uiCtx, ann.quote.slice(0, 18), btns);
+    if (idx === 0) {
+      this.showTocSheet = false;
+      this.handleAnnotationTap(ann.id);
+    } else if (idx === 1) {
+      const content: string = ann.note.length > 0 ? `${ann.quote}\n${ann.note}` : ann.quote;
+      if (copyTextToClipboard(content)) {
+        showToastMsg(uiCtx, L('已复制', this.appLang));
+      }
+    } else if (idx === 2) {
+      StorageService.getInstance().deleteAnnotation(ann.id);
+      this.refreshMetaLists();
+      this.pushAnnotationsToWeb();
+    }
+  }
+
+  private async openTocItemActionMenu(item: TocItem, index: number): Promise<void> {
+    if (!this.doc) {
+      return;
+    }
+    const uiCtx: UIContext = this.getUIContext();
+    const btns: Array<promptAction.Button> = [
+      { text: L('在此章节添加书签', this.appLang), color: this.appAccentText },
+      { text: L('复制章节标题', this.appLang), color: this.appAccentText }
+    ];
+    const idx: number = await showActionMenuList(uiCtx, item.text.slice(0, 18), btns);
+    if (idx === 0) {
+      const total: number = Math.max(1, this.tocItems.length);
+      const bm: DocBookmark = {
+        id: `hbm_${Date.now()}`,
+        docId: this.doc.id,
+        label: item.text.trim().slice(0, 32),
+        excerpt: item.text.trim(),
+        scrollRatio: Math.max(0, Math.min(1, index / total)),
+        headingId: item.id,
+        createdAt: Date.now()
+      };
+      StorageService.getInstance().addBookmark(bm);
+      this.refreshMetaLists();
+      showToastMsg(uiCtx, L('已添加书签', this.appLang));
+    } else if (idx === 1) {
+      if (copyTextToClipboard(item.text)) {
+        showToastMsg(uiCtx, L('已复制', this.appLang));
+      }
+    }
   }
 
   private async toggleQuickBookmark(): Promise<void> {
@@ -1476,12 +1568,27 @@ export struct ReaderPage {
                     .padding(12)
                     .backgroundColor($r('sys.color.comp_background_list_card'))
                     .borderRadius(14)
-                    .onClick(() => {
-                      this.showTocSheet = false;
-                      this.webController.runJavaScript(`window.crScrollToRatio(${bm.scrollRatio})`).catch(() => {
-                        // ignore scroll error
-                      });
-                    })
+                    .gesture(
+                      GestureGroup(GestureMode.Exclusive,
+                        LongPressGesture({ repeat: false, duration: 400 })
+                          .onAction(() => {
+                            this.openBookmarkActionMenu(bm);
+                          }),
+                        TapGesture({ count: 1 })
+                          .onAction(() => {
+                            this.showTocSheet = false;
+                            if (bm.id.startsWith('hbm_') && bm.headingId && bm.headingId.length > 0) {
+                              this.webController.runJavaScript(`window.crScrollToHeading(${JSON.stringify(bm.headingId)})`).catch(() => {
+                                // ignore scroll script error
+                              });
+                            } else {
+                              this.webController.runJavaScript(`window.crScrollToRatio(${bm.scrollRatio})`).catch(() => {
+                                // ignore scroll error
+                              });
+                            }
+                          })
+                      )
+                    )
                   }
                 }, (bm: DocBookmark) => bm.id)
               }
@@ -1564,12 +1671,21 @@ export struct ReaderPage {
                     .padding(12)
                     .backgroundColor($r('sys.color.comp_background_list_card'))
                     .borderRadius(14)
-                    .onClick(() => {
-                      this.showTocSheet = false;
-                      this.webController.runJavaScript(`window.crScrollToAnnotation(${JSON.stringify(ann.id)})`).catch(() => {
-                        // ignore scroll error
-                      });
-                    })
+                    .gesture(
+                      GestureGroup(GestureMode.Exclusive,
+                        LongPressGesture({ repeat: false, duration: 400 })
+                          .onAction(() => {
+                            this.openAnnotationActionMenu(ann);
+                          }),
+                        TapGesture({ count: 1 })
+                          .onAction(() => {
+                            this.showTocSheet = false;
+                            this.webController.runJavaScript(`window.crScrollToAnnotation(${JSON.stringify(ann.id)})`).catch(() => {
+                              // ignore scroll error
+                            });
+                          })
+                      )
+                    )
                   }
                 }, (ann: DocAnnotation) => `${ann.id}_${ann.color}_${ann.note.length}`)
               }
@@ -1658,7 +1774,7 @@ export struct ReaderPage {
           .padding({ top: 48 })
         } else {
           List({ space: 4 }) {
-            ForEach(this.tocItems, (item: TocItem) => {
+            ForEach(this.tocItems, (item: TocItem, index: number) => {
               ListItem() {
                 Row({ space: 8 }) {
                   if (item.id === this.activeTocId) {
@@ -1682,13 +1798,22 @@ export struct ReaderPage {
                 .backgroundColor(item.id === this.activeTocId ? $r('sys.color.comp_background_tertiary') : Color.Transparent)
                 .padding({ left: 14 + Math.max(0, item.level - 1) * 14, right: 14, top: 11, bottom: 11 })
                 .borderRadius(12)
-                .onClick(() => {
-                  this.activeTocId = item.id;
-                  this.showTocSheet = false;
-                  this.webController.runJavaScript(`window.crScrollToHeading(${JSON.stringify(item.id)})`).catch(() => {
-                    // ignore scroll script error
-                  });
-                })
+                .gesture(
+                  GestureGroup(GestureMode.Exclusive,
+                    LongPressGesture({ repeat: false, duration: 400 })
+                      .onAction(() => {
+                        this.openTocItemActionMenu(item, index);
+                      }),
+                    TapGesture({ count: 1 })
+                      .onAction(() => {
+                        this.activeTocId = item.id;
+                        this.showTocSheet = false;
+                        this.webController.runJavaScript(`window.crScrollToHeading(${JSON.stringify(item.id)})`).catch(() => {
+                          // ignore scroll script error
+                        });
+                      })
+                  )
+                )
               }
             }, (item: TocItem) => `${this.doc ? this.doc.id : ''}_${item.id}_${item.text}`)
           }
@@ -2220,11 +2345,20 @@ export struct ReaderPage {
             right: Math.max(16, this.rightAvoidVp + 12),
             bottom: this.showTtsBar ? Math.max(84, this.bottomAvoidVp + 76) : Math.max(18, this.bottomAvoidVp + 12)
           })
-          .onClick(() => {
-            this.webController.runJavaScript('window.crScrollToTop()').catch(() => {
-              // ignore scroll top error
-            });
-          })
+          .gesture(
+            GestureGroup(GestureMode.Exclusive,
+              LongPressGesture({ repeat: false, duration: 400 })
+                .onAction(() => {
+                  this.openProgressQuickMenu();
+                }),
+              TapGesture({ count: 1 })
+                .onAction(() => {
+                  this.webController.runJavaScript('window.crScrollToTop()').catch(() => {
+                    // ignore scroll top error
+                  });
+                })
+            )
+          )
         }
 
         if (this.showTtsBar && !this.isEditing && this.previewImageSrc.length === 0) {

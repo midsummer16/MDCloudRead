@@ -1,5 +1,6 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
-import { CustomColors, CustomDarkColors, CustomTheme, ThemeControl, window } from '@kit.ArkUI';
+import { CustomColors, CustomDarkColors, CustomTheme, promptAction, ThemeControl, window } from '@kit.ArkUI';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { AccentPreset, AppAccentColor, getAccentPreset, OrientationModeSetting, ResolvedLanguage, ThemeModeSetting } from '../models/Models';
 import { L, Lf } from '../services/I18n';
 
@@ -138,6 +139,54 @@ export function showToastMsg(uiContext: UIContext, message: string): void {
     });
   } catch {
     // ignore toast failure
+  }
+}
+
+export async function showActionMenuList(
+  uiCtx: UIContext,
+  title: string,
+  btns: Array<promptAction.Button>
+): Promise<number> {
+  if (btns.length === 0) {
+    return -1;
+  }
+  try {
+    const pa = uiCtx.getPromptAction();
+    if (btns.length === 1) {
+      const res = await pa.showActionMenu({ title: title, buttons: [btns[0]] });
+      return res.index;
+    }
+    if (btns.length === 2) {
+      const res = await pa.showActionMenu({ title: title, buttons: [btns[0], btns[1]] });
+      return res.index;
+    }
+    if (btns.length === 3) {
+      const res = await pa.showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2]] });
+      return res.index;
+    }
+    if (btns.length === 4) {
+      const res = await pa.showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3]] });
+      return res.index;
+    }
+    if (btns.length === 5) {
+      const res = await pa.showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3], btns[4]] });
+      return res.index;
+    }
+    const res = await pa.showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3], btns[4], btns[5]] });
+    return res.index;
+  } catch {
+    return -1;
+  }
+}
+
+export function copyTextToClipboard(text: string): boolean {
+  try {
+    const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+    const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+    pb.setData(data);
+    return true;
+  } catch {
+    return false;
   }
 }
 

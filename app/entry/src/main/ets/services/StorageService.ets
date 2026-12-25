@@ -1288,6 +1288,46 @@ export class StorageService {
     this.bumpDataRevision();
   }
 
+  setDocsFavorite(docIds: Array<string>, favorite: boolean): number {
+    if (docIds.length === 0) {
+      return 0;
+    }
+    const idSet: Set<string> = new Set<string>(docIds);
+    const docs: Array<DocItem> = this.getAllDocs();
+    let changed: number = 0;
+    for (let i = 0; i < docs.length; i++) {
+      if (idSet.has(docs[i].id) && docs[i].isFavorite !== favorite) {
+        docs[i].isFavorite = favorite;
+        changed += 1;
+      }
+    }
+    if (changed > 0) {
+      this.saveDocsInternal(docs);
+      this.bumpDataRevision();
+    }
+    return changed;
+  }
+
+  assignDocsFolder(docIds: Array<string>, folderId: string): number {
+    if (docIds.length === 0) {
+      return 0;
+    }
+    const idSet: Set<string> = new Set<string>(docIds);
+    const docs: Array<DocItem> = this.getAllDocs();
+    let changed: number = 0;
+    for (let i = 0; i < docs.length; i++) {
+      if (idSet.has(docs[i].id) && (docs[i].folderId ?? '') !== folderId) {
+        docs[i].folderId = folderId;
+        changed += 1;
+      }
+    }
+    if (changed > 0) {
+      this.saveDocsInternal(docs);
+      this.bumpDataRevision();
+    }
+    return changed;
+  }
+
   getAllTags(): Array<string> {
     const docs: Array<DocItem> = this.getAllDocs();
     const tagSet: Set<string> = new Set<string>();

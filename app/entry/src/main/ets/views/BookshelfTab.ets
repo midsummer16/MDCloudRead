@@ -8,8 +8,10 @@ import { getFormatBadgeLabel, getFormatSymbol, isEditableFormat, resolveDocForma
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
+import { TokenVaultService } from '../services/TokenVaultService';
 import { WebClipperService } from '../services/WebClipperService';
-import { formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
+import { WebDavSyncService } from '../services/WebDavSyncService';
+import { formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
 
 type FilterKind = 'all' | 'local' | 'cloud' | 'recent' | 'favorite';
 
@@ -246,11 +248,72 @@ export struct BookshelfTab {
     return cards;
   }
 
-  private openCloudFolder(folder: CloudFolderCardItem): void {
+  private openCloudFolder(folder: CloudFolderCardItem, initialViewMode?: 'tree' | 'flat'): void {
     const param: RepoNavParam = folder.kind === 'webdav'
-      ? { webdavId: folder.id }
-      : { repoId: folder.id };
+      ? { webdavId: folder.id, initialViewMode: initialViewMode }
+      : { repoId: folder.id, initialViewMode: initialViewMode };
     this.navPathStack.pushPathByName('RepoDetailPage', param);
+  }
+
+  private async openCloudFolderActionMenu(folder: CloudFolderCardItem): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const btns: Array<promptAction.Button> = [
+      { text: L('立即同步', this.appLang), color: this.appAccentText },
+      { text: L('平铺查看全部文档', this.appLang), color: this.appAccentText }
+    ];
+    const actions: Array<string> = ['sync', 'flat'];
+    if (folder.hasUnreadUpdate) {
+      btns.push({ text: L('标记已读', this.appLang), color: this.appAccentText });
+      actions.push('read');
+    }
+    btns.push({ text: L('移除同步源', this.appLang), color: '#E84026' });
+    actions.push('remove');
+
+    const idx: number = await showActionMenuList(
+      uiCtx,
+      Lf('目录「{0}」', [folder.name.slice(0, 14)], this.appLang),
+      btns
+    );
+    if (idx < 0 || idx >= actions.length) {
+      return;
+    }
+    const action: string = actions[idx];
+    const storage: StorageService = StorageService.getInstance();
+    if (action === 'sync') {
+      showToastMsg(uiCtx, L('正在同步...', this.appLang));
+      if (folder.kind === 'webdav') {
+        const cfg: WebDavConfig | undefined = storage.getWebDavById(folder.id);
+        if (cfg) {
+          const res = await WebDavSyncService.syncWebDav(cfg, true);
+          showToastMsg(uiCtx, res.message);
+        }
+      } else {
+        const repo: RepoConfig | undefined = storage.getRepoById(folder.id);
+        if (repo) {
+          const res = await GitHubSyncService.syncRepo(repo, true);
+          showToastMsg(uiCtx, res.message);
+        }
+      }
+    } else if (action === 'flat') {
+      this.openCloudFolder(folder, 'flat');
+    } else if (action === 'read') {
+      if (folder.kind === 'webdav') {
+        storage.markWebDavRead(folder.id);
+      } else {
+        storage.markRepoRead(folder.id);
+      }
+      showToastMsg(uiCtx, L('已标记已读', this.appLang));
+    } else if (action === 'remove') {
+      if (folder.kind === 'webdav') {
+        storage.deleteWebDavConfig(folder.id);
+        TokenVaultService.removeWebDavPassword(folder.id);
+        showToastMsg(uiCtx, Lf('已移除网盘 {0}', [folder.name], this.appLang));
+      } else {
+        storage.deleteRepo(folder.id);
+        TokenVaultService.removeToken(folder.id);
+        showToastMsg(uiCtx, Lf('已移除仓库 {0}', [folder.name], this.appLang));
+      }
+    }
   }
 
   reloadDocs(): void {
@@ -400,35 +463,6 @@ export struct BookshelfTab {
     this.showNewFolderBar = false;
   }
 
-  private async showActionMenuButtons(title: string, btns: Array<promptAction.Button>): Promise<number> {
-    if (btns.length === 0) {
-      return -1;
-    }
-    const uiCtx: UIContext = this.getUIContext();
-    if (btns.length === 1) {
-      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0]] });
-      return res.index;
-    }
-    if (btns.length === 2) {
-      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1]] });
-      return res.index;
-    }
-    if (btns.length === 3) {
-      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2]] });
-      return res.index;
-    }
-    if (btns.length === 4) {
-      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3]] });
-      return res.index;
-    }
-    if (btns.length === 5) {
-      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3], btns[4]] });
-      return res.index;
-    }
-    const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3], btns[4], btns[5]] });
-    return res.index;
-  }
-
   private async openDocActionMenu(doc: DocItem): Promise<void> {
     const uiCtx: UIContext = this.getUIContext();
     const btns: Array<promptAction.Button> = [];
@@ -445,33 +479,30 @@ export struct BookshelfTab {
       btns.push({ text: L('移除文档', this.appLang), color: '#E84026' });
       actions.push('delete');
     }
-    try {
-      const idx: number = await this.showActionMenuButtons(
-        Lf('操作「{0}」', [doc.title.slice(0, 14)], this.appLang),
-        btns
-      );
-      if (idx < 0 || idx >= actions.length) {
-        return;
+    const idx: number = await showActionMenuList(
+      uiCtx,
+      Lf('操作「{0}」', [doc.title.slice(0, 14)], this.appLang),
+      btns
+    );
+    if (idx < 0 || idx >= actions.length) {
+      return;
+    }
+    const action: string = actions[idx];
+    if (action === 'edit') {
+      this.openReader(doc, undefined, true);
+    } else if (action === 'folder') {
+      await this.openAssignFolderMenu(doc);
+    } else if (action === 'share') {
+      try {
+        const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
+        await ExportService.shareOriginalFile(hostCtx, doc);
+      } catch (err) {
+        const msg: string = err instanceof Error ? err.message : L('操作失败', this.appLang);
+        showToastMsg(uiCtx, Lf('分享失败: {0}', [msg], this.appLang));
       }
-      const action: string = actions[idx];
-      if (action === 'edit') {
-        this.openReader(doc, undefined, true);
-      } else if (action === 'folder') {
-        await this.openAssignFolderMenu(doc);
-      } else if (action === 'share') {
-        try {
-          const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
-          await ExportService.shareOriginalFile(hostCtx, doc);
-        } catch (err) {
-          const msg: string = err instanceof Error ? err.message : L('操作失败', this.appLang);
-          showToastMsg(uiCtx, Lf('分享失败: {0}', [msg], this.appLang));
-        }
-      } else if (action === 'delete') {
-        StorageService.getInstance().deleteLocalDoc(doc.id);
-        showToastMsg(uiCtx, L('已移除文档', this.appLang));
-      }
-    } catch {
-      // cancelled action menu
+    } else if (action === 'delete') {
+      StorageService.getInstance().deleteLocalDoc(doc.id);
+      showToastMsg(uiCtx, L('已移除文档', this.appLang));
     }
   }
 
@@ -793,7 +824,7 @@ export struct BookshelfTab {
       }
       const createIdx: number = btns.length;
       btns.push({ text: L('+ 新建分组并移入', this.appLang), color: this.appAccentText });
-      const chosen: number = await this.showActionMenuButtons(title, btns);
+      const chosen: number = await showActionMenuList(uiCtx, title, btns);
       if (chosen === 0) {
         StorageService.getInstance().assignDocFolder(doc.id, '');
         showToastMsg(uiCtx, L('已移出分组', this.appLang));
@@ -1292,9 +1323,18 @@ export struct BookshelfTab {
               .padding(14)
               .backgroundColor($r('sys.color.comp_background_list_card'))
               .borderRadius(20)
-              .onClick(() => {
-                this.openReader(hit.doc, this.searchKeyword.trim());
-              })
+              .gesture(
+                GestureGroup(GestureMode.Exclusive,
+                  LongPressGesture({ repeat: false, duration: 400 })
+                    .onAction(() => {
+                      this.openDocActionMenu(hit.doc);
+                    }),
+                  TapGesture({ count: 1 })
+                    .onAction(() => {
+                      this.openReader(hit.doc, this.searchKeyword.trim());
+                    })
+                )
+              )
             }
           }, (hit: FullTextSearchHit) => `${hit.doc.id}_${hit.matchCount}_${hit.snippet.length}`)
         }
@@ -1392,9 +1432,18 @@ export struct BookshelfTab {
             .padding(14)
             .backgroundColor($r('sys.color.comp_background_list_card'))
             .borderRadius(20)
-            .onClick(() => {
-              this.openCloudFolder(folder);
-            })
+            .gesture(
+              GestureGroup(GestureMode.Exclusive,
+                LongPressGesture({ repeat: false, duration: 400 })
+                  .onAction(() => {
+                    this.openCloudFolderActionMenu(folder);
+                  }),
+                TapGesture({ count: 1 })
+                  .onAction(() => {
+                    this.openCloudFolder(folder);
+                  })
+              )
+            )
           }
         }, (folder: CloudFolderCardItem) => `${folder.kind}_${folder.id}_${folder.docCount}_${folder.subDirCount}_${folder.hasUnreadUpdate}_${folder.lastSyncAt}`)
 

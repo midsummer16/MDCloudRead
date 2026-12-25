@@ -1,11 +1,14 @@
+import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
 import { BlurStrategy, HdsNavDestination, HdsNavDestinationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
-import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, ResolvedLanguage, SyncResult, WebDavConfig } from '../models/Models';
-import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
+import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, ResolvedLanguage, ShelfFolder, SyncResult, WebDavConfig } from '../models/Models';
+import { ExportService } from '../services/ExportService';
+import { getFormatBadgeLabel, getFormatSymbol, isEditableFormat, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
-import { formatBytes, formatRelativeTime, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
+import { copyTextToClipboard, formatBytes, formatRelativeTime, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
 
 @Component
 export struct RepoDetailPage {
@@ -129,10 +132,160 @@ export struct RepoDetailPage {
     this.currentDirPath = idx >= 0 ? this.currentDirPath.slice(0, idx) : '';
   }
 
-  private openDoc(doc: DocItem): void {
-    const param: ReaderNavParam = { docId: doc.id };
+  private openDoc(doc: DocItem, openInEditMode: boolean = false): void {
+    const param: ReaderNavParam = { docId: doc.id, openInEditMode: openInEditMode };
     const targetPage: string = resolveDocFormat(doc) === 'pdf' ? 'PdfReaderPage' : 'ReaderPage';
     this.navPathStack.pushPathByName(targetPage, param);
+  }
+
+  private async openAssignFolderForDocs(docIds: Array<string>, title: string, isBatch: boolean): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const storage: StorageService = StorageService.getInstance();
+    const folders: Array<ShelfFolder> = storage.getFolders();
+    if (folders.length === 0) {
+      showToastMsg(uiCtx, L('请先创建一个自定义分组', this.appLang));
+      return;
+    }
+    const btns: Array<promptAction.Button> = [{ text: L('移出当前分组', this.appLang), color: '#5C6270' }];
+    const shownCount: number = Math.min(5, folders.length);
+    for (let i = 0; i < shownCount; i++) {
+      btns.push({ text: folders[i].name, color: this.appAccentText });
+    }
+    const chosen: number = await showActionMenuList(uiCtx, title, btns);
+    if (chosen === 0) {
+      if (isBatch) {
+        storage.assignDocsFolder(docIds, '');
+      } else {
+        storage.assignDocFolder(docIds[0], '');
+      }
+      showToastMsg(uiCtx, L('已移出分组', this.appLang));
+    } else if (chosen > 0 && chosen - 1 < shownCount) {
+      const target: ShelfFolder = folders[chosen - 1];
+      if (isBatch) {
+        const count: number = storage.assignDocsFolder(docIds, target.id);
+        showToastMsg(uiCtx, Lf('已将 {0} 份文档移至「{1}」', [String(count > 0 ? count : docIds.length), target.name], this.appLang));
+      } else {
+        storage.assignDocFolder(docIds[0], target.id);
+        showToastMsg(uiCtx, Lf('已移至「{0}」', [target.name], this.appLang));
+      }
+    }
+  }
+
+  private async openDocActionMenu(doc: DocItem): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const btns: Array<promptAction.Button> = [];
+    const actions: Array<string> = [];
+    const editable: boolean = isEditableFormat(resolveDocFormat(doc));
+    if (doc.sourceType !== 'github' && editable) {
+      btns.push({ text: L('直接编辑', this.appLang), color: this.appAccentText });
+      actions.push('edit');
+    } else if (doc.sourceType === 'github' && editable) {
+      btns.push({ text: L('另存为本地可编辑副本', this.appLang), color: this.appAccentText });
+      actions.push('copy_local');
+    }
+    btns.push({ text: L(doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang), color: this.appAccentText });
+    actions.push('fav');
+    btns.push({ text: L('移至分组', this.appLang), color: this.appAccentText });
+    actions.push('folder');
+    btns.push({ text: L('分享原文件', this.appLang), color: this.appAccentText });
+    actions.push('share');
+    btns.push({ text: L('复制路径', this.appLang), color: this.appAccentText });
+    actions.push('copy_path');
+
+    const idx: number = await showActionMenuList(
+      uiCtx,
+      Lf('操作「{0}」', [doc.title.slice(0, 14)], this.appLang),
+      btns
+    );
+    if (idx < 0 || idx >= actions.length) {
+      return;
+    }
+    const action: string = actions[idx];
+    const storage: StorageService = StorageService.getInstance();
+    if (action === 'edit') {
+      this.openDoc(doc, true);
+    } else if (action === 'copy_local') {
+      const text: string = storage.readDocText(doc);
+      const copy: DocItem = storage.createLocalDoc(doc.title, text);
+      showToastMsg(uiCtx, L('已创建本地可编辑副本', this.appLang));
+      this.openDoc(copy, true);
+    } else if (action === 'fav') {
+      const nextFav: boolean = storage.toggleFavorite(doc.id);
+      showToastMsg(uiCtx, L(nextFav ? '已加入收藏' : '已取消收藏', this.appLang));
+    } else if (action === 'folder') {
+      await this.openAssignFolderForDocs(
+        [doc.id],
+        Lf('移动「{0}」至分组', [doc.title.slice(0, 12)], this.appLang),
+        false
+      );
+    } else if (action === 'share') {
+      try {
+        const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
+        await ExportService.shareOriginalFile(hostCtx, doc);
+      } catch (err) {
+        const msg: string = err instanceof Error ? err.message : L('操作失败', this.appLang);
+        showToastMsg(uiCtx, Lf('分享失败: {0}', [msg], this.appLang));
+      }
+    } else if (action === 'copy_path') {
+      if (copyTextToClipboard(doc.relativePath)) {
+        showToastMsg(uiCtx, L('已复制路径', this.appLang));
+      }
+    }
+  }
+
+  private async openSubDirActionMenu(node: RepoTreeNode): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const prefix: string = `${node.path}/`;
+    const all: Array<DocItem> = this.allDocs;
+    const subDocs: Array<DocItem> = [];
+    for (let i = 0; i < all.length; i++) {
+      if (all[i].relativePath.startsWith(prefix)) {
+        subDocs.push(all[i]);
+      }
+    }
+    const ids: Array<string> = subDocs.map((d: DocItem) => d.id);
+    const allFav: boolean = subDocs.length > 0 && subDocs.every((d: DocItem) => d.isFavorite);
+    const storage: StorageService = StorageService.getInstance();
+    const hasFolders: boolean = storage.getFolders().length > 0;
+
+    const btns: Array<promptAction.Button> = [
+      { text: L('平铺查看此目录文档', this.appLang), color: this.appAccentText },
+      { text: L(allFav ? '取消此目录收藏' : '收藏此目录全部文档', this.appLang), color: this.appAccentText }
+    ];
+    const actions: Array<string> = ['flat', 'fav_all'];
+    if (hasFolders) {
+      btns.push({ text: L('全部移至分组', this.appLang), color: this.appAccentText });
+      actions.push('folder_all');
+    }
+    btns.push({ text: L('复制目录路径', this.appLang), color: this.appAccentText });
+    actions.push('copy_path');
+
+    const idx: number = await showActionMenuList(
+      uiCtx,
+      Lf('目录「{0}」', [node.name.slice(0, 14)], this.appLang),
+      btns
+    );
+    if (idx < 0 || idx >= actions.length) {
+      return;
+    }
+    const action: string = actions[idx];
+    if (action === 'flat') {
+      this.viewMode = 'flat';
+      this.searchKeyword = prefix;
+    } else if (action === 'fav_all') {
+      const count: number = storage.setDocsFavorite(ids, !allFav);
+      showToastMsg(uiCtx, Lf(allFav ? '已取消收藏 {0} 份文档' : '已收藏 {0} 份文档', [String(count > 0 ? count : ids.length)], this.appLang));
+    } else if (action === 'folder_all') {
+      await this.openAssignFolderForDocs(
+        ids,
+        Lf('移动目录「{0}」至分组', [node.name.slice(0, 12)], this.appLang),
+        true
+      );
+    } else if (action === 'copy_path') {
+      if (copyTextToClipboard(node.path)) {
+        showToastMsg(uiCtx, L('已复制路径', this.appLang));
+      }
+    }
   }
 
   @Builder
@@ -300,9 +453,18 @@ export struct RepoDetailPage {
               .padding(14)
               .backgroundColor($r('sys.color.comp_background_list_card'))
               .borderRadius(18)
-              .onClick(() => {
-                this.openDoc(doc);
-              })
+              .gesture(
+                GestureGroup(GestureMode.Exclusive,
+                  LongPressGesture({ repeat: false, duration: 400 })
+                    .onAction(() => {
+                      this.openDocActionMenu(doc);
+                    }),
+                  TapGesture({ count: 1 })
+                    .onAction(() => {
+                      this.openDoc(doc);
+                    })
+                )
+              )
             }
           }, (doc: DocItem) => `${doc.id}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
         } else {
@@ -371,13 +533,26 @@ export struct RepoDetailPage {
               .padding(14)
               .backgroundColor($r('sys.color.comp_background_list_card'))
               .borderRadius(18)
-              .onClick(() => {
-                if (node.isDir) {
-                  this.currentDirPath = node.path;
-                } else if (node.doc) {
-                  this.openDoc(node.doc);
-                }
-              })
+              .gesture(
+                GestureGroup(GestureMode.Exclusive,
+                  LongPressGesture({ repeat: false, duration: 400 })
+                    .onAction(() => {
+                      if (node.isDir) {
+                        this.openSubDirActionMenu(node);
+                      } else if (node.doc) {
+                        this.openDocActionMenu(node.doc);
+                      }
+                    }),
+                  TapGesture({ count: 1 })
+                    .onAction(() => {
+                      if (node.isDir) {
+                        this.currentDirPath = node.path;
+                      } else if (node.doc) {
+                        this.openDoc(node.doc);
+                      }
+                    })
+                )
+              )
             }
           }, (node: RepoTreeNode) => `${node.path}_${node.isDir}_${node.childCount}_${node.doc ? node.doc.isFavorite : false}_${node.doc ? Math.round(node.doc.scrollProgress * 100) : 0}`)
         }
@@ -456,6 +631,9 @@ export struct RepoDetailPage {
     })
     .onReady((ctx: NavDestinationContext) => {
       const param: RepoNavParam | undefined = ctx.pathInfo.param as RepoNavParam | undefined;
+      if (param && param.initialViewMode === 'flat') {
+        this.viewMode = 'flat';
+      }
       if (param && param.webdavId) {
         this.webdavId = param.webdavId;
         StorageService.getInstance().markWebDavRead(this.webdavId);

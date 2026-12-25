@@ -1,11 +1,12 @@
 import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
 import { pdfService, PdfView, pdfViewManager } from '@kit.PDFKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
 import { DocBookmark, DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings, ResolvedLanguage } from '../models/Models';
 import { ExportService } from '../services/ExportService';
 import { L, Lf } from '../services/I18n';
 import { cloneSettings, StorageService } from '../services/StorageService';
-import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
+import { applyPreferredOrientation, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
 
 const MAX_BOOKMARKS: number = 300;
 const MAX_BOOKMARK_DEPTH: number = 4;
@@ -304,6 +305,24 @@ export struct PdfReaderPage {
       }
     }
     return undefined;
+  }
+
+  private async openPdfQuickMenu(): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const hasBm: boolean = this.findCurrentPageBookmark() !== undefined;
+    const btns: Array<promptAction.Button> = [
+      { text: L('跳至首页', this.appLang), color: this.appAccentText },
+      { text: L('跳至末页', this.appLang), color: this.appAccentText },
+      { text: L(hasBm ? '取消书签' : '添加书签', this.appLang), color: this.appAccentText }
+    ];
+    const idx: number = await showActionMenuList(uiCtx, L('PDF 快捷操作', this.appLang), btns);
+    if (idx === 0) {
+      this.jumpToPageNumber(1);
+    } else if (idx === 1) {
+      this.jumpToPageNumber(this.totalPages);
+    } else if (idx === 2) {
+      this.toggleCurrentPageBookmark();
+    }
   }
 
   private toggleCurrentPageBookmark(): void {
@@ -1079,9 +1098,18 @@ export struct PdfReaderPage {
             right: Math.max(16, this.rightAvoidVp + 12),
             bottom: Math.max(18, this.bottomAvoidVp + 12)
           })
-          .onClick(() => {
-            this.openTocSheet();
-          })
+          .gesture(
+            GestureGroup(GestureMode.Exclusive,
+              LongPressGesture({ repeat: false, duration: 400 })
+                .onAction(() => {
+                  this.openPdfQuickMenu();
+                }),
+              TapGesture({ count: 1 })
+                .onAction(() => {
+                  this.openTocSheet();
+                })
+            )
+          )
         }
       }
       .width('100%')

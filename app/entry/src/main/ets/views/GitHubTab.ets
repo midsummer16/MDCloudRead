@@ -1,3 +1,4 @@
+import { promptAction } from '@kit.ArkUI';
 import { RepoConfig, RepoNavParam, ResolvedLanguage, SyncResult, WebDavConfig } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
@@ -5,7 +6,7 @@ import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { RepoFormSheet } from './RepoFormSheet';
-import { formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showToastMsg } from './ThemeHelper';
+import { copyTextToClipboard, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
 import { WebDavFormSheet } from './WebDavFormSheet';
 
 @Component
@@ -91,6 +92,111 @@ export struct GitHubTab {
   private openWebDavDetail(cfg: WebDavConfig): void {
     const param: RepoNavParam = { webdavId: cfg.id };
     this.navPathStack.pushPathByName('RepoDetailPage', param);
+  }
+
+  private buildRepoWebUrl(repo: RepoConfig): string {
+    const base: string = (repo.baseUrl ?? '').trim().replace(/\/+$/, '');
+    if (base.length > 0) {
+      return `${base}/${repo.owner}/${repo.repo}`;
+    }
+    if (repo.provider === 'gitee') {
+      return `https://gitee.com/${repo.owner}/${repo.repo}`;
+    }
+    if (repo.provider === 'gitlab') {
+      return `https://gitlab.com/${repo.owner}/${repo.repo}`;
+    }
+    if (repo.provider === 'gitea') {
+      return `https://gitea.com/${repo.owner}/${repo.repo}`;
+    }
+    return `https://github.com/${repo.owner}/${repo.repo}`;
+  }
+
+  private async openWebDavActionMenu(cfg: WebDavConfig): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const btns: Array<promptAction.Button> = [
+      { text: L('立即同步', this.appLang), color: this.appAccentText },
+      { text: L('编辑配置', this.appLang), color: this.appAccentText },
+      { text: L('复制服务器地址', this.appLang), color: this.appAccentText }
+    ];
+    const actions: Array<string> = ['sync', 'edit', 'copy'];
+    if (cfg.hasUnreadUpdate) {
+      btns.push({ text: L('标记已读', this.appLang), color: this.appAccentText });
+      actions.push('read');
+    }
+    btns.push({ text: L('移除网盘', this.appLang), color: '#E84026' });
+    actions.push('remove');
+
+    const idx: number = await showActionMenuList(
+      uiCtx,
+      Lf('操作「{0}」', [cfg.name.slice(0, 14)], this.appLang),
+      btns
+    );
+    if (idx < 0 || idx >= actions.length) {
+      return;
+    }
+    const action: string = actions[idx];
+    if (action === 'sync') {
+      this.triggerSyncWebDav(cfg);
+    } else if (action === 'edit') {
+      this.editingWebDav = cfg;
+      this.showFormSheet = false;
+      this.showWebDavSheet = true;
+    } else if (action === 'copy') {
+      if (copyTextToClipboard(`${cfg.serverUrl}${cfg.remotePath}`)) {
+        showToastMsg(uiCtx, L('已复制地址', this.appLang));
+      }
+    } else if (action === 'read') {
+      StorageService.getInstance().markWebDavRead(cfg.id);
+      showToastMsg(uiCtx, L('已标记已读', this.appLang));
+    } else if (action === 'remove') {
+      StorageService.getInstance().deleteWebDavConfig(cfg.id);
+      TokenVaultService.removeWebDavPassword(cfg.id);
+      showToastMsg(uiCtx, Lf('已移除网盘 {0}', [cfg.name], this.appLang));
+    }
+  }
+
+  private async openRepoActionMenu(repo: RepoConfig): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const btns: Array<promptAction.Button> = [
+      { text: L('立即同步', this.appLang), color: this.appAccentText },
+      { text: L('编辑配置', this.appLang), color: this.appAccentText },
+      { text: L('复制仓库地址', this.appLang), color: this.appAccentText }
+    ];
+    const actions: Array<string> = ['sync', 'edit', 'copy'];
+    if (repo.hasUnreadUpdate) {
+      btns.push({ text: L('标记已读', this.appLang), color: this.appAccentText });
+      actions.push('read');
+    }
+    btns.push({ text: L('移除仓库', this.appLang), color: '#E84026' });
+    actions.push('remove');
+
+    const idx: number = await showActionMenuList(
+      uiCtx,
+      Lf('操作「{0}」', [repo.name.slice(0, 14)], this.appLang),
+      btns
+    );
+    if (idx < 0 || idx >= actions.length) {
+      return;
+    }
+    const action: string = actions[idx];
+    if (action === 'sync') {
+      this.triggerSyncRepo(repo);
+    } else if (action === 'edit') {
+      this.editingRepo = repo;
+      this.showWebDavSheet = false;
+      this.showFormSheet = true;
+    } else if (action === 'copy') {
+      if (copyTextToClipboard(this.buildRepoWebUrl(repo))) {
+        showToastMsg(uiCtx, L('已复制地址', this.appLang));
+      }
+    } else if (action === 'read') {
+      StorageService.getInstance().markRepoRead(repo.id);
+      showToastMsg(uiCtx, L('已标记已读', this.appLang));
+    } else if (action === 'remove') {
+      StorageService.getInstance().deleteRepo(repo.id);
+      TokenVaultService.removeToken(repo.id);
+      showToastMsg(uiCtx, Lf('已移除仓库 {0}', [repo.name], this.appLang));
+    }
   }
 
   @Builder
@@ -385,9 +491,18 @@ export struct GitHubTab {
                 .padding(14)
                 .backgroundColor($r('sys.color.comp_background_list_card'))
                 .borderRadius(20)
-                .onClick(() => {
-                  this.openWebDavDetail(cfg);
-                })
+                .gesture(
+                  GestureGroup(GestureMode.Exclusive,
+                    LongPressGesture({ repeat: false, duration: 400 })
+                      .onAction(() => {
+                        this.openWebDavActionMenu(cfg);
+                      }),
+                    TapGesture({ count: 1 })
+                      .onAction(() => {
+                        this.openWebDavDetail(cfg);
+                      })
+                  )
+                )
               }
               .swipeAction({ end: { builder: () => { this.swipeDeleteWebDav(cfg); } } })
             }, (cfg: WebDavConfig) => `${cfg.id}_${cfg.lastSyncAt}_${cfg.docCount}_${cfg.hasUnreadUpdate}_${cfg.lastError}`)
@@ -531,9 +646,18 @@ export struct GitHubTab {
                 .padding(14)
                 .backgroundColor($r('sys.color.comp_background_list_card'))
                 .borderRadius(20)
-                .onClick(() => {
-                  this.openRepoDetail(repo);
-                })
+                .gesture(
+                  GestureGroup(GestureMode.Exclusive,
+                    LongPressGesture({ repeat: false, duration: 400 })
+                      .onAction(() => {
+                        this.openRepoActionMenu(repo);
+                      }),
+                    TapGesture({ count: 1 })
+                      .onAction(() => {
+                        this.openRepoDetail(repo);
+                      })
+                  )
+                )
               }
               .swipeAction({ end: { builder: () => { this.swipeDeleteRepo(repo); } } })
             }, (repo: RepoConfig) => `${repo.id}_${repo.lastSyncAt}_${repo.docCount}_${repo.hasUnreadUpdate}_${repo.lastError}`)

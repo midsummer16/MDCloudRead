@@ -624,7 +624,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 多语言适配、边界回弹动效与划词高亮避让', ['1.9.4'], this.appLang))
+            Text(Lf('版本 {0} · 多语言适配、边界回弹动效与划词高亮避让', ['1.9.5'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

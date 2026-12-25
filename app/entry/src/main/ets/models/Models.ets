@@ -207,6 +207,7 @@ export interface FullTextSearchHit {
 export interface RepoNavParam {
   repoId?: string;
   webdavId?: string;
+  initialViewMode?: 'tree' | 'flat';
 }
 
 export interface SyncResult {
