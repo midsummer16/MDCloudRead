@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.8.1` (`versionCode: 1000013`)** |
+| 当前版本 | **`v1.8.2` (`versionCode: 1000014`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.4 MB`**（`5,677,663` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.4 MB`**（`5,705,898` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -155,6 +155,17 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.8.2` (`versionCode: 1000014`) — 自动默认分支、Gitee 目录树同步与安全加固
+- **修复 GitHub / Gitee 同步报错（`GitHubSyncService.ets`）**：
+  - 分支 `404` / `422` 自动查询仓库 `default_branch`（及 `main ↔ master` 回退）并回写配置；
+  - GitHub 公开库 API `403` 限流时直接跳过提交检测走无限制 Zipball 下载（并在 `main` 404 时重试 `master`）；
+  - Gitee 弃用返回登录/验证码 HTML 页的网页归档接口，改用官方 API v5 `git/trees/{branch}?recursive=1` + `raw` 并发（4）下载，优先 `README` 与 `docs/`（默认上限 `150` 篇、单文件 `8 MB`，大仓可配子目录）；
+  - 解压前校验 ZIP 魔数 `PK`（`0x50 0x4B`），杜绝把 HTML 错误页交给 `zlib` 抛出 `BusinessError 900003`。
+- **离线审计安全加固**：
+  - `BackupService.ets` 补充恢复清单 `..` 路径穿越校验并更新 `appVersion: '1.8.2'`；
+  - `WebDavSyncService.ets` 修复子目录文档冲突备份落在根目录的问题。
+- **验证**：`make lint` 零缺陷；`make build` 成功（`11.18s`，峰值 RSS `710.2 MiB`）；`make sign` 成功，签名包 **`5,705,898` B (`5.4 MB`)**；真机 `8AZUT26815010264` 原地覆盖安装成功（`bm dump` 确认 `1000014 / 1.8.2`）；`curl` 端到端验证 `MhLiao/DB@master` ZIP `504b0304` 与 `OpenMLDB@main` / `GreatSQL@master` Gitee Tree + Raw `200 text/plain` 全部通过；真机实时交互 Suite 1~5 因手机息屏锁定（`10106102`）待解锁后补测。
 
 ### `v1.8.1` (`versionCode: 1000013`) — 书架同步资料按文件夹展示与真机排版修复
 - **书架云端同步文件夹视图**：`BookshelfTab.ets` 在 `全部` 与 `云端` 默认未筛选/未搜索状态下，将每个有文档的 Git 仓库与 WebDAV 源聚合展示为单个文件夹卡片（平台角标、文档总数、子目录数、同步时间与未读更新红点），点击直达 `RepoDetailPage` 按目录树浏览；搜索、格式筛选或标签/分组筛选时仍可直达全部匹配文件。`RepoDetailPage.ets` 列表项补充阅读进度与收藏星标按钮。

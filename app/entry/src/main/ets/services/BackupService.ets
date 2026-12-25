@@ -132,7 +132,7 @@ export class BackupService {
 
       const manifest: BackupManifest = {
         schemaVersion: 3,
-        appVersion: '1.6.0',
+        appVersion: '1.8.2',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),
@@ -224,11 +224,13 @@ export class BackupService {
       if (Array.isArray(manifest.docs)) {
         for (let i = 0; i < manifest.docs.length; i++) {
           const d: DocItem = manifest.docs[i];
-          const relFile: string = d.filePath.startsWith('/') ? '' : d.filePath;
-          const absFile: string = relFile.length > 0 ? `${localDocsDir}/${relFile}` : d.filePath;
-          const absBase: string = d.baseDir.length > 0 && !d.baseDir.startsWith('/')
-            ? `${localDocsDir}/${d.baseDir}`
-            : (d.baseDir || localDocsDir);
+          const relFile: string = (d.filePath.startsWith('/') || d.filePath.includes('..')) ? '' : d.filePath;
+          if (relFile.length === 0) {
+            continue;
+          }
+          const absFile: string = `${localDocsDir}/${relFile}`;
+          const safeBase: string = (!d.baseDir.startsWith('/') && !d.baseDir.includes('..')) ? d.baseDir : '';
+          const absBase: string = safeBase.length > 0 ? `${localDocsDir}/${safeBase}` : localDocsDir;
           if (fileIo.accessSync(absFile)) {
             restoredDocs.push({
               id: d.id,

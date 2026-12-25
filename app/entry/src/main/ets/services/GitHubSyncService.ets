@@ -3,6 +3,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { connection, http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocItem, GitProviderType, ParsedGitHubRepo, ReaderSettings, RepoConfig, SyncResult } from '../models/Models';
+import { isIndexableForRepoMode } from './FileFormatUtil';
 import { scanAndPrunePackageDir } from './ImportService';
 import { StorageService } from './StorageService';
 import { TokenVaultService } from './TokenVaultService';
@@ -10,10 +11,27 @@ import { TokenVaultService } from './TokenVaultService';
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadGitHub';
 const MAX_ZIP_BYTES: number = 50 * 1024 * 1024;
+const MAX_GITEE_DOCS: number = 150;
+const MAX_GITEE_FILE_BYTES: number = 8 * 1024 * 1024;
 
 interface GitCommitPayload {
   sha?: string;
   id?: string;
+}
+
+interface RepoMetaPayload {
+  default_branch?: string;
+}
+
+interface GiteeTreeEntry {
+  path?: string;
+  type?: string;
+  size?: number;
+}
+
+interface GiteeTreePayload {
+  tree?: Array<GiteeTreeEntry>;
+  truncated?: boolean;
 }
 
 interface HttpFetchResult {
@@ -190,6 +208,258 @@ export class GitHubSyncService {
     }
   }
 
+  private static isZipBuffer(buf: ArrayBuffer): boolean {
+    if (buf.byteLength < 4) {
+      return false;
+    }
+    const head: Uint8Array = new Uint8Array(buf, 0, 2);
+    return head[0] === 0x50 && head[1] === 0x4B;
+  }
+
+  private static encodePathSegments(relPath: string): string {
+    const parts: Array<string> = relPath.split('/');
+    const encoded: Array<string> = [];
+    for (let i = 0; i < parts.length; i++) {
+      encoded.push(encodeURIComponent(parts[i]));
+    }
+    return encoded.join('/');
+  }
+
+  private static buildRepoMetaUrl(repo: RepoConfig, token: string): string {
+    const provider: GitProviderType = repo.provider ?? 'github';
+    if (provider === 'gitee') {
+      const base: string = `https://gitee.com/api/v5/repos/${repo.owner}/${repo.repo}`;
+      return (repo.isPrivate && token.length > 0) ? `${base}?access_token=${encodeURIComponent(token)}` : base;
+    }
+    if (provider === 'gitlab') {
+      const root: string = (repo.baseUrl && repo.baseUrl.trim().length > 0 ? repo.baseUrl.trim() : 'https://gitlab.com').replace(/\/+$/, '');
+      const projId: string = encodeURIComponent(`${repo.owner}/${repo.repo}`);
+      return `${root}/api/v4/projects/${projId}`;
+    }
+    if (provider === 'gitea') {
+      const root: string = (repo.baseUrl && repo.baseUrl.trim().length > 0 ? repo.baseUrl.trim() : 'https://gitea.com').replace(/\/+$/, '');
+      return `${root}/api/v1/repos/${repo.owner}/${repo.repo}`;
+    }
+    return `https://api.github.com/repos/${repo.owner}/${repo.repo}`;
+  }
+
+  private static async resolveDefaultBranch(
+    repo: RepoConfig,
+    apiHeaders: Record<string, string>,
+    token: string
+  ): Promise<string> {
+    const current: string = repo.branch.trim() || 'main';
+    try {
+      const metaUrl: string = GitHubSyncService.buildRepoMetaUrl(repo, token);
+      const res: HttpFetchResult = await GitHubSyncService.requestUrl(metaUrl, apiHeaders, false);
+      if (res.statusCode === 200 && res.textData.length > 0) {
+        const meta: RepoMetaPayload = JSON.parse(res.textData) as RepoMetaPayload;
+        const detected: string = (meta.default_branch ?? '').trim();
+        if (detected.length > 0) {
+          return detected;
+        }
+      }
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'resolveDefaultBranch meta query failed: %{public}s', JSON.stringify(err));
+    }
+    if (current === 'main') {
+      return 'master';
+    }
+    if (current === 'master') {
+      return 'main';
+    }
+    return '';
+  }
+
+  private static scoreGiteeDocPath(relPath: string): number {
+    const lower: string = relPath.toLowerCase();
+    if (/^readme(\.[a-z0-9]+)?$/.test(lower)) {
+      return 0;
+    }
+    if (lower.startsWith('docs/') || lower.startsWith('doc/')) {
+      return 1;
+    }
+    return 2;
+  }
+
+  private static async syncGiteeViaApiTree(
+    repo: RepoConfig,
+    token: string,
+    apiHeaders: Record<string, string>,
+    nextSha: string,
+    tmpExtract: string
+  ): Promise<SyncResult> {
+    const storage: StorageService = StorageService.getInstance();
+    const branch: string = repo.branch.trim() || 'main';
+    const encBranch: string = encodeURIComponent(branch);
+    const tokenQuery: string = (repo.isPrivate && token.length > 0)
+      ? `&access_token=${encodeURIComponent(token)}`
+      : '';
+    const treeUrl: string =
+      `https://gitee.com/api/v5/repos/${repo.owner}/${repo.repo}/git/trees/${encBranch}?recursive=1${tokenQuery}`;
+    const treeRes: HttpFetchResult = await GitHubSyncService.requestUrl(treeUrl, apiHeaders, false);
+    if (treeRes.statusCode !== 200 || treeRes.textData.length === 0) {
+      const msg: string = `Gitee 目录树获取失败 (HTTP ${treeRes.statusCode})`;
+      repo.lastError = msg;
+      storage.saveRepo(repo);
+      return { success: false, updated: false, docCount: repo.docCount, message: msg };
+    }
+
+    let entries: Array<GiteeTreeEntry> = [];
+    try {
+      const parsed: GiteeTreePayload = JSON.parse(treeRes.textData) as GiteeTreePayload;
+      if (Array.isArray(parsed.tree)) {
+        entries = parsed.tree;
+      }
+    } catch {
+      const msg: string = 'Gitee 目录树响应解析失败';
+      repo.lastError = msg;
+      storage.saveRepo(repo);
+      return { success: false, updated: false, docCount: repo.docCount, message: msg };
+    }
+
+    const cleanSub: string = repo.subPath.trim().replace(/^\/+/, '').replace(/\/+$/, '');
+    const subPrefix: string = cleanSub.length > 0 ? `${cleanSub}/` : '';
+    const indexMode = repo.indexMode ?? 'docs';
+    const candidates: Array<string> = [];
+
+    for (let i = 0; i < entries.length; i++) {
+      const item: GiteeTreeEntry = entries[i];
+      if (item.type !== 'blob' || !item.path) {
+        continue;
+      }
+      const fullRel: string = item.path.replace(/^\/+/, '');
+      if (fullRel.length === 0 || fullRel.includes('..')) {
+        continue;
+      }
+      if (subPrefix.length > 0 && !fullRel.startsWith(subPrefix)) {
+        continue;
+      }
+      const size: number = item.size ?? 0;
+      if (size > MAX_GITEE_FILE_BYTES) {
+        continue;
+      }
+      const slashIdx: number = fullRel.lastIndexOf('/');
+      const fileName: string = slashIdx >= 0 ? fullRel.slice(slashIdx + 1) : fullRel;
+      if (isIndexableForRepoMode(fileName, indexMode)) {
+        candidates.push(fullRel);
+      }
+    }
+
+    const totalMatched: number = candidates.length;
+    if (totalMatched === 0) {
+      const msg: string = cleanSub.length > 0
+        ? `子目录 ${cleanSub} 下未找到可索引文档`
+        : '仓库中未找到可索引文档';
+      repo.lastError = '';
+      repo.lastSyncAt = Date.now();
+      repo.docCount = 0;
+      storage.replaceRepoDocs(repo.id, []);
+      storage.saveRepo(repo);
+      return { success: true, updated: false, docCount: 0, message: msg };
+    }
+
+    candidates.sort((a: string, b: string) => {
+      const relA: string = subPrefix.length > 0 ? a.slice(subPrefix.length) : a;
+      const relB: string = subPrefix.length > 0 ? b.slice(subPrefix.length) : b;
+      const scoreDiff: number = GitHubSyncService.scoreGiteeDocPath(relA) - GitHubSyncService.scoreGiteeDocPath(relB);
+      if (scoreDiff !== 0) {
+        return scoreDiff;
+      }
+      const depthDiff: number = relA.split('/').length - relB.split('/').length;
+      if (depthDiff !== 0) {
+        return depthDiff;
+      }
+      return relA.localeCompare(relB);
+    });
+
+    const selected: Array<string> = candidates.slice(0, MAX_GITEE_DOCS);
+    storage.ensureDir(tmpExtract);
+    let nextIdx: number = 0;
+    let downloadedCount: number = 0;
+    const rawTokenQuery: string = (repo.isPrivate && token.length > 0)
+      ? `?access_token=${encodeURIComponent(token)}`
+      : '';
+    const workerCount: number = Math.min(4, selected.length);
+    const dlHeaders: Record<string, string> = {
+      'User-Agent': 'CloudRead-HarmonyOS'
+    };
+
+    const runWorker = async (): Promise<void> => {
+      while (nextIdx < selected.length) {
+        const myIdx: number = nextIdx;
+        nextIdx += 1;
+        const fullRel: string = selected[myIdx];
+        const localRel: string = subPrefix.length > 0 ? fullRel.slice(subPrefix.length) : fullRel;
+        const lowerRel: string = localRel.toLowerCase();
+        const isHtmlFile: boolean = lowerRel.endsWith('.html') || lowerRel.endsWith('.htm');
+        const rawUrl: string =
+          `https://gitee.com/${repo.owner}/${repo.repo}/raw/${encBranch}/${GitHubSyncService.encodePathSegments(fullRel)}${rawTokenQuery}`;
+        try {
+          const res: HttpFetchResult = await GitHubSyncService.requestUrl(rawUrl, dlHeaders, true);
+          if (res.statusCode < 200 || res.statusCode >= 300 || !res.binaryData || res.binaryData.byteLength === 0) {
+            continue;
+          }
+          const ct: string = GitHubSyncService.getHeaderCaseInsensitive(res.headers, 'content-type').toLowerCase();
+          if (!isHtmlFile && ct.includes('text/html')) {
+            continue;
+          }
+          const destPath: string = `${tmpExtract}/${localRel}`;
+          const lastSlash: number = destPath.lastIndexOf('/');
+          if (lastSlash > 0) {
+            storage.ensureDir(destPath.slice(0, lastSlash));
+          }
+          GitHubSyncService.writeArrayBufferToFile(destPath, res.binaryData);
+          downloadedCount += 1;
+        } catch (err) {
+          hilog.warn(DOMAIN, TAG, 'Gitee raw download failed %{public}s: %{public}s', fullRel, JSON.stringify(err));
+        }
+      }
+    };
+
+    const workers: Array<Promise<void>> = [];
+    for (let w = 0; w < workerCount; w++) {
+      workers.push(runWorker());
+    }
+    await Promise.all(workers);
+
+    if (downloadedCount === 0) {
+      const msg: string = 'Gitee 文档下载失败（可能触发限流或登录校验）';
+      repo.lastError = msg;
+      storage.saveRepo(repo);
+      return { success: false, updated: false, docCount: repo.docCount, message: msg };
+    }
+
+    const repoRoot: string = `${storage.getReposDir()}/${repo.id}`;
+    storage.ensureDir(storage.getReposDir());
+    storage.removeDirRecursive(repoRoot);
+    fileIo.renameSync(tmpExtract, repoRoot);
+
+    const newDocs: Array<DocItem> = [];
+    scanAndPrunePackageDir(repoRoot, repoRoot, '', 'github', repo.id, newDocs, indexMode);
+    storage.replaceRepoDocs(repo.id, newDocs);
+
+    repo.lastCommitSha = nextSha;
+    repo.lastEtag = '';
+    repo.lastSyncAt = Date.now();
+    repo.docCount = newDocs.length;
+    repo.hasUnreadUpdate = newDocs.length > 0;
+    repo.lastError = '';
+    storage.saveRepo(repo);
+
+    const suffix: string = totalMatched > MAX_GITEE_DOCS
+      ? `（共匹配 ${totalMatched} 篇，大仓可配置子目录如 docs）`
+      : '';
+    hilog.info(DOMAIN, TAG, 'Synced Gitee repo %{public}s/%{public}s@%{public}s: %{public}d/%{public}d docs',
+      repo.owner, repo.repo, branch, newDocs.length, totalMatched);
+    return {
+      success: true,
+      updated: true,
+      docCount: newDocs.length,
+      message: `同步成功，共 ${newDocs.length} 篇文档${suffix}`
+    };
+  }
+
   private static buildCommitUrl(repo: RepoConfig, token: string): string {
     const provider: GitProviderType = repo.provider ?? 'github';
     const branch: string = repo.branch.trim() || 'main';
@@ -301,8 +571,8 @@ export class GitHubSyncService {
 
       const provider: GitProviderType = repo.provider ?? 'github';
       const providerLabel: string = GitHubSyncService.getProviderLabel(provider);
-      const branch: string = repo.branch.trim() || 'main';
-      const commitUrl: string = GitHubSyncService.buildCommitUrl(repo, token);
+      let branch: string = repo.branch.trim() || 'main';
+      let commitUrl: string = GitHubSyncService.buildCommitUrl(repo, token);
       const apiHeaders: Record<string, string> = {
         'User-Agent': 'CloudRead-HarmonyOS',
         'Accept': 'application/json'
@@ -317,7 +587,20 @@ export class GitHubSyncService {
 
       let nextSha: string = repo.lastCommitSha;
       let nextEtag: string = repo.lastEtag;
-      const checkRes: HttpFetchResult = await GitHubSyncService.requestUrl(commitUrl, apiHeaders, false);
+      let checkRes: HttpFetchResult = await GitHubSyncService.requestUrl(commitUrl, apiHeaders, false);
+      if (checkRes.statusCode === 404 || checkRes.statusCode === 422) {
+        const detectedBranch: string = await GitHubSyncService.resolveDefaultBranch(repo, apiHeaders, token);
+        if (detectedBranch.length > 0 && detectedBranch !== branch) {
+          hilog.info(DOMAIN, TAG, 'Auto-detected default branch for %{public}s/%{public}s: %{public}s -> %{public}s',
+            repo.owner, repo.repo, branch, detectedBranch);
+          branch = detectedBranch;
+          repo.branch = detectedBranch;
+          storage.saveRepo(repo);
+          commitUrl = GitHubSyncService.buildCommitUrl(repo, token);
+          checkRes = await GitHubSyncService.requestUrl(commitUrl, apiHeaders, false);
+        }
+      }
+
       if (checkRes.statusCode === 304) {
         repo.lastSyncAt = Date.now();
         repo.lastError = '';
@@ -354,20 +637,28 @@ export class GitHubSyncService {
         if (remoteSha.length > 0) {
           nextSha = remoteSha;
         }
+      } else if (checkRes.statusCode === 403 && provider === 'github' && !repo.isPrivate) {
+        // GitHub unauthenticated API rate limit does not apply to direct zipball archive downloads.
+        hilog.warn(DOMAIN, TAG, 'GitHub API rate-limited (403) for %{public}s/%{public}s, falling back to direct zipball',
+          repo.owner, repo.repo);
       } else if (checkRes.statusCode === 401 || checkRes.statusCode === 403) {
         const msg: string = `${providerLabel} 鉴权或限流失败 (HTTP ${checkRes.statusCode})`;
         repo.lastError = msg;
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: msg };
-      } else if (checkRes.statusCode === 404) {
+      } else if (checkRes.statusCode === 404 || checkRes.statusCode === 422) {
         const msg: string = `仓库或分支未找到 (${repo.owner}/${repo.repo}@${branch})`;
         repo.lastError = msg;
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: msg };
       }
 
+      if (provider === 'gitee') {
+        return await GitHubSyncService.syncGiteeViaApiTree(repo, token, apiHeaders, nextSha, tmpExtract);
+      }
+
       // Download Zipball
-      const zipUrl: string = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix, token);
+      let zipUrl: string = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix, token);
       const dlHeaders: Record<string, string> = {
         'User-Agent': 'CloudRead-HarmonyOS'
       };
@@ -378,9 +669,31 @@ export class GitHubSyncService {
         }
       }
 
-      const dlRes: HttpFetchResult = await GitHubSyncService.requestUrl(zipUrl, dlHeaders, true);
+      let dlRes: HttpFetchResult = await GitHubSyncService.requestUrl(zipUrl, dlHeaders, true);
+      if (dlRes.statusCode === 404 && provider === 'github' && !repo.isPrivate && branch === 'main') {
+        const prevBranch: string = repo.branch;
+        repo.branch = 'master';
+        zipUrl = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix, token);
+        const retryRes: HttpFetchResult = await GitHubSyncService.requestUrl(zipUrl, dlHeaders, true);
+        if (retryRes.statusCode >= 200 && retryRes.statusCode < 300 && retryRes.binaryData &&
+          GitHubSyncService.isZipBuffer(retryRes.binaryData)) {
+          dlRes = retryRes;
+          branch = 'master';
+          storage.saveRepo(repo);
+          hilog.info(DOMAIN, TAG, 'Zipball fallback main->master succeeded for %{public}s/%{public}s',
+            repo.owner, repo.repo);
+        } else {
+          repo.branch = prevBranch;
+        }
+      }
       if (dlRes.statusCode < 200 || dlRes.statusCode >= 300 || !dlRes.binaryData || dlRes.binaryData.byteLength === 0) {
         const msg: string = `Zipball 下载失败 (HTTP ${dlRes.statusCode})`;
+        repo.lastError = msg;
+        storage.saveRepo(repo);
+        return { success: false, updated: false, docCount: repo.docCount, message: msg };
+      }
+      if (!GitHubSyncService.isZipBuffer(dlRes.binaryData)) {
+        const msg: string = '远端未返回有效 ZIP 文件（可能触发登录校验、分支错误或镜像异常）';
         repo.lastError = msg;
         storage.saveRepo(repo);
         return { success: false, updated: false, docCount: repo.docCount, message: msg };

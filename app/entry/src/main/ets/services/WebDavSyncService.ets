@@ -284,7 +284,9 @@ export class WebDavSyncService {
             const getRes: DavHttpResponse = await rcpFetch(targetUrl, 'GET', authHeaders);
             if (getRes.bodyBytes && getRes.bodyBytes.byteLength > 0) {
               const conflictName: string = `${doc.fileName}.conflict_${Date.now()}`;
-              const conflictPath: string = `${doc.baseDir}/${conflictName}`;
+              const lastSlash: number = doc.filePath.lastIndexOf('/');
+              const parentDir: string = lastSlash > 0 ? doc.filePath.slice(0, lastSlash) : doc.baseDir;
+              const conflictPath: string = `${parentDir}/${conflictName}`;
               ensureParentDir(storage, conflictPath);
               writeBufferSync(conflictPath, getRes.bodyBytes);
             }
