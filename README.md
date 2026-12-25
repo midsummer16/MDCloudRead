@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.5.0` (`versionCode: 1000009`)** |
+| 当前版本 | **`v1.6.0` (`versionCode: 1000010`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.1 MB`**（`5,248,237` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.3 MB`**（`5,467,143` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -143,6 +143,14 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.6.0` (`versionCode: 1000010`) — 全格式文内书签、划线高亮批注、标签/文件夹与 Obsidian 双链
+- **全格式文内多点书签**：`ReaderPage.ets`（MD/TXT/HTML 等）与 `PdfReaderPage.ets`（PDF）目录半模态新增「书签」分页，支持记录阅读位置/页码、自动摘要、备注与一键跳转/删除。
+- **划线高亮与阅读批注**：`reader.js` / `reader.css` 新增选区悬浮工具条（黄/绿/蓝/粉 4 色高亮 + 写批注）、基于上下文（`prefix/quote/suffix`）持久化还原高亮与跳转脉冲动画；`ReaderPage.ets` 提供批注编辑浮层卡片及 **「一键汇总导出读书笔记 `.md`」**（含 `[[来源文档]]` 双链）。
+- **自定义文件夹与 `#标签` 聚合**：`FileFormatUtil.ets` 新增 `extractMarkdownTags()` 自动提取 YAML Frontmatter 与正文 `#标签`；`BookshelfTab.ets` 新增文件夹与 `#标签` 横向过滤条、行内新建分组与右滑移入分组操作。
+- **Obsidian `[[双链]]` 与反向链接**：`reader.js` 支持解析 `[[文档名]]` / `[[文档|别名]]` / `[[文档#标题]]` 并跨文档跳转；`StorageService.ets` 新增 `findDocByWikiTarget` 与 `findBacklinks`，目录半模态新增「双链」分页展示反向链接。
+- **数据层升级兼容**：`StorageService.ets` 升级 `SCHEMA_VERSION = 3`，新增 `KEY_BOOKMARKS` / `KEY_ANNOTATIONS` / `KEY_FOLDERS` 并纳入磁盘快照与 `BackupService.ets` 整库 `.zip` 备份恢复。
+- **验证**：`node --check reader.js` 通过；`make lint` 零缺陷；`make build` 成功（`16.73s`，峰值 RSS `671.4 MiB`）；`make sign` 成功，签名包 **`5,467,143` B (`5.3 MB`)**（较 `v1.5.0` 增量 `+213.8 KB`）；`hdc list targets` 当前 `[Empty]`，待连接真机原地覆盖验收。
 
 ### `v1.5.0` (`versionCode: 1000009`) — 统一全量书架、WebDAV 双向同步、多 Git 平台、网页剪藏与整库备份
 - **统一全量书架**：`BookshelfTab.ets` 默认视图由「仅本地」升级为 **「全部」（混合展示本地 + 内置 + GitHub/Gitee/GitLab/Gitea + WebDAV 全部同步资料）**，保留 `本地 / 云端 / 最近 / 收藏` 筛选芯片，卡片展示来源名称与「待同步」标记，左滑删除仅作用于本地文档。

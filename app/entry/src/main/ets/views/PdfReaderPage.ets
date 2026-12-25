@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { pdfService, PdfView, pdfViewManager } from '@kit.PDFKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
-import { DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings } from '../models/Models';
+import { DocBookmark, DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings } from '../models/Models';
 import { ExportService } from '../services/ExportService';
 import { StorageService } from '../services/StorageService';
 import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './ThemeHelper';
@@ -92,6 +92,9 @@ export struct PdfReaderPage {
   @State totalPages: number = 0;
   @State currentPageIndex: number = 0;
   @State bookmarks: Array<PdfBookmarkItem> = [];
+  @State userBookmarks: Array<DocBookmark> = [];
+  @State tocTab: 'outline' | 'user' = 'outline';
+  @State newBookmarkLabel: string = '';
   @State jumpPageInput: string = '1';
 
   @State isContinuous: boolean = true;
@@ -280,9 +283,39 @@ export struct PdfReaderPage {
     }
   }
 
+  private refreshUserBookmarks(): void {
+    if (!this.doc) {
+      this.userBookmarks = [];
+      return;
+    }
+    this.userBookmarks = StorageService.getInstance().getBookmarks(this.doc.id);
+  }
+
+  private addCurrentPageBookmark(): void {
+    if (!this.doc) {
+      return;
+    }
+    const pageNum: number = this.currentPageIndex + 1;
+    const ratio: number = this.totalPages <= 1 ? 1 : (this.currentPageIndex / (this.totalPages - 1));
+    const bm: DocBookmark = {
+      id: `pbm_${Date.now()}`,
+      docId: this.doc.id,
+      label: this.newBookmarkLabel.trim().length > 0 ? this.newBookmarkLabel.trim() : `第 ${pageNum} 页书签`,
+      excerpt: `${this.doc.title} · P${pageNum}/${Math.max(1, this.totalPages)}`,
+      scrollRatio: Math.max(0, Math.min(1, ratio)),
+      pageIndex: this.currentPageIndex,
+      createdAt: Date.now()
+    };
+    StorageService.getInstance().addBookmark(bm);
+    this.newBookmarkLabel = '';
+    this.refreshUserBookmarks();
+    showToastMsg(this.getUIContext(), `已收藏第 ${pageNum} 页`);
+  }
+
   private openTocSheet(): void {
     this.showStyleSheet = false;
     this.jumpPageInput = String(this.currentPageIndex + 1);
+    this.refreshUserBookmarks();
     this.showTocSheet = true;
   }
 
@@ -418,10 +451,128 @@ export struct PdfReaderPage {
   private tocSheetBuilder() {
     Column() {
       Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          Text(`目录与跳页 (${this.bookmarks.length})`)
+            .fontSize(13)
+            .fontWeight(this.tocTab === 'outline' ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.tocTab === 'outline' ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+            .backgroundColor(this.tocTab === 'outline' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .borderRadius(12)
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              this.tocTab = 'outline';
+            })
+
+          Text(`我的书签 (${this.userBookmarks.length})`)
+            .fontSize(13)
+            .fontWeight(this.tocTab === 'user' ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.tocTab === 'user' ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+            .backgroundColor(this.tocTab === 'user' ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .borderRadius(12)
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              this.tocTab = 'user';
+              this.refreshUserBookmarks();
+            })
+        }
+        .width('100%')
+
+        if (this.tocTab === 'user') {
+          Row({ space: 8 }) {
+            TextInput({ placeholder: '可选：页码书签备注', text: this.newBookmarkLabel })
+              .layoutWeight(1)
+              .height(36)
+              .backgroundColor($r('sys.color.comp_background_list_card'))
+              .borderRadius(10)
+              .onChange((val: string) => {
+                this.newBookmarkLabel = val;
+              })
+            Button(`收藏 P${this.currentPageIndex + 1}`)
+              .height(36)
+              .fontSize(12)
+              .backgroundColor($r('sys.color.brand'))
+              .fontColor($r('sys.color.font_on_primary'))
+              .onClick(() => {
+                this.addCurrentPageBookmark();
+              })
+          }
+          .width('100%')
+
+          if (this.userBookmarks.length === 0) {
+            Column({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.bookmark'))
+                .fontSize(32)
+                .fontColor([$r('sys.color.icon_secondary')])
+              Text('暂无 PDF 书签，点击上方按钮收藏当前页码')
+                .fontSize(13)
+                .fontColor($r('sys.color.font_tertiary'))
+            }
+            .width('100%')
+            .padding({ top: 32, bottom: 24 })
+          } else {
+            List({ space: 6 }) {
+              ForEach(this.userBookmarks, (bm: DocBookmark) => {
+                ListItem() {
+                  Row({ space: 10 }) {
+                    SymbolGlyph($r('sys.symbol.bookmark_fill'))
+                      .fontSize(18)
+                      .fontColor([$r('sys.color.brand')])
+                    Column({ space: 2 }) {
+                      Text(bm.label)
+                        .fontSize(14)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('sys.color.font_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(bm.excerpt)
+                        .fontSize(12)
+                        .fontColor($r('sys.color.font_tertiary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    Text(`P${(bm.pageIndex ?? 0) + 1}`)
+                      .fontSize(12)
+                      .fontColor($r('sys.color.brand'))
+
+                    Button({ type: ButtonType.Circle }) {
+                      SymbolGlyph($r('sys.symbol.trash'))
+                        .fontSize(15)
+                        .fontColor([$r('sys.color.icon_secondary')])
+                    }
+                    .width(28)
+                    .height(28)
+                    .backgroundColor(Color.Transparent)
+                    .onClick(() => {
+                      StorageService.getInstance().deleteBookmark(bm.id);
+                      this.refreshUserBookmarks();
+                    })
+                  }
+                  .width('100%')
+                  .padding(12)
+                  .backgroundColor($r('sys.color.comp_background_list_card'))
+                  .borderRadius(14)
+                  .onClick(() => {
+                    this.jumpToPageNumber((bm.pageIndex ?? 0) + 1);
+                    this.showTocSheet = false;
+                  })
+                }
+              }, (bm: DocBookmark) => bm.id)
+            }
+            .layoutWeight(1)
+            .width('100%')
+          }
+        } else {
         Row() {
           Text('PDF 目录与快速跳页')
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
             .layoutWeight(1)
           Text(`共 ${Math.max(1, this.totalPages)} 页`)
@@ -527,6 +678,7 @@ export struct PdfReaderPage {
           }
           .layoutWeight(1)
           .width('100%')
+        }
         }
       }
       .width('100%')

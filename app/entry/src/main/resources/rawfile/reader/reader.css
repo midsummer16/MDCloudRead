@@ -964,3 +964,108 @@ html[data-theme="dark"] .jt-num {
   border-radius: 10px;
   background-color: var(--cr-surface);
 }
+
+/* ====== Wikilinks, Highlights & Selection Bar (v1.6.0) ====== */
+a.cr-wikilink {
+  color: var(--cr-accent);
+  text-decoration: none;
+  border-bottom: 1.5px dashed var(--cr-accent);
+  padding: 0 2px;
+  border-radius: 3px;
+  background-color: rgba(10, 89, 247, 0.06);
+}
+
+html[data-theme="dark"] a.cr-wikilink {
+  background-color: rgba(49, 122, 247, 0.14);
+}
+
+mark.cr-hl {
+  color: inherit;
+  border-radius: 3px;
+  padding: 1px 0;
+  cursor: pointer;
+}
+
+mark.cr-hl.has-note {
+  border-bottom: 2px solid var(--cr-accent);
+}
+
+mark.cr-hl-yellow {
+  background-color: rgba(250, 204, 21, 0.35);
+}
+
+mark.cr-hl-green {
+  background-color: rgba(74, 222, 128, 0.32);
+}
+
+mark.cr-hl-blue {
+  background-color: rgba(96, 165, 250, 0.32);
+}
+
+mark.cr-hl-pink {
+  background-color: rgba(244, 114, 182, 0.32);
+}
+
+html[data-theme="dark"] mark.cr-hl-yellow {
+  background-color: rgba(234, 179, 8, 0.30);
+}
+
+html[data-theme="dark"] mark.cr-hl-green {
+  background-color: rgba(34, 197, 94, 0.28);
+}
+
+html[data-theme="dark"] mark.cr-hl-blue {
+  background-color: rgba(59, 130, 246, 0.30);
+}
+
+html[data-theme="dark"] mark.cr-hl-pink {
+  background-color: rgba(236, 72, 153, 0.28);
+}
+
+@keyframes crHlPulse {
+  0% { box-shadow: 0 0 0 0 rgba(10, 89, 247, 0.55); }
+  100% { box-shadow: 0 0 0 8px rgba(10, 89, 247, 0); }
+}
+
+mark.cr-hl-pulse {
+  animation: crHlPulse 0.9s ease-out 2;
+}
+
+.cr-sel-bar {
+  position: fixed;
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 22px;
+  background-color: rgba(28, 30, 36, 0.92);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.cr-sel-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  cursor: pointer;
+  padding: 0;
+}
+
+.cr-sel-dot.dot-yellow { background-color: #facc15; }
+.cr-sel-dot.dot-green { background-color: #4ade80; }
+.cr-sel-dot.dot-blue { background-color: #60a5fa; }
+.cr-sel-dot.dot-pink { background-color: #f472b6; }
+
+.cr-sel-note-btn {
+  border: none;
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}

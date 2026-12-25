@@ -17,6 +17,9 @@
   var currentFormat = 'md';
   var currentFileName = 'index.md';
   var currentRawText = '';
+  var currentAnnotations = [];
+  var selTimer = null;
+  var pendingSelData = null;
   var svgState = {
     sanitizedMarkup: '',
     bg: 'checker',
@@ -635,7 +638,19 @@
       });
     }
 
-    var links = container.querySelectorAll('a');
+    var wikiLinks = container.querySelectorAll('a.cr-wikilink');
+    for (var w = 0; w < wikiLinks.length; w++) {
+      wikiLinks[w].addEventListener('click', function (ev) {
+        ev.preventDefault();
+        var wikiTarget = this.getAttribute('data-wiki') || '';
+        var wikiAnchor = this.getAttribute('data-anchor') || '';
+        if (wikiTarget && bridge() && typeof bridge().openWikiLink === 'function') {
+          bridge().openWikiLink(wikiTarget, wikiAnchor);
+        }
+      });
+    }
+
+    var links = container.querySelectorAll('a:not(.cr-wikilink)');
     for (var k = 0; k < links.length; k++) {
       links[k].addEventListener('click', function (ev) {
         var href = this.getAttribute('href') || '';
@@ -1796,6 +1811,316 @@
     }
   }
 
+  function preprocessWikilinks(protectedText) {
+    var wikiTokens = [];
+    var text = protectedText.replace(/\[\[([^\]\n]+)\]\]/g, function (m, inner) {
+      var trimmed = (inner || '').trim();
+      if (!trimmed) return m;
+      var alias = '';
+      var targetPart = trimmed;
+      var pipeIdx = trimmed.indexOf('|');
+      if (pipeIdx >= 0) {
+        targetPart = trimmed.slice(0, pipeIdx).trim();
+        alias = trimmed.slice(pipeIdx + 1).trim();
+      }
+      var anchor = '';
+      var hashIdx = targetPart.indexOf('#');
+      if (hashIdx >= 0) {
+        anchor = targetPart.slice(hashIdx + 1).trim();
+        targetPart = targetPart.slice(0, hashIdx).trim();
+      }
+      if (!targetPart && !anchor) return m;
+      var display = alias || (anchor ? (targetPart ? (targetPart + ' #' + anchor) : ('#' + anchor)) : targetPart);
+      var idx = wikiTokens.length;
+      wikiTokens.push({ target: targetPart, anchor: anchor, display: display });
+      return '@@CRWIKI_' + idx + '@@';
+    });
+    return { text: text, tokens: wikiTokens };
+  }
+
+  function restoreWikilinksHtml(html, wikiTokens) {
+    if (!wikiTokens || wikiTokens.length === 0) return html;
+    return html.replace(/@@CRWIKI_(\d+)@@/g, function (_, n) {
+      var info = wikiTokens[Number(n)];
+      if (!info) return '';
+      return '<a href="#wiki" class="cr-wikilink" data-wiki="' + escapeHtml(info.target) + '" data-anchor="' + escapeHtml(info.anchor) + '">' + escapeHtml(info.display) + '</a>';
+    });
+  }
+
+  function clearAnnotationMarks() {
+    var marks = document.querySelectorAll('#md-content mark.cr-hl');
+    for (var i = 0; i < marks.length; i++) {
+      var mark = marks[i];
+      var parent = mark.parentNode;
+      if (!parent) continue;
+      parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+      parent.normalize();
+    }
+  }
+
+  function wrapTextRangeAsAnnotation(textNodes, mapEntries, startOffset, endOffset, ann) {
+    var validColors = { yellow: 1, green: 1, blue: 1, pink: 1 };
+    var color = validColors[ann.color] ? ann.color : 'yellow';
+    var targets = [];
+    for (var i = 0; i < mapEntries.length; i++) {
+      var entry = mapEntries[i];
+      var overlapStart = Math.max(startOffset, entry.start);
+      var overlapEnd = Math.min(endOffset, entry.end);
+      if (overlapEnd > overlapStart) {
+        targets.push({ node: textNodes[i], localStart: overlapStart - entry.start, localEnd: overlapEnd - entry.start });
+      }
+    }
+    // Wrap from last node backwards to keep earlier nodes intact
+    for (var j = targets.length - 1; j >= 0; j--) {
+      var t = targets[j];
+      var val = t.node.nodeValue || '';
+      var before = val.slice(0, t.localStart);
+      var mid = val.slice(t.localStart, t.localEnd);
+      var after = val.slice(t.localEnd);
+      if (!mid) continue;
+      var frag = document.createDocumentFragment();
+      if (before) frag.appendChild(document.createTextNode(before));
+      var mark = document.createElement('mark');
+      mark.className = 'cr-hl cr-hl-' + color;
+      mark.setAttribute('data-ann-id', ann.id || '');
+      if (ann.note && ann.note.length > 0) {
+        mark.classList.add('has-note');
+      }
+      mark.textContent = mid;
+      mark.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var aid = this.getAttribute('data-ann-id') || '';
+        if (aid && bridge() && typeof bridge().onAnnotationTap === 'function') {
+          bridge().onAnnotationTap(aid);
+        }
+      });
+      frag.appendChild(mark);
+      if (after) frag.appendChild(document.createTextNode(after));
+      if (t.node.parentNode) {
+        t.node.parentNode.replaceChild(frag, t.node);
+      }
+    }
+  }
+
+  function applyAnnotations(list) {
+    currentAnnotations = Array.isArray(list) ? list : [];
+    clearAnnotationMarks();
+    if (currentAnnotations.length === 0) return;
+    if (currentFormat === 'svg' || currentFormat === 'csv' || currentFormat === 'code') return;
+
+    var container = document.getElementById('md-content');
+    if (!container) return;
+
+    for (var a = 0; a < currentAnnotations.length; a++) {
+      var ann = currentAnnotations[a];
+      var quote = (ann.quote || '');
+      if (!quote || quote.length < 1) continue;
+
+      var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+        acceptNode: function (node) {
+          var p = node.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          if (p.closest('.fmt-toolbar, .code-header, .cr-gutter, .katex-mathml, .mermaid-wrap, script, style, #cr-sel-bar')) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      var textNodes = [];
+      var mapEntries = [];
+      var fullText = '';
+      var n;
+      while ((n = walker.nextNode())) {
+        var s = n.nodeValue || '';
+        var start = fullText.length;
+        fullText += s;
+        textNodes.push(n);
+        mapEntries.push({ start: start, end: fullText.length });
+      }
+
+      var matchIdx = -1;
+      var anchorStr = (ann.prefix || '') + quote + (ann.suffix || '');
+      if (anchorStr.length > quote.length) {
+        var anchorPos = fullText.indexOf(anchorStr);
+        if (anchorPos >= 0) {
+          matchIdx = anchorPos + (ann.prefix || '').length;
+        }
+      }
+      if (matchIdx < 0) {
+        matchIdx = fullText.indexOf(quote);
+      }
+      if (matchIdx >= 0) {
+        wrapTextRangeAsAnnotation(textNodes, mapEntries, matchIdx, matchIdx + quote.length, ann);
+      }
+    }
+  }
+
+  function ensureSelectionToolbar() {
+    var bar = document.getElementById('cr-sel-bar');
+    if (bar) return bar;
+    bar = document.createElement('div');
+    bar.id = 'cr-sel-bar';
+    bar.className = 'cr-sel-bar';
+    bar.style.display = 'none';
+    var colors = ['yellow', 'green', 'blue', 'pink'];
+    var html = '';
+    for (var i = 0; i < colors.length; i++) {
+      html += '<button type="button" class="cr-sel-dot dot-' + colors[i] + '" data-hl-color="' + colors[i] + '" aria-label="高亮"></button>';
+    }
+    html += '<button type="button" class="cr-sel-note-btn" data-hl-note="1">写批注</button>';
+    bar.innerHTML = html;
+    document.body.appendChild(bar);
+
+    var dots = bar.querySelectorAll('[data-hl-color]');
+    for (var d = 0; d < dots.length; d++) {
+      dots[d].addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      dots[d].addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!pendingSelData) return;
+        var chosen = this.getAttribute('data-hl-color') || 'yellow';
+        var payload = {
+          quote: pendingSelData.quote,
+          prefix: pendingSelData.prefix,
+          suffix: pendingSelData.suffix,
+          color: chosen,
+          needNote: false
+        };
+        hideSelectionToolbar();
+        try {
+          window.getSelection().removeAllRanges();
+        } catch (e) {
+          // ignore
+        }
+        if (bridge() && typeof bridge().onSelectionAnnotate === 'function') {
+          bridge().onSelectionAnnotate(JSON.stringify(payload));
+        }
+      });
+    }
+
+    var noteBtn = bar.querySelector('[data-hl-note]');
+    if (noteBtn) {
+      noteBtn.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      noteBtn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!pendingSelData) return;
+        var payload = {
+          quote: pendingSelData.quote,
+          prefix: pendingSelData.prefix,
+          suffix: pendingSelData.suffix,
+          color: 'yellow',
+          needNote: true
+        };
+        hideSelectionToolbar();
+        try {
+          window.getSelection().removeAllRanges();
+        } catch (e) {
+          // ignore
+        }
+        if (bridge() && typeof bridge().onSelectionAnnotate === 'function') {
+          bridge().onSelectionAnnotate(JSON.stringify(payload));
+        }
+      });
+    }
+    return bar;
+  }
+
+  function hideSelectionToolbar() {
+    var bar = document.getElementById('cr-sel-bar');
+    if (bar) bar.style.display = 'none';
+    pendingSelData = null;
+  }
+
+  function handleSelectionChange() {
+    if (currentFormat !== 'md' && currentFormat !== 'txt' && currentFormat !== 'html') {
+      hideSelectionToolbar();
+      return;
+    }
+    var sel = window.getSelection ? window.getSelection() : null;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      hideSelectionToolbar();
+      return;
+    }
+    var text = sel.toString().trim();
+    if (text.length < 2 || text.length > 800) {
+      hideSelectionToolbar();
+      return;
+    }
+    var container = document.getElementById('md-content');
+    var range = sel.getRangeAt(0);
+    if (!container || !container.contains(range.commonAncestorContainer)) {
+      hideSelectionToolbar();
+      return;
+    }
+    var plain = container.textContent || '';
+    var pos = plain.indexOf(text);
+    var prefix = pos > 0 ? plain.slice(Math.max(0, pos - 20), pos) : '';
+    var suffix = pos >= 0 ? plain.slice(pos + text.length, pos + text.length + 20) : '';
+    pendingSelData = { quote: text, prefix: prefix, suffix: suffix };
+
+    var rect = range.getBoundingClientRect();
+    var bar = ensureSelectionToolbar();
+    bar.style.display = 'flex';
+    var topPos = Math.max(10, rect.top - 48);
+    if (rect.top < 64) {
+      topPos = Math.min(window.innerHeight - 54, rect.bottom + 10);
+    }
+    var leftPos = Math.max(12, Math.min(window.innerWidth - 210, rect.left + (rect.width / 2) - 96));
+    bar.style.top = Math.round(topPos) + 'px';
+    bar.style.left = Math.round(leftPos) + 'px';
+  }
+
+  document.addEventListener('selectionchange', function () {
+    if (selTimer) clearTimeout(selTimer);
+    selTimer = setTimeout(handleSelectionChange, 150);
+  });
+
+  window.crUpdateAnnotations = function (jsonStr) {
+    try {
+      var list = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+      applyAnnotations(list);
+    } catch (e) {
+      // ignore invalid annotations payload
+    }
+  };
+
+  window.crScrollToAnnotation = function (annId) {
+    var selector = '#md-content mark.cr-hl[data-ann-id="' + String(annId || '').replace(/"/g, '') + '"]';
+    var el = document.querySelector(selector);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('cr-hl-pulse');
+    void el.offsetWidth;
+    el.classList.add('cr-hl-pulse');
+  };
+
+  window.crCaptureBookmarkContext = function () {
+    var maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    var ratio = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+    var headingId = getActiveHeadingId();
+    var excerpt = '';
+    var nodes = document.querySelectorAll('#md-content h1, #md-content h2, #md-content h3, #md-content p, #md-content li');
+    for (var i = 0; i < nodes.length; i++) {
+      var r = nodes[i].getBoundingClientRect();
+      if (r.bottom > 18 && r.top < window.innerHeight) {
+        var t = (nodes[i].textContent || '').replace(/\s+/g, ' ').trim();
+        if (t.length >= 2) {
+          excerpt = t.slice(0, 56);
+          break;
+        }
+      }
+    }
+    if (!excerpt) {
+      excerpt = currentFileName || '阅读位置';
+    }
+    return JSON.stringify({
+      scrollRatio: ratio,
+      headingId: headingId || '',
+      excerpt: excerpt
+    });
+  };
+
   window.crRender = function (payloadBase64) {
     try {
       var raw = decodeBase64Utf8(payloadBase64);
@@ -1849,7 +2174,8 @@
       } else {
         var fm = extractFrontmatter(currentRawText);
         var codeCtx = protectCodeSegments(fm.body);
-        var detailsCtx = preprocessDetails(codeCtx.text, codeCtx.codeTokens);
+        var wikiCtx = preprocessWikilinks(codeCtx.text);
+        var detailsCtx = preprocessDetails(wikiCtx.text, codeCtx.codeTokens);
         var fnCtx = preprocessFootnotes(detailsCtx.text, codeCtx.codeTokens);
         var restoredText = restoreCodeSegments(fnCtx.text, codeCtx.codeTokens);
 
@@ -1862,6 +2188,7 @@
         });
         html = restoreDetailsHtml(html, detailsCtx.tokens);
         html = restoreFootnotesHtml(html, fnCtx, md, mathResult.tokens);
+        html = restoreWikilinksHtml(html, wikiCtx.tokens);
 
         var fmHtml = renderFrontmatterCard(fm.entries);
         container.innerHTML = (fmHtml + html) || '<p class="loading-tip">（空文档）</p>';
@@ -1875,7 +2202,20 @@
         notifyMetaReady();
       }
 
-      if (payload.initialSearchKeyword && String(payload.initialSearchKeyword).trim().length > 0 && currentFormat !== 'svg' && currentFormat !== 'csv') {
+      if (payload.annotations && Array.isArray(payload.annotations)) {
+        applyAnnotations(payload.annotations);
+      } else {
+        currentAnnotations = [];
+      }
+
+      if (payload.initialAnchor && String(payload.initialAnchor).trim().length > 0) {
+        var anchorKey = String(payload.initialAnchor).trim().toLowerCase();
+        setTimeout(function () {
+          var targetId = Object.prototype.hasOwnProperty.call(slugMap, anchorKey) ? slugMap[anchorKey] : '';
+          var el = targetId ? document.getElementById(targetId) : document.getElementById(String(payload.initialAnchor).trim());
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 140);
+      } else if (payload.initialSearchKeyword && String(payload.initialSearchKeyword).trim().length > 0 && currentFormat !== 'svg' && currentFormat !== 'csv') {
         var kw = String(payload.initialSearchKeyword).trim();
         setTimeout(function () {
           window.crSearch(kw);

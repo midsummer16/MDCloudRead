@@ -350,7 +350,7 @@ export struct SettingsTab {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('版本 1.5.0 · 统一书架 / WebDAV 双向 / 多 Git 源 / 网页剪藏 / 整库备份')
+          Text('版本 1.6.0 · 统一书架 / 云同步 / 文内书签 / 划线批注 / 双链与标签分组')
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }

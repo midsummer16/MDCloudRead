@@ -4,7 +4,18 @@ import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
-import { DocFileFormat, DocItem, DocStats, OrientationModeSetting, ReaderNavParam, ReaderSettings, TocItem } from '../models/Models';
+import {
+  AnnotationColor,
+  DocAnnotation,
+  DocBookmark,
+  DocFileFormat,
+  DocItem,
+  DocStats,
+  OrientationModeSetting,
+  ReaderNavParam,
+  ReaderSettings,
+  TocItem
+} from '../models/Models';
 import { ExportService } from '../services/ExportService';
 import {
   getFileExtension,
@@ -52,6 +63,22 @@ interface RenderPayload {
   bottomPad: number;
   initialScrollRatio: number;
   initialSearchKeyword?: string;
+  initialAnchor?: string;
+  annotations?: Array<DocAnnotation>;
+}
+
+interface BookmarkContextPayload {
+  scrollRatio?: number;
+  headingId?: string;
+  excerpt?: string;
+}
+
+interface SelectionAnnotatePayload {
+  quote?: string;
+  prefix?: string;
+  suffix?: string;
+  color?: AnnotationColor;
+  needNote?: boolean;
 }
 
 interface StylePayload {
@@ -81,6 +108,9 @@ class CloudReadBridge {
   private onSearch: (current: number, total: number) => void;
   private onSvgPng: (b64: string, mode: string) => void;
   private onSvgErr: (msg: string) => void;
+  private onWiki: (target: string, anchor: string) => void;
+  private onSelAnn: (jsonStr: string) => void;
+  private onTapAnn: (annId: string) => void;
 
   constructor(
     onToc: (tocJson: string) => void,
@@ -92,7 +122,10 @@ class CloudReadBridge {
     onRelDoc: (relPath: string) => void,
     onSearch: (current: number, total: number) => void,
     onSvgPng: (b64: string, mode: string) => void,
-    onSvgErr: (msg: string) => void
+    onSvgErr: (msg: string) => void,
+    onWiki: (target: string, anchor: string) => void,
+    onSelAnn: (jsonStr: string) => void,
+    onTapAnn: (annId: string) => void
   ) {
     this.onToc = onToc;
     this.onStats = onStats;
@@ -104,6 +137,9 @@ class CloudReadBridge {
     this.onSearch = onSearch;
     this.onSvgPng = onSvgPng;
     this.onSvgErr = onSvgErr;
+    this.onWiki = onWiki;
+    this.onSelAnn = onSelAnn;
+    this.onTapAnn = onTapAnn;
   }
 
   onTocReady(tocJson: string): void {
@@ -145,6 +181,18 @@ class CloudReadBridge {
   onSvgPngError(msg: string): void {
     this.onSvgErr(msg);
   }
+
+  openWikiLink(target: string, anchor: string): void {
+    this.onWiki(target, anchor);
+  }
+
+  onSelectionAnnotate(jsonStr: string): void {
+    this.onSelAnn(jsonStr);
+  }
+
+  onAnnotationTap(annId: string): void {
+    this.onTapAnn(annId);
+  }
 }
 
 function getMimeType(filePath: string): string {
@@ -168,6 +216,7 @@ export struct ReaderPage {
   private lastProgressRatio: number = 0;
   private webReady: boolean = false;
   private pendingSearchKeyword: string = '';
+  private pendingAnchor: string = '';
   private ttsService: TtsService = new TtsService();
 
   @StorageProp('isDarkMode') @Watch('onSystemThemeChanged') isDarkMode: boolean = false;
@@ -207,6 +256,20 @@ export struct ReaderPage {
 
   @State isEditing: boolean = false;
   @State editText: string = '';
+
+  @State tocTab: 'toc' | 'bookmarks' | 'annotations' | 'backlinks' = 'toc';
+  @State docBookmarks: Array<DocBookmark> = [];
+  @State docAnnotations: Array<DocAnnotation> = [];
+  @State backlinkDocs: Array<DocItem> = [];
+  @State newBookmarkLabel: string = '';
+
+  @State showNoteOverlay: boolean = false;
+  @State editingAnnId: string = '';
+  @State noteDraftQuote: string = '';
+  @State noteDraftPrefix: string = '';
+  @State noteDraftSuffix: string = '';
+  @State noteDraftColor: AnnotationColor = 'yellow';
+  @State noteDraftText: string = '';
 
   private bridge: CloudReadBridge = new CloudReadBridge(
     (tocJson: string) => {
@@ -307,6 +370,15 @@ export struct ReaderPage {
     (msg: string) => {
       this.exporting = false;
       showToastMsg(this.getUIContext(), `PNG 生成失败: ${msg}`);
+    },
+    (target: string, anchor: string) => {
+      this.handleOpenWikiLink(target, anchor);
+    },
+    (jsonStr: string) => {
+      this.handleSelectionAnnotate(jsonStr);
+    },
+    (annId: string) => {
+      this.handleAnnotationTap(annId);
     }
   );
 
@@ -374,13 +446,214 @@ export struct ReaderPage {
     }
   }
 
+  private refreshMetaLists(): void {
+    if (!this.doc) {
+      this.docBookmarks = [];
+      this.docAnnotations = [];
+      this.backlinkDocs = [];
+      return;
+    }
+    const storage: StorageService = StorageService.getInstance();
+    this.docBookmarks = storage.getBookmarks(this.doc.id);
+    this.docAnnotations = storage.getAnnotations(this.doc.id);
+    this.backlinkDocs = storage.findBacklinks(this.doc);
+  }
+
+  private pushAnnotationsToWeb(): void {
+    if (!this.webReady) {
+      return;
+    }
+    const jsonArg: string = JSON.stringify(JSON.stringify(this.docAnnotations));
+    this.webController.runJavaScript(`window.crUpdateAnnotations(${jsonArg})`).catch(() => {
+      // ignore update annotations error
+    });
+  }
+
+  private handleOpenWikiLink(target: string, anchor: string): void {
+    if (!this.doc) {
+      return;
+    }
+    if (target.length === 0 && anchor.length > 0) {
+      this.webController.runJavaScript(`window.crScrollToHeading(${JSON.stringify(anchor)})`).catch(() => {
+        // ignore scroll error
+      });
+      return;
+    }
+    const found: DocItem | undefined = StorageService.getInstance().findDocByWikiTarget(target);
+    if (!found) {
+      showToastMsg(this.getUIContext(), `未找到双链文档: [[${target}]]`);
+      return;
+    }
+    this.ttsService.stopAndRelease();
+    this.showTtsBar = false;
+    this.persistProgressNow();
+    if (resolveDocFormat(found) === 'pdf') {
+      const param: ReaderNavParam = { docId: found.id };
+      this.navPathStack.pushPathByName('PdfReaderPage', param);
+      return;
+    }
+    this.doc = found;
+    this.pendingAnchor = anchor;
+    this.activeTocId = '';
+    this.lastProgressRatio = found.scrollProgress;
+    this.scrollProgressPct = Math.round(found.scrollProgress * 100);
+    this.refreshMetaLists();
+    this.renderCurrentDoc();
+    showToastMsg(this.getUIContext(), `双链跳转: ${found.title}`);
+  }
+
+  private handleSelectionAnnotate(jsonStr: string): void {
+    if (!this.doc) {
+      return;
+    }
+    try {
+      const payload: SelectionAnnotatePayload = JSON.parse(jsonStr) as SelectionAnnotatePayload;
+      const quote: string = (payload.quote ?? '').trim();
+      if (quote.length === 0) {
+        return;
+      }
+      const color: AnnotationColor = payload.color ?? 'yellow';
+      if (payload.needNote) {
+        this.editingAnnId = '';
+        this.noteDraftQuote = quote;
+        this.noteDraftPrefix = payload.prefix ?? '';
+        this.noteDraftSuffix = payload.suffix ?? '';
+        this.noteDraftColor = color;
+        this.noteDraftText = '';
+        this.showNoteOverlay = true;
+      } else {
+        const ann: DocAnnotation = {
+          id: `ann_${Date.now()}`,
+          docId: this.doc.id,
+          quote: quote,
+          prefix: payload.prefix ?? '',
+          suffix: payload.suffix ?? '',
+          note: '',
+          color: color,
+          createdAt: Date.now()
+        };
+        StorageService.getInstance().addAnnotation(ann);
+        this.refreshMetaLists();
+        this.pushAnnotationsToWeb();
+        showToastMsg(this.getUIContext(), '已添加高亮');
+      }
+    } catch {
+      // ignore invalid selection JSON
+    }
+  }
+
+  private handleAnnotationTap(annId: string): void {
+    const found: DocAnnotation | undefined = this.docAnnotations.find((a: DocAnnotation) => a.id === annId);
+    if (!found) {
+      return;
+    }
+    this.editingAnnId = found.id;
+    this.noteDraftQuote = found.quote;
+    this.noteDraftPrefix = found.prefix;
+    this.noteDraftSuffix = found.suffix;
+    this.noteDraftColor = found.color;
+    this.noteDraftText = found.note;
+    this.showNoteOverlay = true;
+  }
+
+  private async addCurrentPositionBookmark(): Promise<void> {
+    if (!this.doc) {
+      return;
+    }
+    let ratio: number = this.lastProgressRatio;
+    let headingId: string = this.activeTocId;
+    let excerpt: string = this.doc.title;
+    if (this.webReady) {
+      try {
+        const rawRes: string = await this.webController.runJavaScript('window.crCaptureBookmarkContext()');
+        if (rawRes) {
+          let parsed: Object | string = JSON.parse(rawRes) as Object | string;
+          if (typeof parsed === 'string') {
+            parsed = JSON.parse(parsed) as Object;
+          }
+          const ctx: BookmarkContextPayload = parsed as BookmarkContextPayload;
+          if (typeof ctx.scrollRatio === 'number') {
+            ratio = Math.max(0, Math.min(1, ctx.scrollRatio));
+          }
+          if (typeof ctx.headingId === 'string') {
+            headingId = ctx.headingId;
+          }
+          if (typeof ctx.excerpt === 'string' && ctx.excerpt.trim().length > 0) {
+            excerpt = ctx.excerpt.trim();
+          }
+        }
+      } catch {
+        // fallback to last known scroll progress
+      }
+    }
+    const labelText: string = this.newBookmarkLabel.trim().length > 0
+      ? this.newBookmarkLabel.trim()
+      : `${Math.round(ratio * 100)}% 位置书签`;
+    const bm: DocBookmark = {
+      id: `bm_${Date.now()}`,
+      docId: this.doc.id,
+      label: labelText,
+      excerpt: excerpt,
+      scrollRatio: ratio,
+      headingId: headingId,
+      createdAt: Date.now()
+    };
+    StorageService.getInstance().addBookmark(bm);
+    this.newBookmarkLabel = '';
+    this.refreshMetaLists();
+    showToastMsg(this.getUIContext(), '已添加书签');
+  }
+
+  private exportAnnotationsToNote(): void {
+    if (!this.doc || this.docAnnotations.length === 0) {
+      showToastMsg(this.getUIContext(), '当前文档暂无高亮批注');
+      return;
+    }
+    const lines: Array<string> = [
+      `---`,
+      `tags: [读书笔记, 批注]`,
+      `---`,
+      ``,
+      `# ${this.doc.title} · 划线批注汇总`,
+      ``,
+      `> 来源文档：[[${this.doc.title}]]`,
+      ``
+    ];
+    for (let i = 0; i < this.docAnnotations.length; i++) {
+      const a: DocAnnotation = this.docAnnotations[i];
+      lines.push(`> ${a.quote}`);
+      if (a.note.trim().length > 0) {
+        lines.push(``);
+        lines.push(`**批注**：${a.note.trim()}`);
+      }
+      lines.push(``);
+      lines.push(`---`);
+      lines.push(``);
+    }
+    const created: DocItem = StorageService.getInstance().createLocalDoc(`${this.doc.title}_读书笔记`, lines.join('\n'));
+    this.showTocSheet = false;
+    showToastMsg(this.getUIContext(), `已导出：${created.title}`);
+    const param: ReaderNavParam = { docId: created.id };
+    this.navPathStack.pushPathByName('ReaderPage', param);
+  }
+
+  private annotationColorHex(color: AnnotationColor): string {
+    if (color === 'green') return '#4ADE80';
+    if (color === 'blue') return '#60A5FA';
+    if (color === 'pink') return '#F472B6';
+    return '#FACC15';
+  }
+
   private renderCurrentDoc(): void {
     if (!this.webReady || !this.doc) {
       return;
     }
     const kwToApply: string = this.pendingSearchKeyword;
     this.pendingSearchKeyword = '';
+    const anchorToApply: string = this.pendingAnchor;
+    this.pendingAnchor = '';
     const markdown: string = StorageService.getInstance().readDocText(this.doc);
+    this.refreshMetaLists();
     const payload: RenderPayload = {
       markdown: markdown,
       docRelPath: this.doc.relativePath,
@@ -395,7 +668,9 @@ export struct ReaderPage {
       topPad: 14,
       bottomPad: Math.max(48, Math.round(this.bottomAvoidVp + 36)),
       initialScrollRatio: this.doc.scrollProgress,
-      initialSearchKeyword: kwToApply.length > 0 ? kwToApply : undefined
+      initialSearchKeyword: kwToApply.length > 0 ? kwToApply : undefined,
+      initialAnchor: anchorToApply.length > 0 ? anchorToApply : undefined,
+      annotations: this.docAnnotations
     };
     const bytes: Uint8Array = this.textEncoder.encodeInto(JSON.stringify(payload));
     const b64: string = this.base64Helper.encodeToStringSync(bytes);
@@ -460,6 +735,7 @@ export struct ReaderPage {
   private openTocSheet(): void {
     this.showStyleSheet = false;
     this.syncTocFromWeb();
+    this.refreshMetaLists();
     this.showTocSheet = true;
   }
 
@@ -793,23 +1069,52 @@ export struct ReaderPage {
   }
 
   @Builder
+  private tocSheetTabChip(label: string, tab: 'toc' | 'bookmarks' | 'annotations' | 'backlinks') {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(this.tocTab === tab ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.tocTab === tab ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+      .backgroundColor(this.tocTab === tab ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .borderRadius(12)
+      .layoutWeight(1)
+      .textAlign(TextAlign.Center)
+      .onClick(() => {
+        this.tocTab = tab;
+        this.refreshMetaLists();
+      })
+  }
+
+  @Builder
+  private noteColorDot(color: AnnotationColor) {
+    Row()
+      .width(26)
+      .height(26)
+      .borderRadius(13)
+      .backgroundColor(this.annotationColorHex(color))
+      .border({
+        width: this.noteDraftColor === color ? 2.5 : 0,
+        color: $r('sys.color.font_primary')
+      })
+      .onClick(() => {
+        this.noteDraftColor = color;
+      })
+  }
+
+  @Builder
   private tocSheetBuilder() {
     Column() {
       Column() {
-        Column({ space: 4 }) {
-          Row() {
-            Text('文档目录')
-              .fontSize(18)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('sys.color.font_primary'))
-              .layoutWeight(1)
-            Text(`${this.tocItems.length} 节`)
-              .fontSize(13)
-              .fontColor($r('sys.color.font_tertiary'))
+        Column({ space: 10 }) {
+          Row({ space: 6 }) {
+            this.tocSheetTabChip(`目录(${this.tocItems.length})`, 'toc')
+            this.tocSheetTabChip(`书签(${this.docBookmarks.length})`, 'bookmarks')
+            this.tocSheetTabChip(`批注(${this.docAnnotations.length})`, 'annotations')
+            this.tocSheetTabChip(`双链(${this.backlinkDocs.length})`, 'backlinks')
           }
           .width('100%')
 
-          if (this.docStats.wordCount > 0) {
+          if (this.tocTab === 'toc' && this.docStats.wordCount > 0) {
             Text(`约 ${this.docStats.wordCount} 字 · ${this.docStats.charCount} 字符 · 预计阅读 ${this.docStats.readMinutes} 分钟`)
               .fontSize(12)
               .fontColor($r('sys.color.font_secondary'))
@@ -817,9 +1122,253 @@ export struct ReaderPage {
           }
         }
         .width('100%')
-        .padding({ left: 20, right: 20, top: 16, bottom: 12 })
+        .padding({ left: 16, right: 16, top: 14, bottom: 10 })
 
-        if (this.tocItems.length === 0) {
+        if (this.tocTab === 'bookmarks') {
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '可选：书签备注名称', text: this.newBookmarkLabel })
+                .layoutWeight(1)
+                .height(36)
+                .backgroundColor($r('sys.color.comp_background_list_card'))
+                .borderRadius(10)
+                .onChange((val: string) => {
+                  this.newBookmarkLabel = val;
+                })
+              Button('加书签')
+                .height(36)
+                .fontSize(12)
+                .backgroundColor($r('sys.color.brand'))
+                .fontColor($r('sys.color.font_on_primary'))
+                .onClick(() => {
+                  this.addCurrentPositionBookmark();
+                })
+            }
+            .width('100%')
+
+            if (this.docBookmarks.length === 0) {
+              Column({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.bookmark'))
+                  .fontSize(32)
+                  .fontColor([$r('sys.color.icon_secondary')])
+                Text('暂无文内书签，读到重点处点击「加书签」')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
+              .width('100%')
+              .padding({ top: 36 })
+            } else {
+              List({ space: 6 }) {
+                ForEach(this.docBookmarks, (bm: DocBookmark) => {
+                  ListItem() {
+                    Row({ space: 10 }) {
+                      SymbolGlyph($r('sys.symbol.bookmark_fill'))
+                        .fontSize(18)
+                        .fontColor([$r('sys.color.brand')])
+                      Column({ space: 3 }) {
+                        Text(bm.label)
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor($r('sys.color.font_primary'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        Text(bm.excerpt)
+                          .fontSize(12)
+                          .fontColor($r('sys.color.font_secondary'))
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+
+                      Text(`${Math.round(bm.scrollRatio * 100)}%`)
+                        .fontSize(11)
+                        .fontColor($r('sys.color.font_tertiary'))
+
+                      Button({ type: ButtonType.Circle }) {
+                        SymbolGlyph($r('sys.symbol.trash'))
+                          .fontSize(15)
+                          .fontColor([$r('sys.color.icon_secondary')])
+                      }
+                      .width(28)
+                      .height(28)
+                      .backgroundColor(Color.Transparent)
+                      .onClick(() => {
+                        StorageService.getInstance().deleteBookmark(bm.id);
+                        this.refreshMetaLists();
+                      })
+                    }
+                    .width('100%')
+                    .padding(12)
+                    .backgroundColor($r('sys.color.comp_background_list_card'))
+                    .borderRadius(14)
+                    .onClick(() => {
+                      this.showTocSheet = false;
+                      this.webController.runJavaScript(`window.crScrollToRatio(${bm.scrollRatio})`).catch(() => {
+                        // ignore scroll error
+                      });
+                    })
+                  }
+                }, (bm: DocBookmark) => bm.id)
+              }
+              .layoutWeight(1)
+              .width('100%')
+            }
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 16 })
+        } else if (this.tocTab === 'annotations') {
+          Column({ space: 10 }) {
+            if (this.docAnnotations.length > 0) {
+              Button('一键汇总导出读书笔记 (.md)')
+                .width('100%')
+                .height(36)
+                .fontSize(13)
+                .backgroundColor($r('sys.color.brand'))
+                .fontColor($r('sys.color.font_on_primary'))
+                .onClick(() => {
+                  this.exportAnnotationsToNote();
+                })
+            }
+
+            if (this.docAnnotations.length === 0) {
+              Column({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.pencil_line'))
+                  .fontSize(32)
+                  .fontColor([$r('sys.color.icon_secondary')])
+                Text('在正文中长按选中文字即可划线高亮或写批注')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .textAlign(TextAlign.Center)
+              }
+              .width('100%')
+              .padding({ top: 36 })
+            } else {
+              List({ space: 6 }) {
+                ForEach(this.docAnnotations, (ann: DocAnnotation) => {
+                  ListItem() {
+                    Row({ space: 10 }) {
+                      Row()
+                        .width(4)
+                        .height(42)
+                        .borderRadius(2)
+                        .backgroundColor(this.annotationColorHex(ann.color))
+                      Column({ space: 4 }) {
+                        Text(ann.quote)
+                          .fontSize(13)
+                          .fontColor($r('sys.color.font_primary'))
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        if (ann.note.length > 0) {
+                          Text(`批注：${ann.note}`)
+                            .fontSize(12)
+                            .fontColor($r('sys.color.font_emphasize'))
+                            .maxLines(2)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        }
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+
+                      Button({ type: ButtonType.Circle }) {
+                        SymbolGlyph($r('sys.symbol.trash'))
+                          .fontSize(15)
+                          .fontColor([$r('sys.color.icon_secondary')])
+                      }
+                      .width(28)
+                      .height(28)
+                      .backgroundColor(Color.Transparent)
+                      .onClick(() => {
+                        StorageService.getInstance().deleteAnnotation(ann.id);
+                        this.refreshMetaLists();
+                        this.pushAnnotationsToWeb();
+                      })
+                    }
+                    .width('100%')
+                    .padding(12)
+                    .backgroundColor($r('sys.color.comp_background_list_card'))
+                    .borderRadius(14)
+                    .onClick(() => {
+                      this.showTocSheet = false;
+                      this.webController.runJavaScript(`window.crScrollToAnnotation(${JSON.stringify(ann.id)})`).catch(() => {
+                        // ignore scroll error
+                      });
+                    })
+                  }
+                }, (ann: DocAnnotation) => `${ann.id}_${ann.color}_${ann.note.length}`)
+              }
+              .layoutWeight(1)
+              .width('100%')
+            }
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 16 })
+        } else if (this.tocTab === 'backlinks') {
+          Column({ space: 8 }) {
+            Text('引用了本文档的 Markdown 文档（[[双链]]）')
+              .fontSize(12)
+              .fontColor($r('sys.color.font_secondary'))
+              .width('100%')
+
+            if (this.backlinkDocs.length === 0) {
+              Column({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.link'))
+                  .fontSize(32)
+                  .fontColor([$r('sys.color.icon_secondary')])
+                Text('暂无其他文档引用本文')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
+              .width('100%')
+              .padding({ top: 36 })
+            } else {
+              List({ space: 6 }) {
+                ForEach(this.backlinkDocs, (bd: DocItem) => {
+                  ListItem() {
+                    Row({ space: 10 }) {
+                      SymbolGlyph($r('sys.symbol.link'))
+                        .fontSize(18)
+                        .fontColor([$r('sys.color.brand')])
+                      Column({ space: 2 }) {
+                        Text(bd.title)
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor($r('sys.color.font_primary'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        Text(bd.relativePath)
+                          .fontSize(12)
+                          .fontColor($r('sys.color.font_tertiary'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+                      SymbolGlyph($r('sys.symbol.chevron_right'))
+                        .fontSize(15)
+                        .fontColor([$r('sys.color.icon_secondary')])
+                    }
+                    .width('100%')
+                    .padding(12)
+                    .backgroundColor($r('sys.color.comp_background_list_card'))
+                    .borderRadius(14)
+                    .onClick(() => {
+                      this.showTocSheet = false;
+                      this.handleOpenWikiLink(bd.title, '');
+                    })
+                  }
+                }, (bd: DocItem) => bd.id)
+              }
+              .layoutWeight(1)
+              .width('100%')
+            }
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 16 })
+        } else if (this.tocItems.length === 0) {
           Column({ space: 8 }) {
             SymbolGlyph($r('sys.symbol.list_bullet'))
               .fontSize(36)
@@ -1148,7 +1697,10 @@ export struct ReaderPage {
                   'openRelativeDoc',
                   'onSearchResult',
                   'onSvgPngReady',
-                  'onSvgPngError'
+                  'onSvgPngError',
+                  'openWikiLink',
+                  'onSelectionAnnotate',
+                  'onAnnotationTap'
                 ],
                 controller: this.webController
               })
@@ -1444,6 +1996,118 @@ export struct ReaderPage {
           .height('100%')
           .backgroundColor('#E6000000')
         }
+
+        if (this.showNoteOverlay) {
+          Column() {
+            Column({ space: 12 }) {
+              Row() {
+                Text(this.editingAnnId.length > 0 ? '编辑高亮与批注' : '添加划线批注')
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor($r('sys.color.font_primary'))
+                  .layoutWeight(1)
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.xmark'))
+                    .fontSize(16)
+                    .fontColor([$r('sys.color.icon_secondary')])
+                }
+                .width(30)
+                .height(30)
+                .backgroundColor(Color.Transparent)
+                .onClick(() => {
+                  this.showNoteOverlay = false;
+                })
+              }
+              .width('100%')
+
+              Text(this.noteDraftQuote)
+                .fontSize(12)
+                .fontColor($r('sys.color.font_secondary'))
+                .maxLines(3)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+                .padding(10)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .borderRadius(10)
+
+              Row({ space: 12 }) {
+                Text('颜色')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_secondary'))
+                this.noteColorDot('yellow')
+                this.noteColorDot('green')
+                this.noteColorDot('blue')
+                this.noteColorDot('pink')
+              }
+              .width('100%')
+
+              TextArea({ placeholder: '写下你的思考或批注（可留空仅高亮）...', text: this.noteDraftText })
+                .height(92)
+                .fontSize(14)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+                .borderRadius(12)
+                .onChange((val: string) => {
+                  this.noteDraftText = val;
+                })
+
+              Row({ space: 10 }) {
+                if (this.editingAnnId.length > 0) {
+                  Button('删除高亮')
+                    .height(38)
+                    .fontSize(13)
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .fontColor($r('sys.color.alert'))
+                    .onClick(() => {
+                      StorageService.getInstance().deleteAnnotation(this.editingAnnId);
+                      this.showNoteOverlay = false;
+                      this.refreshMetaLists();
+                      this.pushAnnotationsToWeb();
+                    })
+                }
+                Button('保存')
+                  .layoutWeight(1)
+                  .height(38)
+                  .fontSize(13)
+                  .backgroundColor($r('sys.color.brand'))
+                  .fontColor($r('sys.color.font_on_primary'))
+                  .onClick(() => {
+                    if (!this.doc) {
+                      return;
+                    }
+                    if (this.editingAnnId.length > 0) {
+                      StorageService.getInstance().updateAnnotationNote(this.editingAnnId, this.noteDraftText.trim(), this.noteDraftColor);
+                    } else {
+                      StorageService.getInstance().addAnnotation({
+                        id: `ann_${Date.now()}`,
+                        docId: this.doc.id,
+                        quote: this.noteDraftQuote,
+                        prefix: this.noteDraftPrefix,
+                        suffix: this.noteDraftSuffix,
+                        note: this.noteDraftText.trim(),
+                        color: this.noteDraftColor,
+                        createdAt: Date.now()
+                      });
+                    }
+                    this.showNoteOverlay = false;
+                    this.refreshMetaLists();
+                    this.pushAnnotationsToWeb();
+                    showToastMsg(this.getUIContext(), '批注已保存');
+                  })
+              }
+              .width('100%')
+            }
+            .width('88%')
+            .constraintSize({ maxWidth: 420 })
+            .padding(16)
+            .backgroundColor($r('sys.color.comp_background_list_card'))
+            .borderRadius(20)
+            .shadow({ radius: 24, color: '#44000000', offsetX: 0, offsetY: 8 })
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor('#66000000')
+        }
       }
       .width('100%')
       .height('100%')
@@ -1514,10 +2178,14 @@ export struct ReaderPage {
           this.searchKeyword = this.pendingSearchKeyword;
           this.showSearchBar = true;
         }
+        if (param.initialAnchor && param.initialAnchor.trim().length > 0) {
+          this.pendingAnchor = param.initialAnchor.trim();
+        }
         this.doc = StorageService.getInstance().getDocById(param.docId);
         if (this.doc) {
           this.lastProgressRatio = this.doc.scrollProgress;
           this.scrollProgressPct = Math.round(this.doc.scrollProgress * 100);
+          this.refreshMetaLists();
           if (param.openInEditMode && this.doc.sourceType !== 'github') {
             this.editText = StorageService.getInstance().readDocText(this.doc);
             this.isEditing = true;

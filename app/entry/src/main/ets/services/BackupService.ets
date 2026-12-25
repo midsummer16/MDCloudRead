@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
-import { DocItem, ReaderSettings, RepoConfig, WebDavConfig } from '../models/Models';
+import { DocAnnotation, DocBookmark, DocItem, ReaderSettings, RepoConfig, ShelfFolder, WebDavConfig } from '../models/Models';
 import { StorageService } from './StorageService';
 
 interface BackupManifest {
@@ -11,6 +11,9 @@ interface BackupManifest {
   docs: Array<DocItem>;
   repos: Array<RepoConfig>;
   webdavs: Array<WebDavConfig>;
+  bookmarks?: Array<DocBookmark>;
+  annotations?: Array<DocAnnotation>;
+  folders?: Array<ShelfFolder>;
   settings: ReaderSettings;
 }
 
@@ -120,18 +123,23 @@ export class BackupService {
           lastReadAt: d.lastReadAt,
           scrollProgress: d.scrollProgress,
           isFavorite: d.isFavorite,
-          fileFormat: d.fileFormat
+          fileFormat: d.fileFormat,
+          tags: d.tags,
+          folderId: d.folderId
         };
         return copy;
       });
 
       const manifest: BackupManifest = {
-        schemaVersion: 2,
-        appVersion: '1.5.0',
+        schemaVersion: 3,
+        appVersion: '1.6.0',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),
         webdavs: storage.getWebDavConfigs(),
+        bookmarks: storage.getBookmarks(),
+        annotations: storage.getAnnotations(),
+        folders: storage.getFolders(),
         settings: storage.getSettings()
       };
       storage.writeTextFile(`${stageDir}/manifest.json`, JSON.stringify(manifest));
@@ -232,7 +240,9 @@ export class BackupService {
               lastReadAt: d.lastReadAt,
               scrollProgress: d.scrollProgress,
               isFavorite: d.isFavorite,
-              fileFormat: d.fileFormat
+              fileFormat: d.fileFormat,
+              tags: d.tags,
+              folderId: d.folderId
             });
           }
         }
@@ -240,7 +250,15 @@ export class BackupService {
 
       const repos: Array<RepoConfig> = Array.isArray(manifest.repos) ? manifest.repos : [];
       const webdavs: Array<WebDavConfig> = Array.isArray(manifest.webdavs) ? manifest.webdavs : [];
-      storage.importBackupSnapshot(restoredDocs, repos, webdavs, manifest.settings);
+      storage.importBackupSnapshot(
+        restoredDocs,
+        repos,
+        webdavs,
+        manifest.settings,
+        Array.isArray(manifest.bookmarks) ? manifest.bookmarks : undefined,
+        Array.isArray(manifest.annotations) ? manifest.annotations : undefined,
+        Array.isArray(manifest.folders) ? manifest.folders : undefined
+      );
 
       return `已恢复 ${restoredDocs.length} 份文档、${repos.length} 个 Git 仓、${webdavs.length} 个 WebDAV（私有凭据需重填）`;
     } finally {

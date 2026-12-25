@@ -4,6 +4,8 @@ export type GitProviderType = 'github' | 'gitee' | 'gitlab' | 'gitea';
 
 export type DocFileFormat = 'md' | 'svg' | 'pdf' | 'code' | 'txt' | 'csv' | 'html';
 
+export type AnnotationColor = 'yellow' | 'green' | 'blue' | 'pink';
+
 export type RepoIndexMode = 'docs' | 'all';
 
 export type ThemeModeSetting = 'system' | 'light' | 'dark';
@@ -31,6 +33,8 @@ export interface DocItem {
   remoteHref?: string;
   remoteEtag?: string;
   localModified?: boolean;
+  tags?: Array<string>;
+  folderId?: string;
 }
 
 export interface RepoConfig {
@@ -96,6 +100,34 @@ export interface PdfBookmarkItem {
   level: number;
 }
 
+export interface DocBookmark {
+  id: string;
+  docId: string;
+  label: string;
+  excerpt: string;
+  scrollRatio: number;
+  pageIndex?: number;
+  headingId?: string;
+  createdAt: number;
+}
+
+export interface DocAnnotation {
+  id: string;
+  docId: string;
+  quote: string;
+  prefix: string;
+  suffix: string;
+  note: string;
+  color: AnnotationColor;
+  createdAt: number;
+}
+
+export interface ShelfFolder {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
 export interface RepoTreeNode {
   name: string;
   path: string;
@@ -108,6 +140,7 @@ export interface ReaderNavParam {
   docId: string;
   initialSearchKeyword?: string;
   openInEditMode?: boolean;
+  initialAnchor?: string;
 }
 
 export interface DocStats {

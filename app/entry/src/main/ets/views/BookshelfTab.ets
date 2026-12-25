@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, WebDavConfig } from '../models/Models';
+import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, ShelfFolder, WebDavConfig } from '../models/Models';
 import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { ImportService } from '../services/ImportService';
@@ -34,6 +34,12 @@ export struct BookshelfTab {
   @State filterKind: FilterKind = 'all';
   @State formatFilter: FormatFilterKind = 'all';
   @State showFormatFilterBar: boolean = false;
+  @State folders: Array<ShelfFolder> = [];
+  @State allTags: Array<string> = [];
+  @State selectedFolderId: string = '';
+  @State selectedTag: string = '';
+  @State showNewFolderBar: boolean = false;
+  @State newFolderName: string = '';
   @State searchScope: 'title' | 'fulltext' = 'title';
   @State searchKeyword: string = '';
   @State importing: boolean = false;
@@ -126,6 +132,14 @@ export struct BookshelfTab {
 
   reloadDocs(): void {
     const storage: StorageService = StorageService.getInstance();
+    this.folders = storage.getFolders();
+    this.allTags = storage.getAllTags();
+    if (this.selectedFolderId.length > 0 && !this.folders.some((f: ShelfFolder) => f.id === this.selectedFolderId)) {
+      this.selectedFolderId = '';
+    }
+    if (this.selectedTag.length > 0 && this.allTags.indexOf(this.selectedTag) < 0) {
+      this.selectedTag = '';
+    }
     const trimmedKw: string = this.searchKeyword.trim();
     if (trimmedKw.length > 0 && this.searchScope === 'fulltext') {
       this.fullTextHits = storage.searchFullText(trimmedKw);
@@ -162,6 +176,16 @@ export struct BookshelfTab {
         if (this.formatFilter === 'codetext') return f === 'code' || f === 'txt';
         if (this.formatFilter === 'tableweb') return f === 'csv' || f === 'html';
         return true;
+      });
+    }
+    if (this.selectedFolderId.length > 0) {
+      list = list.filter((d: DocItem) => (d.folderId ?? '') === this.selectedFolderId);
+    }
+    if (this.selectedTag.length > 0) {
+      const targetLower: string = this.selectedTag.toLowerCase();
+      list = list.filter((d: DocItem) => {
+        const tags: Array<string> | undefined = d.tags;
+        return tags !== undefined && tags.some((t: string) => t.toLowerCase() === targetLower);
       });
     }
     const kw: string = trimmedKw.toLowerCase();
@@ -516,6 +540,89 @@ export struct BookshelfTab {
     .backgroundColor($r('sys.color.background_secondary'))
   }
 
+  private async openAssignFolderMenu(doc: DocItem): Promise<void> {
+    if (this.folders.length === 0) {
+      this.showNewFolderBar = true;
+      showToastMsg(this.getUIContext(), '请先创建一个自定义分组');
+      return;
+    }
+    const uiCtx: UIContext = this.getUIContext();
+    try {
+      let chosen: number = -1;
+      const title: string = `移动「${doc.title.slice(0, 12)}」至分组`;
+      if (this.folders.length === 1) {
+        const res = await uiCtx.getPromptAction().showActionMenu({
+          title: title,
+          buttons: [
+            { text: '移出当前分组', color: '#5C6270' },
+            { text: this.folders[0].name, color: '#0A59F7' }
+          ]
+        });
+        chosen = res.index;
+      } else if (this.folders.length === 2) {
+        const res = await uiCtx.getPromptAction().showActionMenu({
+          title: title,
+          buttons: [
+            { text: '移出当前分组', color: '#5C6270' },
+            { text: this.folders[0].name, color: '#0A59F7' },
+            { text: this.folders[1].name, color: '#0A59F7' }
+          ]
+        });
+        chosen = res.index;
+      } else if (this.folders.length === 3) {
+        const res = await uiCtx.getPromptAction().showActionMenu({
+          title: title,
+          buttons: [
+            { text: '移出当前分组', color: '#5C6270' },
+            { text: this.folders[0].name, color: '#0A59F7' },
+            { text: this.folders[1].name, color: '#0A59F7' },
+            { text: this.folders[2].name, color: '#0A59F7' }
+          ]
+        });
+        chosen = res.index;
+      } else {
+        const res = await uiCtx.getPromptAction().showActionMenu({
+          title: title,
+          buttons: [
+            { text: '移出当前分组', color: '#5C6270' },
+            { text: this.folders[0].name, color: '#0A59F7' },
+            { text: this.folders[1].name, color: '#0A59F7' },
+            { text: this.folders[2].name, color: '#0A59F7' },
+            { text: this.folders[3].name, color: '#0A59F7' }
+          ]
+        });
+        chosen = res.index;
+      }
+      if (chosen === 0) {
+        StorageService.getInstance().assignDocFolder(doc.id, '');
+        showToastMsg(uiCtx, '已移出分组');
+      } else if (chosen > 0 && chosen - 1 < this.folders.length) {
+        const target: ShelfFolder = this.folders[chosen - 1];
+        StorageService.getInstance().assignDocFolder(doc.id, target.id);
+        showToastMsg(uiCtx, `已移至「${target.name}」`);
+      }
+    } catch {
+      // cancelled
+    }
+  }
+
+  @Builder
+  private swipeFolderAction(doc: DocItem) {
+    Button() {
+      SymbolGlyph($r('sys.symbol.folder_fill'))
+        .fontSize(20)
+        .fontColor([$r('sys.color.icon_on_primary')])
+    }
+    .width(64)
+    .height('100%')
+    .backgroundColor($r('sys.color.brand'))
+    .borderRadius(18)
+    .margin({ right: 8 })
+    .onClick(() => {
+      this.openAssignFolderMenu(doc);
+    })
+  }
+
   @Builder
   private swipeDeleteAction(doc: DocItem) {
     if (doc.sourceType === 'local' || doc.sourceType === 'builtin') {
@@ -605,6 +712,80 @@ export struct BookshelfTab {
             }
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
+            .width('100%')
+          }
+
+          Scroll() {
+            Row({ space: 6 }) {
+              Text('+ 分组')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.brand'))
+                .backgroundColor($r('sys.color.comp_background_list_card'))
+                .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                .borderRadius(11)
+                .onClick(() => {
+                  this.showNewFolderBar = !this.showNewFolderBar;
+                })
+
+              ForEach(this.folders, (f: ShelfFolder) => {
+                Text(`📁 ${f.name}`)
+                  .fontSize(11)
+                  .fontWeight(this.selectedFolderId === f.id ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.selectedFolderId === f.id ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
+                  .backgroundColor(this.selectedFolderId === f.id ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                  .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                  .borderRadius(11)
+                  .onClick(() => {
+                    this.selectedTag = '';
+                    this.selectedFolderId = this.selectedFolderId === f.id ? '' : f.id;
+                    this.reloadDocs();
+                  })
+              }, (f: ShelfFolder) => f.id)
+
+              ForEach(this.allTags, (tag: string) => {
+                Text(`#${tag}`)
+                  .fontSize(11)
+                  .fontWeight(this.selectedTag === tag ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.selectedTag === tag ? $r('sys.color.font_on_primary') : $r('sys.color.font_emphasize'))
+                  .backgroundColor(this.selectedTag === tag ? $r('sys.color.brand') : $r('sys.color.comp_background_tertiary'))
+                  .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                  .borderRadius(11)
+                  .onClick(() => {
+                    this.selectedFolderId = '';
+                    this.selectedTag = this.selectedTag === tag ? '' : tag;
+                    this.reloadDocs();
+                  })
+              }, (tag: string) => tag)
+            }
+          }
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .width('100%')
+
+          if (this.showNewFolderBar) {
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '输入新分组名称...', text: this.newFolderName })
+                .layoutWeight(1)
+                .height(34)
+                .backgroundColor($r('sys.color.comp_background_list_card'))
+                .borderRadius(10)
+                .onChange((val: string) => {
+                  this.newFolderName = val;
+                })
+              Button('创建')
+                .height(34)
+                .fontSize(12)
+                .backgroundColor($r('sys.color.brand'))
+                .fontColor($r('sys.color.font_on_primary'))
+                .onClick(() => {
+                  if (this.newFolderName.trim().length > 0) {
+                    StorageService.getInstance().createFolder(this.newFolderName);
+                    this.newFolderName = '';
+                    this.showNewFolderBar = false;
+                  }
+                })
+            }
             .width('100%')
           }
 
@@ -764,6 +945,12 @@ export struct BookshelfTab {
                     .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                     .borderRadius(6)
 
+                  if (doc.tags && doc.tags.length > 0) {
+                    Text(`#${doc.tags[0]}`)
+                      .fontSize(10)
+                      .fontColor($r('sys.color.font_emphasize'))
+                  }
+
                   Text(formatBytes(doc.fileSize))
                     .fontSize(12)
                     .fontColor($r('sys.color.font_tertiary'))
@@ -803,7 +990,10 @@ export struct BookshelfTab {
               this.openReader(doc);
             })
           }
-          .swipeAction({ end: { builder: () => { this.swipeDeleteAction(doc); } } })
+          .swipeAction({
+            start: { builder: () => { this.swipeFolderAction(doc); } },
+            end: { builder: () => { this.swipeDeleteAction(doc); } }
+          })
         }, (doc: DocItem) => `${doc.id}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
       }
 

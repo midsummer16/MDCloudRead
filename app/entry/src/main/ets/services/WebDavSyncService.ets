@@ -3,7 +3,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { DocFileFormat, DocItem, RepoIndexMode, SyncResult, WebDavConfig } from '../models/Models';
-import { detectFileFormat, extractDocTitle, getMimeByFormat, isIndexableForRepoMode } from './FileFormatUtil';
+import { detectFileFormat, extractDocTitle, extractMarkdownTags, getMimeByFormat, isIndexableForRepoMode } from './FileFormatUtil';
 import { GitHubSyncService } from './GitHubSyncService';
 import { isAllowedAssetFileName } from './ImportService';
 import { StorageService } from './StorageService';
@@ -440,7 +440,8 @@ export class WebDavSyncService {
             lastReadAt: prevDoc ? prevDoc.lastReadAt : 0,
             scrollProgress: prevDoc ? prevDoc.scrollProgress : 0,
             isFavorite: prevDoc ? prevDoc.isFavorite : false,
-            fileFormat: fmt
+            fileFormat: fmt,
+            tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : (prevDoc ? prevDoc.tags : [])
           });
         }
       }

@@ -278,3 +278,72 @@ export function getMimeByFormat(fmt: DocFileFormat, fileName: string): string {
   if (ext === '.xml') return 'text/xml';
   return 'text/plain';
 }
+
+export function extractMarkdownTags(content: string): Array<string> {
+  const result: Array<string> = [];
+  const seen: Set<string> = new Set<string>();
+  const addTag = (raw: string): void => {
+    const cleaned: string = raw.trim().replace(/^#/, '').replace(/^["']|["']$/g, '').trim();
+    if (cleaned.length === 0 || cleaned.length > 24) {
+      return;
+    }
+    if (/^[0-9a-fA-F]{3,8}$/.test(cleaned) || /^\d+$/.test(cleaned)) {
+      return;
+    }
+    const lower: string = cleaned.toLowerCase();
+    if (!seen.has(lower) && result.length < 12) {
+      seen.add(lower);
+      result.push(cleaned);
+    }
+  };
+
+  let body: string = content;
+  const fmMatch: RegExpMatchArray | null = content.match(/^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (fmMatch) {
+    const fmLines: Array<string> = fmMatch[1].split(/\r?\n/);
+    let inTagsList: boolean = false;
+    for (let i = 0; i < fmLines.length; i++) {
+      const line: string = fmLines[i];
+      const kv: RegExpMatchArray | null = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+      if (kv) {
+        const key: string = kv[1].toLowerCase();
+        const val: string = kv[2].trim();
+        if (key === 'tags' || key === 'tag') {
+          inTagsList = val.length === 0;
+          if (val.startsWith('[') && val.endsWith(']')) {
+            const parts: Array<string> = val.slice(1, -1).split(',');
+            for (let p = 0; p < parts.length; p++) {
+              addTag(parts[p]);
+            }
+          } else if (val.length > 0) {
+            const parts: Array<string> = val.split(/[,\s]+/);
+            for (let p = 0; p < parts.length; p++) {
+              addTag(parts[p]);
+            }
+          }
+        } else {
+          inTagsList = false;
+        }
+      } else if (inTagsList) {
+        const itemMatch: RegExpMatchArray | null = line.match(/^\s*-\s+(.+)$/);
+        if (itemMatch) {
+          addTag(itemMatch[1]);
+        }
+      }
+    }
+    body = content.slice(fmMatch[0].length);
+  }
+
+  // Strip code blocks, inline code, and URLs before scanning inline #tags
+  const cleanedBody: string = body
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ');
+  const tagRe: RegExp = /(?:^|[\s(（])#([A-Za-z0-9_\-\u4e00-\u9fa5]{1,24})(?=$|[\s,.;:!?，。；：！？)）])/gm;
+  let m: RegExpExecArray | null = tagRe.exec(cleanedBody);
+  while (m !== null && result.length < 12) {
+    addTag(m[1]);
+    m = tagRe.exec(cleanedBody);
+  }
+  return result;
+}

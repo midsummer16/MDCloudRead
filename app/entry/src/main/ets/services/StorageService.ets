@@ -2,8 +2,19 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DocItem, FullTextSearchHit, ReaderSettings, RepoConfig, StorageStats, WebDavConfig } from '../models/Models';
-import { detectFileFormat, extractDocTitle, resolveDocFormat } from './FileFormatUtil';
+import {
+  AnnotationColor,
+  DocAnnotation,
+  DocBookmark,
+  DocItem,
+  FullTextSearchHit,
+  ReaderSettings,
+  RepoConfig,
+  ShelfFolder,
+  StorageStats,
+  WebDavConfig
+} from '../models/Models';
+import { detectFileFormat, extractDocTitle, extractMarkdownTags, resolveDocFormat } from './FileFormatUtil';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadStorage';
@@ -11,10 +22,13 @@ const PREF_NAME: string = 'cloudread_prefs';
 const KEY_DOCS: string = 'docs_index';
 const KEY_REPOS: string = 'repos_index';
 const KEY_WEBDAV: string = 'webdav_index';
+const KEY_BOOKMARKS: string = 'doc_bookmarks';
+const KEY_ANNOTATIONS: string = 'doc_annotations';
+const KEY_FOLDERS: string = 'shelf_folders';
 const KEY_SETTINGS: string = 'reader_settings';
 const KEY_INIT: string = 'builtin_seeded_v1';
 const KEY_SCHEMA_VERSION: string = 'schema_version';
-const SCHEMA_VERSION: number = 2;
+const SCHEMA_VERSION: number = 3;
 const BACKUP_FILE_NAME: string = 'cloudread_index_backup.json';
 
 interface IndexBackupPayload {
@@ -22,6 +36,9 @@ interface IndexBackupPayload {
   docs?: Array<Partial<DocItem>>;
   repos?: Array<Partial<RepoConfig>>;
   webdavs?: Array<Partial<WebDavConfig>>;
+  bookmarks?: Array<DocBookmark>;
+  annotations?: Array<DocAnnotation>;
+  folders?: Array<ShelfFolder>;
   settings?: Partial<ReaderSettings>;
 }
 
@@ -251,7 +268,9 @@ export class StorageService {
       webdavId: raw.webdavId,
       remoteHref: raw.remoteHref,
       remoteEtag: raw.remoteEtag,
-      localModified: raw.localModified ?? false
+      localModified: raw.localModified ?? false,
+      tags: Array.isArray(raw.tags) ? raw.tags : [],
+      folderId: raw.folderId ?? ''
     };
   }
 
@@ -345,6 +364,15 @@ export class StorageService {
         const davs: Array<WebDavConfig> = payload.webdavs.map((w: Partial<WebDavConfig>) => this.normalizeWebDav(w));
         this.prefs.putSync(KEY_WEBDAV, JSON.stringify(davs));
       }
+      if (Array.isArray(payload.bookmarks) && payload.bookmarks.length > 0) {
+        this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(payload.bookmarks));
+      }
+      if (Array.isArray(payload.annotations) && payload.annotations.length > 0) {
+        this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(payload.annotations));
+      }
+      if (Array.isArray(payload.folders) && payload.folders.length > 0) {
+        this.prefs.putSync(KEY_FOLDERS, JSON.stringify(payload.folders));
+      }
       if (payload.settings) {
         this.prefs.putSync(KEY_SETTINGS, JSON.stringify(this.normalizeSettings(payload.settings)));
       }
@@ -366,6 +394,9 @@ export class StorageService {
         docs: this.getAllDocs(),
         repos: this.getRepos(),
         webdavs: this.getWebDavConfigs(),
+        bookmarks: this.getBookmarks(),
+        annotations: this.getAnnotations(),
+        folders: this.getFolders(),
         settings: this.getSettings()
       };
       this.writeTextFile(this.getBackupFilePath(), JSON.stringify(snapshot));
@@ -407,7 +438,8 @@ export class StorageService {
       lastReadAt: now,
       scrollProgress: 0,
       isFavorite: true,
-      fileFormat: 'md'
+      fileFormat: 'md',
+      tags: ['示例', '指南']
     };
     const docs: Array<DocItem> = this.getAllDocs();
     docs.unshift(welcomeDoc);
@@ -448,7 +480,11 @@ export class StorageService {
     const stat: fileIo.Stat = fileIo.statSync(target.filePath);
     target.fileSize = stat.size;
     target.updatedAt = Date.now();
-    target.title = extractDocTitle(resolveDocFormat(target), target.fileName, content);
+    const fmt = resolveDocFormat(target);
+    target.title = extractDocTitle(fmt, target.fileName, content);
+    if (fmt === 'md') {
+      target.tags = extractMarkdownTags(content);
+    }
     if (target.sourceType === 'webdav') {
       target.localModified = true;
     }
@@ -647,7 +683,9 @@ export class StorageService {
       lastReadAt: ts,
       scrollProgress: 0,
       isFavorite: false,
-      fileFormat: 'md'
+      fileFormat: 'md',
+      tags: extractMarkdownTags(body),
+      folderId: ''
     };
     this.addLocalDocs([doc]);
     return doc;
@@ -867,7 +905,10 @@ export class StorageService {
     restoredLocalDocs: Array<DocItem>,
     restoredRepos: Array<RepoConfig>,
     restoredWebDavs: Array<WebDavConfig>,
-    restoredSettings?: Partial<ReaderSettings>
+    restoredSettings?: Partial<ReaderSettings>,
+    restoredBookmarks?: Array<DocBookmark>,
+    restoredAnnotations?: Array<DocAnnotation>,
+    restoredFolders?: Array<ShelfFolder>
   ): number {
     const currentDocs: Array<DocItem> = this.getAllDocs();
     const docIdSet: Set<string> = new Set<string>();
@@ -906,6 +947,43 @@ export class StorageService {
     }
     this.saveWebDavInternal(curDavs);
 
+    if (restoredBookmarks && restoredBookmarks.length > 0 && this.prefs) {
+      const curBms: Array<DocBookmark> = this.getBookmarks();
+      const bmIds: Set<string> = new Set<string>(curBms.map((b: DocBookmark) => b.id));
+      for (let i = 0; i < restoredBookmarks.length; i++) {
+        if (!bmIds.has(restoredBookmarks[i].id)) {
+          curBms.push(restoredBookmarks[i]);
+          bmIds.add(restoredBookmarks[i].id);
+        }
+      }
+      this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(curBms));
+      this.prefs.flushSync();
+    }
+    if (restoredAnnotations && restoredAnnotations.length > 0 && this.prefs) {
+      const curAnns: Array<DocAnnotation> = this.getAnnotations();
+      const annIds: Set<string> = new Set<string>(curAnns.map((a: DocAnnotation) => a.id));
+      for (let i = 0; i < restoredAnnotations.length; i++) {
+        if (!annIds.has(restoredAnnotations[i].id)) {
+          curAnns.push(restoredAnnotations[i]);
+          annIds.add(restoredAnnotations[i].id);
+        }
+      }
+      this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(curAnns));
+      this.prefs.flushSync();
+    }
+    if (restoredFolders && restoredFolders.length > 0 && this.prefs) {
+      const curFolders: Array<ShelfFolder> = this.getFolders();
+      const fIds: Set<string> = new Set<string>(curFolders.map((f: ShelfFolder) => f.id));
+      for (let i = 0; i < restoredFolders.length; i++) {
+        if (!fIds.has(restoredFolders[i].id)) {
+          curFolders.push(restoredFolders[i]);
+          fIds.add(restoredFolders[i].id);
+        }
+      }
+      this.prefs.putSync(KEY_FOLDERS, JSON.stringify(curFolders));
+      this.prefs.flushSync();
+    }
+
     if (restoredSettings && this.prefs) {
       this.prefs.putSync(KEY_SETTINGS, JSON.stringify(this.normalizeSettings(restoredSettings)));
       this.prefs.flushSync();
@@ -913,6 +991,245 @@ export class StorageService {
     }
     this.bumpDataRevision();
     return restoredLocalDocs.length;
+  }
+
+  getBookmarks(docId?: string): Array<DocBookmark> {
+    if (!this.prefs) {
+      return [];
+    }
+    const raw: string = this.prefs.getSync(KEY_BOOKMARKS, '[]') as string;
+    try {
+      const parsed: Array<DocBookmark> = JSON.parse(raw) as Array<DocBookmark>;
+      const list: Array<DocBookmark> = Array.isArray(parsed) ? parsed : [];
+      if (docId !== undefined && docId.length > 0) {
+        return list.filter((b: DocBookmark) => b.docId === docId).sort((a: DocBookmark, b: DocBookmark) => b.createdAt - a.createdAt);
+      }
+      return list.sort((a: DocBookmark, b: DocBookmark) => b.createdAt - a.createdAt);
+    } catch {
+      return [];
+    }
+  }
+
+  addBookmark(bm: DocBookmark): void {
+    if (!this.prefs) {
+      return;
+    }
+    const list: Array<DocBookmark> = this.getBookmarks();
+    list.unshift(bm);
+    this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(list));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+    this.bumpDataRevision();
+  }
+
+  deleteBookmark(id: string): void {
+    if (!this.prefs) {
+      return;
+    }
+    const list: Array<DocBookmark> = this.getBookmarks().filter((b: DocBookmark) => b.id !== id);
+    this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(list));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+    this.bumpDataRevision();
+  }
+
+  getAnnotations(docId?: string): Array<DocAnnotation> {
+    if (!this.prefs) {
+      return [];
+    }
+    const raw: string = this.prefs.getSync(KEY_ANNOTATIONS, '[]') as string;
+    try {
+      const parsed: Array<DocAnnotation> = JSON.parse(raw) as Array<DocAnnotation>;
+      const list: Array<DocAnnotation> = Array.isArray(parsed) ? parsed : [];
+      if (docId !== undefined && docId.length > 0) {
+        return list.filter((a: DocAnnotation) => a.docId === docId).sort((a: DocAnnotation, b: DocAnnotation) => b.createdAt - a.createdAt);
+      }
+      return list.sort((a: DocAnnotation, b: DocAnnotation) => b.createdAt - a.createdAt);
+    } catch {
+      return [];
+    }
+  }
+
+  addAnnotation(ann: DocAnnotation): void {
+    if (!this.prefs) {
+      return;
+    }
+    const list: Array<DocAnnotation> = this.getAnnotations();
+    list.unshift(ann);
+    this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(list));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+    this.bumpDataRevision();
+  }
+
+  updateAnnotationNote(id: string, note: string, color?: AnnotationColor): void {
+    if (!this.prefs) {
+      return;
+    }
+    const list: Array<DocAnnotation> = this.getAnnotations();
+    const idx: number = list.findIndex((a: DocAnnotation) => a.id === id);
+    if (idx < 0) {
+      return;
+    }
+    list[idx].note = note;
+    if (color !== undefined) {
+      list[idx].color = color;
+    }
+    this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(list));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+    this.bumpDataRevision();
+  }
+
+  deleteAnnotation(id: string): void {
+    if (!this.prefs) {
+      return;
+    }
+    const list: Array<DocAnnotation> = this.getAnnotations().filter((a: DocAnnotation) => a.id !== id);
+    this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(list));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+    this.bumpDataRevision();
+  }
+
+  getFolders(): Array<ShelfFolder> {
+    if (!this.prefs) {
+      return [];
+    }
+    const raw: string = this.prefs.getSync(KEY_FOLDERS, '[]') as string;
+    try {
+      const parsed: Array<ShelfFolder> = JSON.parse(raw) as Array<ShelfFolder>;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  createFolder(rawName: string): ShelfFolder {
+    const clean: string = rawName.trim().slice(0, 24);
+    const folder: ShelfFolder = {
+      id: `fld_${Date.now()}`,
+      name: clean.length > 0 ? clean : '新分组',
+      createdAt: Date.now()
+    };
+    if (!this.prefs) {
+      return folder;
+    }
+    const list: Array<ShelfFolder> = this.getFolders();
+    list.push(folder);
+    this.prefs.putSync(KEY_FOLDERS, JSON.stringify(list));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+    this.bumpDataRevision();
+    return folder;
+  }
+
+  deleteFolder(folderId: string): void {
+    if (!this.prefs) {
+      return;
+    }
+    const list: Array<ShelfFolder> = this.getFolders().filter((f: ShelfFolder) => f.id !== folderId);
+    this.prefs.putSync(KEY_FOLDERS, JSON.stringify(list));
+    const docs: Array<DocItem> = this.getAllDocs();
+    for (let i = 0; i < docs.length; i++) {
+      if (docs[i].folderId === folderId) {
+        docs[i].folderId = '';
+      }
+    }
+    this.prefs.putSync(KEY_DOCS, JSON.stringify(docs));
+    this.prefs.flushSync();
+    this.writeBackupSnapshot();
+    this.bumpDataRevision();
+  }
+
+  assignDocFolder(docId: string, folderId: string): void {
+    const docs: Array<DocItem> = this.getAllDocs();
+    const idx: number = docs.findIndex((d: DocItem) => d.id === docId);
+    if (idx < 0) {
+      return;
+    }
+    docs[idx].folderId = folderId;
+    this.saveDocsInternal(docs);
+    this.bumpDataRevision();
+  }
+
+  getAllTags(): Array<string> {
+    const docs: Array<DocItem> = this.getAllDocs();
+    const tagSet: Set<string> = new Set<string>();
+    const out: Array<string> = [];
+    for (let i = 0; i < docs.length; i++) {
+      const tags: Array<string> | undefined = docs[i].tags;
+      if (tags && tags.length > 0) {
+        for (let j = 0; j < tags.length; j++) {
+          const t: string = tags[j];
+          const key: string = t.toLowerCase();
+          if (!tagSet.has(key)) {
+            tagSet.add(key);
+            out.push(t);
+          }
+        }
+      }
+    }
+    return out.sort((a: string, b: string) => a.localeCompare(b));
+  }
+
+  findDocByWikiTarget(rawTarget: string): DocItem | undefined {
+    const target: string = rawTarget.trim();
+    if (target.length === 0) {
+      return undefined;
+    }
+    const lower: string = target.toLowerCase();
+    const lowerNoExt: string = lower.replace(/\.(md|markdown)$/i, '');
+    const docs: Array<DocItem> = this.getAllDocs();
+    // 1. Exact title
+    for (let i = 0; i < docs.length; i++) {
+      if (docs[i].title === target) return docs[i];
+    }
+    // 2. Case-insensitive title or filename without ext
+    for (let i = 0; i < docs.length; i++) {
+      const d: DocItem = docs[i];
+      const nameNoExt: string = d.fileName.toLowerCase().replace(/\.(md|markdown)$/i, '');
+      if (d.title.toLowerCase() === lower || nameNoExt === lowerNoExt || d.fileName.toLowerCase() === lower) {
+        return d;
+      }
+    }
+    // 3. Relative path suffix match
+    for (let i = 0; i < docs.length; i++) {
+      const relLower: string = docs[i].relativePath.toLowerCase().replace(/\.(md|markdown)$/i, '');
+      if (relLower === lowerNoExt || relLower.endsWith(`/${lowerNoExt}`)) {
+        return docs[i];
+      }
+    }
+    return undefined;
+  }
+
+  findBacklinks(targetDoc: DocItem): Array<DocItem> {
+    const titleLower: string = targetDoc.title.toLowerCase();
+    const nameNoExtLower: string = targetDoc.fileName.toLowerCase().replace(/\.(md|markdown)$/i, '');
+    const docs: Array<DocItem> = this.getAllDocs();
+    const hits: Array<DocItem> = [];
+    for (let i = 0; i < docs.length; i++) {
+      const d: DocItem = docs[i];
+      if (d.id === targetDoc.id || resolveDocFormat(d) !== 'md' || d.fileSize > 512 * 1024) {
+        continue;
+      }
+      try {
+        const text: string = fileIo.readTextSync(d.filePath);
+        const re: RegExp = /\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g;
+        let m: RegExpExecArray | null = re.exec(text);
+        while (m !== null) {
+          const refLower: string = m[1].trim().toLowerCase().replace(/\.(md|markdown)$/i, '');
+          if (refLower === titleLower || refLower === nameNoExtLower) {
+            hits.push(d);
+            break;
+          }
+          m = re.exec(text);
+        }
+      } catch {
+        // ignore unreadable doc
+      }
+    }
+    return hits;
   }
 
   getSettings(): ReaderSettings {

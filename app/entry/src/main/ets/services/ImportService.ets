@@ -7,6 +7,7 @@ import {
   ALL_SUPPORTED_SUFFIX_FILTER,
   detectFileFormat,
   extractDocTitle,
+  extractMarkdownTags,
   inferExtensionFromMime,
   isIndexableForRepoMode
 } from './FileFormatUtil';
@@ -111,7 +112,8 @@ export function scanAndPrunePackageDir(
           lastReadAt: 0,
           scrollProgress: 0,
           isFavorite: false,
-          fileFormat: fmt
+          fileFormat: fmt,
+          tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : []
         });
       } else if (!isAllowedAssetFileName(name)) {
         fileIo.unlinkSync(fullPath);
@@ -291,7 +293,8 @@ export class ImportService {
         lastReadAt: ts,
         scrollProgress: 0,
         isFavorite: false,
-        fileFormat: fmt
+        fileFormat: fmt,
+        tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : []
       };
       storage.addLocalDocs([doc]);
       return doc;
