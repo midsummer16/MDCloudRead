@@ -113,6 +113,61 @@ export class GitHubSyncService {
     }
   }
 
+  static formatSyncError(err: Object): string {
+    let code: number = 0;
+    let rawMsg: string = '';
+    if (typeof err === 'string') {
+      const trimmed: string = err.trim();
+      if (trimmed.startsWith('{')) {
+        try {
+          const parsed: Record<string, Object> = JSON.parse(trimmed) as Record<string, Object>;
+          const parsedCode: Object | undefined = parsed['code'];
+          const parsedMsg: Object | undefined = parsed['message'];
+          if (typeof parsedCode === 'number') {
+            code = parsedCode;
+          }
+          if (typeof parsedMsg === 'string') {
+            rawMsg = parsedMsg;
+          }
+        } catch {
+          rawMsg = trimmed;
+        }
+      } else {
+        rawMsg = trimmed;
+      }
+    } else if (err instanceof Error) {
+      rawMsg = err.message;
+    } else {
+      const rec: Record<string, Object> = err as Record<string, Object>;
+      const rawCode: Object | undefined = rec['code'];
+      const recMsg: Object | undefined = rec['message'];
+      if (typeof rawCode === 'number') {
+        code = rawCode;
+      }
+      if (typeof recMsg === 'string') {
+        rawMsg = recMsg;
+      }
+    }
+    const lower: string = rawMsg.toLowerCase();
+    if (code === 2300028 || lower.indexOf('timeout') >= 0 || lower.indexOf('timed out') >= 0) {
+      return '网络连接超时，请检查网络或配置加速镜像前缀';
+    }
+    if (code === 2300006 || lower.indexOf('resolve host') >= 0 || lower.indexOf('dns') >= 0) {
+      return '域名解析失败，请检查网络连接';
+    }
+    if (code === 2300007 || lower.indexOf("couldn't connect") >= 0 || lower.indexOf('connect failed') >= 0) {
+      return '无法连接服务器，请检查网络或配置加速镜像前缀';
+    }
+    if (code === 2300060 || code === 2300058 || lower.indexOf('ssl') >= 0 || lower.indexOf('certificate') >= 0) {
+      return 'HTTPS 证书校验失败，请检查系统时间或网络';
+    }
+    const clean: string = rawMsg.replace(/\s+/g, ' ').trim();
+    if (clean.length === 0 || clean === '[object Object]') {
+      return code > 0 ? `网络请求异常 (${code})` : '同步发生未知网络异常';
+    }
+    return clean.length > 120 ? `${clean.slice(0, 117)}...` : clean;
+  }
+
   private static extractHost(url: string): string {
     const m: RegExpMatchArray | null = url.match(/^https?:\/\/([^/:?#]+)/i);
     return m ? m[1].toLowerCase() : '';
@@ -730,7 +785,7 @@ export class GitHubSyncService {
         message: `同步成功，共 ${newDocs.length} 篇文档`
       };
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : JSON.stringify(err);
+      const msg: string = GitHubSyncService.formatSyncError(err as Object);
       repo.lastError = msg;
       storage.saveRepo(repo);
       hilog.error(DOMAIN, TAG, 'syncRepo error: %{public}s', msg);

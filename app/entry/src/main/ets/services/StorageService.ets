@@ -1204,6 +1204,10 @@ export class StorageService {
       if (tags && tags.length > 0) {
         for (let j = 0; j < tags.length; j++) {
           const t: string = tags[j];
+          // Filter anchor slugs like #1-our-philosophy already cached from older repo syncs
+          if (/^\d+-[a-z0-9-]+$/i.test(t)) {
+            continue;
+          }
           const key: string = t.toLowerCase();
           if (!tagSet.has(key)) {
             tagSet.add(key);

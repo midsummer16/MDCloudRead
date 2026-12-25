@@ -386,7 +386,7 @@ export struct SettingsTab {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('版本 1.8.2 · 自动默认分支、Gitee 目录树同步与全功能阅读体验')
+          Text('版本 1.8.3 · 目录弹窗优化、标签过滤与同步异常提示升级')
             .fontSize(12)
             .fontColor($r('sys.color.font_tertiary'))
         }

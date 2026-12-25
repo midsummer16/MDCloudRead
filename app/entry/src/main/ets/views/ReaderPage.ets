@@ -2354,7 +2354,7 @@ export struct ReaderPage {
         height: this.isLandscape ? SheetSize.LARGE : SheetSize.MEDIUM,
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         dragBar: true,
-        showClose: true,
+        showClose: false,
         backgroundColor: $r('sys.color.background_secondary'),
         onDisappear: () => {
           this.showTocSheet = false;

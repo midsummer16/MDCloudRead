@@ -214,7 +214,7 @@ export class WebDavSyncService {
       }
       return { success: false, updated: false, docCount: 0, message: `连接返回异常状态 HTTP ${res.statusCode}` };
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : JSON.stringify(err);
+      const msg: string = GitHubSyncService.formatSyncError(err as Object);
       return { success: false, updated: false, docCount: 0, message: `连接失败: ${msg}` };
     }
   }
@@ -316,7 +316,7 @@ export class WebDavSyncService {
       }
       return { success: false, updated: false, docCount: 0, message: `推送失败 (HTTP ${putRes.statusCode})` };
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : JSON.stringify(err);
+      const msg: string = GitHubSyncService.formatSyncError(err as Object);
       return { success: false, updated: false, docCount: 0, message: `推送失败: ${msg}` };
     }
   }
@@ -464,7 +464,7 @@ export class WebDavSyncService {
         message: `WebDAV 同步完成：${nextDocs.length} 份（拉取 ${downloadedCount}，推送 ${pushedCount}）`
       };
     } catch (err) {
-      const msg: string = err instanceof Error ? err.message : JSON.stringify(err);
+      const msg: string = GitHubSyncService.formatSyncError(err as Object);
       cfg.lastError = msg;
       storage.saveWebDavConfig(cfg);
       hilog.error(DOMAIN, TAG, 'syncWebDav error: %{public}s', msg);

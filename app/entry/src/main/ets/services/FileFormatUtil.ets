@@ -334,10 +334,12 @@ export function extractMarkdownTags(content: string): Array<string> {
     body = content.slice(fmMatch[0].length);
   }
 
-  // Strip code blocks, inline code, and URLs before scanning inline #tags
+  // Strip code blocks, inline code, link targets, HTML hrefs, and URLs before scanning inline #tags
   const cleanedBody: string = body
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`\n]+`/g, ' ')
+    .replace(/\]\([^)]*\)/g, ' ')
+    .replace(/href\s*=\s*["'][^"']*["']/gi, ' ')
     .replace(/https?:\/\/\S+/gi, ' ');
   const tagRe: RegExp = /(?:^|[\s(（])#([A-Za-z0-9_\-\u4e00-\u9fa5]{1,24})(?=$|[\s,.;:!?，。；：！？)）])/gm;
   let m: RegExpExecArray | null = tagRe.exec(cleanedBody);

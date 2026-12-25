@@ -368,7 +368,7 @@ export struct GitHubTab {
                   .width('100%')
 
                   if (cfg.lastError.length > 0) {
-                    Text(`最近异常: ${cfg.lastError}`)
+                    Text(`最近异常: ${GitHubSyncService.formatSyncError(cfg.lastError)}`)
                       .fontSize(12)
                       .fontColor($r('sys.color.warning'))
                       .maxLines(2)
@@ -514,7 +514,7 @@ export struct GitHubTab {
                   .width('100%')
 
                   if (repo.lastError.length > 0) {
-                    Text(`最近异常: ${repo.lastError}`)
+                    Text(`最近异常: ${GitHubSyncService.formatSyncError(repo.lastError)}`)
                       .fontSize(12)
                       .fontColor($r('sys.color.warning'))
                       .maxLines(2)

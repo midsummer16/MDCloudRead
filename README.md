@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.8.2` (`versionCode: 1000014`)** |
+| 当前版本 | **`v1.8.3` (`versionCode: 1000015`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.4 MB`**（`5,705,898` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.5 MB`**（`5,715,460` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -155,6 +155,13 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.8.3` (`versionCode: 1000015`) — 真机全流程 QA 修复：目录弹窗、标签过滤与友好异常提示
+- **修复目录半模态关闭按钮遮挡（`ReaderPage.ets` / `PdfReaderPage.ets`）**：将 `.bindSheet` 的 `showClose` 设为 `false`，保留 `dragBar: true`、下拉、侧滑返回与点击空白处关闭，彻底消除系统圆形 `X` 按钮遮挡第 4 个页签 `双链(0)` 的问题。
+- **修复 Markdown 锚点链接污染书架标签（`FileFormatUtil.ets` / `StorageService.ets`）**：`extractMarkdownTags()` 在 `#tag` 扫描前剥离 `](...)` 与 HTML `href="..."`；`getAllTags()` 同步过滤已缓存的 ASCII 编号锚点（`/^\d+-[a-z0-9-]+$/i`）。*注：真机复测发现旧缓存中含中文的编号锚点（如 `#31-步骤一-定义副表拼接窗口`、`#323-sql函数的返回值类型是nullable`）仍需后续扩展字符类过滤。*
+- **统一同步网络异常文案（`GitHubSyncService.ets` / `WebDavSyncService.ets` / `GitHubTab.ets`）**：新增 `GitHubSyncService.formatSyncError()` 兼容 `Error`、`BusinessError` 及历史原始 JSON 字符串，映射 `2300028`（超时）、`2300006`（DNS）、`2300007`（连接失败）、`2300060/2300058`（SSL）为中文提示并截断 `<= 120` 字符。
+- **版本与备份清单**：`app.json5` 递增至 `1000015 / "1.8.3"`，`SettingsTab.ets` 与 `BackupService.ets` 同步更新。
+- **验证**：`node` 自检 `ALL_SELF_CHECKS_OK`；`make lint` 零缺陷；`make build` 成功（`19.4s`，峰值 RSS `756.1 MiB`）；`make sign` 成功，签名包 **`5,715,460` B (`5.5 MB`)**；真机 `8AZUT26815010264` 原地覆盖安装（`bm dump` 确认 `1000015 / 1.8.3`）；真机实拍通过云同步（5 仓全部成功绿态）、Markdown 4 页签目录零遮挡、SVG 矢量预览、原生 PDFKit 论文渲染（12 页）、深色模式悬浮毛玻璃底栏，并清理临时剪藏 `网页剪藏`；`hilog` 扫描零崩溃（`ZERO_CRASHES`）。
 
 ### `v1.8.2` (`versionCode: 1000014`) — 自动默认分支、Gitee 目录树同步与安全加固
 - **修复 GitHub / Gitee 同步报错（`GitHubSyncService.ets`）**：
