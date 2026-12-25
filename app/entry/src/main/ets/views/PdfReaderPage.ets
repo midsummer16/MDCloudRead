@@ -295,6 +295,31 @@ export struct PdfReaderPage {
     this.userBookmarks = StorageService.getInstance().getBookmarks(this.doc.id);
   }
 
+  private findCurrentPageBookmark(): DocBookmark | undefined {
+    const list: Array<DocBookmark> = this.userBookmarks;
+    const page: number = this.currentPageIndex;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].pageIndex === page) {
+        return list[i];
+      }
+    }
+    return undefined;
+  }
+
+  private toggleCurrentPageBookmark(): void {
+    if (!this.doc) {
+      return;
+    }
+    const existing: DocBookmark | undefined = this.findCurrentPageBookmark();
+    if (existing) {
+      StorageService.getInstance().deleteBookmark(existing.id);
+      this.refreshUserBookmarks();
+      showToastMsg(this.getUIContext(), Lf('已取消第 {0} 页书签', [String(this.currentPageIndex + 1)], this.appLang));
+      return;
+    }
+    this.addCurrentPageBookmark();
+  }
+
   private addCurrentPageBookmark(): void {
     if (!this.doc) {
       return;
@@ -370,6 +395,15 @@ export struct PdfReaderPage {
           label: L('目录跳页', this.appLang),
           action: () => {
             this.openTocSheet();
+          }
+        }
+      },
+      {
+        content: {
+          icon: this.findCurrentPageBookmark() ? $r('sys.symbol.bookmark_fill') : $r('sys.symbol.bookmark'),
+          label: L(this.findCurrentPageBookmark() ? '取消书签' : '添加书签', this.appLang),
+          action: () => {
+            this.toggleCurrentPageBookmark();
           }
         }
       },

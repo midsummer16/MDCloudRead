@@ -1,7 +1,10 @@
+import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, RepoNavParam, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
 import { classifyClipboardText, ClipboardIntent } from '../services/ClipboardUtil';
-import { getFormatBadgeLabel, getFormatSymbol, resolveDocFormat } from '../services/FileFormatUtil';
+import { ExportService } from '../services/ExportService';
+import { getFormatBadgeLabel, getFormatSymbol, isEditableFormat, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
@@ -31,6 +34,7 @@ export struct BookshelfTab {
   scroller: Scroller = new Scroller();
   private lastHandledNewDocSeq: number = 0;
   private lastHandledClipSeq: number = 0;
+  private pendingAssignDocId: string = '';
 
   @StorageProp('dataRevision') @Watch('reloadDocs') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
@@ -47,6 +51,7 @@ export struct BookshelfTab {
   @State docs: Array<DocItem> = [];
   @State cloudFolders: Array<CloudFolderCardItem> = [];
   @State fullTextHits: Array<FullTextSearchHit> = [];
+  @State autoFullTextFallback: boolean = false;
   @State filterKind: FilterKind = 'all';
   @State formatFilter: FormatFilterKind = 'all';
   @State showFormatFilterBar: boolean = false;
@@ -312,6 +317,13 @@ export struct BookshelfTab {
         d.title.toLowerCase().includes(kw) || d.relativePath.toLowerCase().includes(kw)
       );
     }
+    if (trimmedKw.length > 0 && this.searchScope === 'title' && list.length === 0) {
+      const hits: Array<FullTextSearchHit> = storage.searchFullText(trimmedKw);
+      this.fullTextHits = hits;
+      this.autoFullTextFallback = hits.length > 0;
+    } else {
+      this.autoFullTextFallback = false;
+    }
     const groupCloudAsFolders: boolean =
       (this.filterKind === 'all' || this.filterKind === 'cloud') &&
       this.formatFilter === 'all' &&
@@ -374,12 +386,93 @@ export struct BookshelfTab {
       if (ok) {
         showToastMsg(this.getUIContext(), L('已重命名分组', this.appLang));
       }
+      this.pendingAssignDocId = '';
     } else {
-      StorageService.getInstance().createFolder(name);
+      const created: ShelfFolder = StorageService.getInstance().createFolder(name);
+      if (this.pendingAssignDocId.length > 0) {
+        StorageService.getInstance().assignDocFolder(this.pendingAssignDocId, created.id);
+        showToastMsg(this.getUIContext(), Lf('已创建并移至「{0}」', [created.name], this.appLang));
+        this.pendingAssignDocId = '';
+      }
     }
     this.editingFolderId = '';
     this.newFolderName = '';
     this.showNewFolderBar = false;
+  }
+
+  private async showActionMenuButtons(title: string, btns: Array<promptAction.Button>): Promise<number> {
+    if (btns.length === 0) {
+      return -1;
+    }
+    const uiCtx: UIContext = this.getUIContext();
+    if (btns.length === 1) {
+      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0]] });
+      return res.index;
+    }
+    if (btns.length === 2) {
+      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1]] });
+      return res.index;
+    }
+    if (btns.length === 3) {
+      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2]] });
+      return res.index;
+    }
+    if (btns.length === 4) {
+      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3]] });
+      return res.index;
+    }
+    if (btns.length === 5) {
+      const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3], btns[4]] });
+      return res.index;
+    }
+    const res = await uiCtx.getPromptAction().showActionMenu({ title: title, buttons: [btns[0], btns[1], btns[2], btns[3], btns[4], btns[5]] });
+    return res.index;
+  }
+
+  private async openDocActionMenu(doc: DocItem): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const btns: Array<promptAction.Button> = [];
+    const actions: Array<string> = [];
+    if (doc.sourceType !== 'github' && isEditableFormat(resolveDocFormat(doc))) {
+      btns.push({ text: L('直接编辑', this.appLang), color: this.appAccentText });
+      actions.push('edit');
+    }
+    btns.push({ text: L('移至分组', this.appLang), color: this.appAccentText });
+    actions.push('folder');
+    btns.push({ text: L('分享原文件', this.appLang), color: this.appAccentText });
+    actions.push('share');
+    if (doc.sourceType === 'local' || doc.sourceType === 'builtin') {
+      btns.push({ text: L('移除文档', this.appLang), color: '#E84026' });
+      actions.push('delete');
+    }
+    try {
+      const idx: number = await this.showActionMenuButtons(
+        Lf('操作「{0}」', [doc.title.slice(0, 14)], this.appLang),
+        btns
+      );
+      if (idx < 0 || idx >= actions.length) {
+        return;
+      }
+      const action: string = actions[idx];
+      if (action === 'edit') {
+        this.openReader(doc, undefined, true);
+      } else if (action === 'folder') {
+        await this.openAssignFolderMenu(doc);
+      } else if (action === 'share') {
+        try {
+          const hostCtx: common.UIAbilityContext = uiCtx.getHostContext() as common.UIAbilityContext;
+          await ExportService.shareOriginalFile(hostCtx, doc);
+        } catch (err) {
+          const msg: string = err instanceof Error ? err.message : L('操作失败', this.appLang);
+          showToastMsg(uiCtx, Lf('分享失败: {0}', [msg], this.appLang));
+        }
+      } else if (action === 'delete') {
+        StorageService.getInstance().deleteLocalDoc(doc.id);
+        showToastMsg(uiCtx, L('已移除文档', this.appLang));
+      }
+    } catch {
+      // cancelled action menu
+    }
   }
 
   private async openFolderActionMenu(folder: ShelfFolder): Promise<void> {
@@ -554,6 +647,9 @@ export struct BookshelfTab {
               .onChange((val: string) => {
                 this.newDocTitle = val;
               })
+              .onSubmit(() => {
+                this.confirmCreateNewDoc();
+              })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -678,6 +774,7 @@ export struct BookshelfTab {
 
   private async openAssignFolderMenu(doc: DocItem): Promise<void> {
     if (this.folders.length === 0) {
+      this.pendingAssignDocId = doc.id;
       this.showFilterPanel = true;
       this.editingFolderId = '';
       this.newFolderName = '';
@@ -688,56 +785,26 @@ export struct BookshelfTab {
     }
     const uiCtx: UIContext = this.getUIContext();
     try {
-      let chosen: number = -1;
       const title: string = Lf('移动「{0}」至分组', [doc.title.slice(0, 12)], this.appLang);
-      const removeLabel: string = L('移出当前分组', this.appLang);
-      if (this.folders.length === 1) {
-        const res = await uiCtx.getPromptAction().showActionMenu({
-          title: title,
-          buttons: [
-            { text: removeLabel, color: '#5C6270' },
-            { text: this.folders[0].name, color: this.appAccentText }
-          ]
-        });
-        chosen = res.index;
-      } else if (this.folders.length === 2) {
-        const res = await uiCtx.getPromptAction().showActionMenu({
-          title: title,
-          buttons: [
-            { text: removeLabel, color: '#5C6270' },
-            { text: this.folders[0].name, color: this.appAccentText },
-            { text: this.folders[1].name, color: this.appAccentText }
-          ]
-        });
-        chosen = res.index;
-      } else if (this.folders.length === 3) {
-        const res = await uiCtx.getPromptAction().showActionMenu({
-          title: title,
-          buttons: [
-            { text: removeLabel, color: '#5C6270' },
-            { text: this.folders[0].name, color: this.appAccentText },
-            { text: this.folders[1].name, color: this.appAccentText },
-            { text: this.folders[2].name, color: this.appAccentText }
-          ]
-        });
-        chosen = res.index;
-      } else {
-        const res = await uiCtx.getPromptAction().showActionMenu({
-          title: title,
-          buttons: [
-            { text: removeLabel, color: '#5C6270' },
-            { text: this.folders[0].name, color: this.appAccentText },
-            { text: this.folders[1].name, color: this.appAccentText },
-            { text: this.folders[2].name, color: this.appAccentText },
-            { text: this.folders[3].name, color: this.appAccentText }
-          ]
-        });
-        chosen = res.index;
+      const btns: Array<promptAction.Button> = [{ text: L('移出当前分组', this.appLang), color: '#5C6270' }];
+      const shownCount: number = Math.min(4, this.folders.length);
+      for (let i = 0; i < shownCount; i++) {
+        btns.push({ text: this.folders[i].name, color: this.appAccentText });
       }
+      const createIdx: number = btns.length;
+      btns.push({ text: L('+ 新建分组并移入', this.appLang), color: this.appAccentText });
+      const chosen: number = await this.showActionMenuButtons(title, btns);
       if (chosen === 0) {
         StorageService.getInstance().assignDocFolder(doc.id, '');
         showToastMsg(uiCtx, L('已移出分组', this.appLang));
-      } else if (chosen > 0 && chosen - 1 < this.folders.length) {
+      } else if (chosen === createIdx) {
+        this.pendingAssignDocId = doc.id;
+        this.showFilterPanel = true;
+        this.editingFolderId = '';
+        this.newFolderName = '';
+        this.showNewFolderBar = true;
+        this.scroller.scrollEdge(Edge.Top);
+      } else if (chosen > 0 && chosen - 1 < shownCount) {
         const target: ShelfFolder = this.folders[chosen - 1];
         StorageService.getInstance().assignDocFolder(doc.id, target.id);
         showToastMsg(uiCtx, Lf('已移至「{0}」', [target.name], this.appLang));
@@ -1132,7 +1199,17 @@ export struct BookshelfTab {
         .padding({ top: HDS_TITLE_BAR_HEIGHT_VP + this.topAvoidVp + 6, bottom: 4 })
       }
 
-      if (this.searchKeyword.trim().length > 0 && this.searchScope === 'fulltext') {
+      if (this.searchKeyword.trim().length > 0 && (this.searchScope === 'fulltext' || this.autoFullTextFallback)) {
+        if (this.autoFullTextFallback) {
+          ListItem() {
+            Text(Lf('标题无匹配，已自动展示正文命中（{0} 篇）', [String(this.fullTextHits.length)], this.appLang))
+              .fontSize(12)
+              .fontColor(this.appAccentText)
+              .width('100%')
+              .constraintSize({ maxWidth: 760 })
+              .padding({ left: 4, right: 4, bottom: 2 })
+          }
+        }
         if (this.fullTextHits.length === 0) {
           ListItem() {
             Column({ space: 10 }) {
@@ -1399,9 +1476,18 @@ export struct BookshelfTab {
             .padding(14)
             .backgroundColor($r('sys.color.comp_background_list_card'))
             .borderRadius(20)
-            .onClick(() => {
-              this.openReader(doc);
-            })
+            .gesture(
+              GestureGroup(GestureMode.Exclusive,
+                LongPressGesture({ repeat: false, duration: 400 })
+                  .onAction(() => {
+                    this.openDocActionMenu(doc);
+                  }),
+                TapGesture({ count: 1 })
+                  .onAction(() => {
+                    this.openReader(doc);
+                  })
+              )
+            )
           }
           .swipeAction({
             start: { builder: () => { this.swipeFolderAction(doc); } },

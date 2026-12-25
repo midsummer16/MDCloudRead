@@ -20,6 +20,7 @@ import {
   ResolvedLanguage,
   TocItem
 } from '../models/Models';
+import { computeMdInsertEdit, MdEditResult } from '../services/EditorUtil';
 import { ExportService } from '../services/ExportService';
 import {
   getFileExtension,
@@ -38,21 +39,22 @@ import { applyPreferredOrientation, setKeepScreenOn, showToastMsg } from './Them
 
 interface MdQuickAction {
   label: string;
-  snippet: string;
+  prefix: string;
+  suffix: string;
   blockLine: boolean;
 }
 
 const MD_QUICK_ACTIONS: Array<MdQuickAction> = [
-  { label: 'H1', snippet: '# ', blockLine: true },
-  { label: 'H2', snippet: '## ', blockLine: true },
-  { label: '加粗', snippet: '**文本**', blockLine: false },
-  { label: '斜体', snippet: '*文本*', blockLine: false },
-  { label: '代码', snippet: '`code`', blockLine: false },
-  { label: '代码块', snippet: '```\n\n```\n', blockLine: true },
-  { label: '待办', snippet: '- [ ] ', blockLine: true },
-  { label: '引用', snippet: '> ', blockLine: true },
-  { label: '表格', snippet: '| 列1 | 列2 |\n| :--- | :--- |\n| 内容 | 内容 |\n', blockLine: true },
-  { label: '分割线', snippet: '---\n', blockLine: true }
+  { label: 'H1', prefix: '# ', suffix: '', blockLine: true },
+  { label: 'H2', prefix: '## ', suffix: '', blockLine: true },
+  { label: '加粗', prefix: '**', suffix: '**', blockLine: false },
+  { label: '斜体', prefix: '*', suffix: '*', blockLine: false },
+  { label: '代码', prefix: '`', suffix: '`', blockLine: false },
+  { label: '代码块', prefix: '```\n', suffix: '\n```\n', blockLine: true },
+  { label: '待办', prefix: '- [ ] ', suffix: '', blockLine: true },
+  { label: '引用', prefix: '> ', suffix: '', blockLine: true },
+  { label: '表格', prefix: '| 列1 | 列2 |\n| :--- | :--- |\n| 内容 | 内容 |\n', suffix: '', blockLine: true },
+  { label: '分割线', prefix: '---\n', suffix: '', blockLine: true }
 ];
 
 interface RenderPayload {
@@ -245,6 +247,10 @@ export struct ReaderPage {
   private pendingAnchor: string = '';
   private previewTimer: number = -1;
   private ttsService: TtsService = new TtsService();
+  private editAreaController: TextAreaController = new TextAreaController();
+  private editDraft: string = '';
+  private editSelStart: number = 0;
+  private editSelEnd: number = 0;
 
   @StorageProp('isDarkMode') @Watch('onSystemThemeChanged') isDarkMode: boolean = false;
   @StorageProp('appAccentId') @Watch('onSystemThemeChanged') appAccentId: AppAccentColor = 'blue';
@@ -286,7 +292,7 @@ export struct ReaderPage {
   @State imgOffsetY: number = 0;
 
   @State isEditing: boolean = false;
-  @State editText: string = '';
+  @State editInitText: string = '';
   @State immersiveMode: boolean = false;
 
   @State tocTab: 'toc' | 'bookmarks' | 'annotations' | 'backlinks' = 'toc';
@@ -490,7 +496,7 @@ export struct ReaderPage {
     }
     this.previewTimer = setTimeout(() => {
       this.previewTimer = -1;
-      const bytes: Uint8Array = this.textEncoder.encodeInto(this.editText);
+      const bytes: Uint8Array = this.textEncoder.encodeInto(this.editDraft);
       const b64: string = this.base64Helper.encodeToStringSync(bytes);
       this.webController.runJavaScript(`window.crPreviewMarkdown('${b64}')`).catch(() => {
         // ignore live preview error
@@ -505,8 +511,7 @@ export struct ReaderPage {
     try {
       const relPath: string = await ImportService.importPhotoToDocDir(this.doc.baseDir);
       if (relPath.length > 0) {
-        this.insertMdSnippet(`![${L('图片', this.appLang)}](${relPath})\n`, true);
-        this.scheduleLivePreview();
+        this.applyMdQuickEdit(`![${L('图片', this.appLang)}](${relPath})\n`, '', true);
         showToastMsg(this.getUIContext(), L('图片已插入', this.appLang));
       }
     } catch (err) {
@@ -671,6 +676,36 @@ export struct ReaderPage {
     this.showNoteOverlay = true;
   }
 
+  private findNearbyBookmark(ratio?: number): DocBookmark | undefined {
+    const targetRatio: number = ratio !== undefined ? ratio : this.lastProgressRatio;
+    const list: Array<DocBookmark> = this.docBookmarks;
+    const activeId: string = this.activeTocId;
+    for (let i = 0; i < list.length; i++) {
+      const bm: DocBookmark = list[i];
+      if (activeId.length > 0 && bm.headingId === activeId) {
+        return bm;
+      }
+      if (Math.abs(bm.scrollRatio - targetRatio) < 0.02) {
+        return bm;
+      }
+    }
+    return undefined;
+  }
+
+  private async toggleQuickBookmark(): Promise<void> {
+    if (!this.doc || this.isEditing) {
+      return;
+    }
+    const existing: DocBookmark | undefined = this.findNearbyBookmark();
+    if (existing) {
+      StorageService.getInstance().deleteBookmark(existing.id);
+      this.refreshMetaLists();
+      showToastMsg(this.getUIContext(), L('已取消当前位置书签', this.appLang));
+      return;
+    }
+    await this.addCurrentPositionBookmark();
+  }
+
   private async addCurrentPositionBookmark(): Promise<void> {
     if (!this.doc) {
       return;
@@ -701,9 +736,17 @@ export struct ReaderPage {
         // fallback to last known scroll progress
       }
     }
-    const labelText: string = this.newBookmarkLabel.trim().length > 0
-      ? this.newBookmarkLabel.trim()
-      : Lf('{0}% 位置书签', [String(Math.round(ratio * 100))], this.appLang);
+    let labelText: string = this.newBookmarkLabel.trim();
+    if (labelText.length === 0) {
+      const matchedHeading: TocItem | undefined = headingId.length > 0
+        ? this.tocItems.find((t: TocItem) => t.id === headingId)
+        : undefined;
+      if (matchedHeading && matchedHeading.text.trim().length > 0) {
+        labelText = `${matchedHeading.text.trim().slice(0, 24)} · ${Math.round(ratio * 100)}%`;
+      } else {
+        labelText = Lf('{0}% 位置书签', [String(Math.round(ratio * 100))], this.appLang);
+      }
+    }
     const bm: DocBookmark = {
       id: `bm_${Date.now()}`,
       docId: this.doc.id,
@@ -919,12 +962,48 @@ export struct ReaderPage {
     }
   }
 
-  private insertMdSnippet(snippet: string, blockLine: boolean): void {
-    if (blockLine && this.editText.length > 0 && !this.editText.endsWith('\n')) {
-      this.editText = `${this.editText}\n${snippet}`;
-    } else {
-      this.editText = `${this.editText}${snippet}`;
+  private enterEditMode(): void {
+    if (!this.doc) {
+      return;
     }
+    this.ttsService.stopAndRelease();
+    this.showTtsBar = false;
+    const raw: string = StorageService.getInstance().readDocText(this.doc);
+    this.editDraft = raw;
+    this.editInitText = raw;
+    this.editSelStart = raw.length;
+    this.editSelEnd = raw.length;
+    this.isEditing = true;
+  }
+
+  private applyMdQuickEdit(prefix: string, suffix: string, blockLine: boolean): void {
+    let start: number = this.editSelStart;
+    let end: number = this.editSelEnd;
+    try {
+      const sel: TextRange = this.editAreaController.getSelection();
+      if (typeof sel.start === 'number' && typeof sel.end === 'number' && sel.start >= 0 && sel.end >= 0) {
+        start = sel.start;
+        end = sel.end;
+      }
+    } catch {
+      // fallback to tracked selection range
+    }
+    const res: MdEditResult = computeMdInsertEdit(this.editDraft, start, end, prefix, suffix, blockLine);
+    try {
+      this.editAreaController.clearPreviewText();
+      if (res.deleteEnd > res.deleteStart) {
+        this.editAreaController.deleteText({ start: res.deleteStart, end: res.deleteEnd });
+      }
+      this.editAreaController.addText(res.insertText, { offset: res.insertOffset });
+      this.editAreaController.caretPosition(res.nextCaret);
+      this.editAreaController.scrollToVisible({ start: res.nextCaret, end: res.nextCaret });
+    } catch {
+      // update local draft even if controller is temporarily detached
+    }
+    this.editDraft = res.nextText;
+    this.editSelStart = res.nextCaret;
+    this.editSelEnd = res.nextCaret;
+    this.scheduleLivePreview();
   }
 
   private insertTodayDate(): void {
@@ -932,7 +1011,7 @@ export struct ReaderPage {
     const y: number = now.getFullYear();
     const m: string = String(now.getMonth() + 1).padStart(2, '0');
     const d: string = String(now.getDate()).padStart(2, '0');
-    this.insertMdSnippet(`${y}-${m}-${d}`, false);
+    this.applyMdQuickEdit(`${y}-${m}-${d}`, '', false);
   }
 
   private async triggerExportOrShare(): Promise<void> {
@@ -1120,6 +1199,18 @@ export struct ReaderPage {
         }
       });
     }
+    if (!this.isEditing && this.doc) {
+      const hasNearby: boolean = this.findNearbyBookmark() !== undefined;
+      items.push({
+        content: {
+          icon: hasNearby ? $r('sys.symbol.bookmark_fill') : $r('sys.symbol.bookmark'),
+          label: L(hasNearby ? '取消书签' : '添加书签', this.appLang),
+          action: () => {
+            this.toggleQuickBookmark();
+          }
+        }
+      });
+    }
     if (isTtsSupportedFormat(fmt)) {
       items.push({
         content: {
@@ -1195,10 +1286,7 @@ export struct ReaderPage {
               return;
             }
             if (!this.isEditing) {
-              this.ttsService.stopAndRelease();
-              this.showTtsBar = false;
-              this.editText = StorageService.getInstance().readDocText(this.doc);
-              this.isEditing = true;
+              this.enterEditMode();
             } else {
               this.isEditing = false;
             }
@@ -1337,7 +1425,7 @@ export struct ReaderPage {
                 SymbolGlyph($r('sys.symbol.bookmark'))
                   .fontSize(32)
                   .fontColor([$r('sys.color.icon_secondary')])
-                Text(L('暂无文内书签，读到重点处点击「加书签」', this.appLang))
+                Text(L('暂无文内书签，可直接点击右上角书签按钮或此处「加书签」', this.appLang))
                   .fontSize(13)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -1963,7 +2051,7 @@ export struct ReaderPage {
                     .backgroundColor(this.appAccent)
                     .fontColor($r('sys.color.font_on_primary'))
                     .onClick(async () => {
-                      if (this.doc && StorageService.getInstance().saveLocalDocText(this.doc.id, this.editText)) {
+                      if (this.doc && StorageService.getInstance().saveLocalDocText(this.doc.id, this.editDraft)) {
                         const refreshed: DocItem | undefined = StorageService.getInstance().getDocById(this.doc.id);
                         this.doc = refreshed;
                         this.isEditing = false;
@@ -1989,6 +2077,7 @@ export struct ReaderPage {
                         .backgroundColor(this.appAccent)
                         .fontColor($r('sys.color.font_on_primary'))
                         .borderRadius(10)
+                        .focusable(false)
                         .onClick(() => {
                           this.handleInsertPhoto();
                         })
@@ -2001,9 +2090,9 @@ export struct ReaderPage {
                           .backgroundColor($r('sys.color.comp_background_list_card'))
                           .fontColor(this.appAccentText)
                           .borderRadius(10)
+                          .focusable(false)
                           .onClick(() => {
-                            this.insertMdSnippet(act.snippet, act.blockLine);
-                            this.scheduleLivePreview();
+                            this.applyMdQuickEdit(act.prefix, act.suffix, act.blockLine);
                           })
                       }, (act: MdQuickAction) => `${act.label}_${this.appLang}`)
 
@@ -2014,9 +2103,9 @@ export struct ReaderPage {
                         .backgroundColor($r('sys.color.comp_background_list_card'))
                         .fontColor(this.appAccentText)
                         .borderRadius(10)
+                        .focusable(false)
                         .onClick(() => {
                           this.insertTodayDate();
-                          this.scheduleLivePreview();
                         })
                     }
                   }
@@ -2026,15 +2115,20 @@ export struct ReaderPage {
                   .width('100%')
                 }
 
-                TextArea({ text: this.editText })
+                // Initialize TextArea once per edit session so quick inserts never reset scroll or caret.
+                TextArea({ text: this.editInitText, controller: this.editAreaController })
                   .layoutWeight(1)
                   .width('100%')
                   .fontSize(14)
                   .fontColor($r('sys.color.font_primary'))
                   .backgroundColor($r('sys.color.comp_background_list_card'))
                   .borderRadius(16)
+                  .onTextSelectionChange((start: number, end: number) => {
+                    this.editSelStart = start;
+                    this.editSelEnd = end;
+                  })
                   .onChange((val: string) => {
-                    this.editText = val;
+                    this.editDraft = val;
                     this.scheduleLivePreview();
                   })
               }
@@ -2473,8 +2567,7 @@ export struct ReaderPage {
           this.scrollProgressPct = Math.round(this.doc.scrollProgress * 100);
           this.refreshMetaLists();
           if (param.openInEditMode && this.doc.sourceType !== 'github') {
-            this.editText = StorageService.getInstance().readDocText(this.doc);
-            this.isEditing = true;
+            this.enterEditMode();
           }
         }
         this.renderCurrentDoc();

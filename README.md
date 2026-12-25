@@ -1,164 +1,64 @@
-# MD云阅读 (`com.ztt.CloudRead`)
+# MD云阅读
 
-基于 **HarmonyOS Stage 模型**、**`@kit.UIDesignKit` HDS 设计规范** 与 **离线 ArkWeb + 原生 `@kit.PDFKit`** 打造的多格式技术文档阅读器，同时内置完整的 **4GB 物理内存 Linux CLI 开发、低内存编译、离线签名与真机原地升级闭环**。
+基于 **HarmonyOS** 打造的多格式离线文档阅读与轻量知识管理工具，支持 Markdown、SVG、PDF、代码、表格与离线网页阅读，以及多平台 Git / WebDAV 云端同步。
 
 | 项目信息 | 当前值 |
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
-| 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.9.3` (`versionCode: 1000021`)** |
-| SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
-| 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.9 MB`**（`6,180,297` 字节，0 第三方重型引擎） |
-| 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
+| 应用包名 | `com.ztt.CloudRead` |
+| 当前版本 | **`v1.9.4` (`versionCode: 1000022`)** |
+| 适用设备 | HarmonyOS 手机（浅/深色自适应，横竖屏与陀螺仪旋转） |
+| 安装包体 | 约 **`5.9 MB`**（`6,215,425` 字节，全离线渲染引擎） |
 
 ---
 
 ## 一、核心功能概览
 
-| 模块 | 能力说明 | 实现技术 |
-| :--- | :--- | :--- |
-| **多格式离线阅读** | 支持 **Markdown**（GFM 表格、任务清单、代码高亮、KaTeX 公式、Mermaid 图表、YAML Frontmatter、GitHub Alerts、`<details>` 折叠、脚注）、**独立 SVG 矢量图**（安全清洗、双指无损缩放 `0.2x~12x`、拖动/双击复位、4 种画布底色、XML 源码高亮）、**原生 PDF**（加密解锁、书签目录、滑块/页码跳页、搜索跳转、单/双页与连续滚动）、**代码 / JSON / XML / YAML**（38 种语言高亮、行号、换行、代码大纲、JSON 格式化与折叠树）、**TXT / LOG**（长文排版 / 等宽行号切换、章节识别）、**CSV / TSV**（RFC-4180 解析、冻结表头、智能排序、实时筛选、每批 500 行分页）、**离线 HTML**（禁用脚本安全清洗、阅读排版 / 原样式切换、相对路径本地配图） | 离线 `ArkWeb` + 内置 `markdown-it` / `highlight.js` / `KaTeX` / `Mermaid` + 原生 `@kit.PDFKit` |
-| **本地管理与创作** | 多格式文档多选导入（5 组 `DocumentViewPicker` 筛选器）、含配图 `.zip` 整包解压导入、新建本地 `.md`（空白 / 待办 / 技术模板）与快捷语法编辑栏、跨文档全文检索（本地 + GitHub，PDF 跳过正文扫描防卡顿）、收藏/最近阅读、书架多格式横向筛选芯片与格式角标 | `@kit.CoreFileKit` + `@kit.BasicServicesKit` (`zlib`) + `Preferences` + 磁盘 JSON 快照备份 |
-| **云端双向同步** | 支持 **GitHub / Gitee / GitLab / Gitea**（PAT 硬件级加密托管、镜像加速、ETag/SHA 增量同步、索引范围切换）与 **WebDAV 网盘**（坚果云 / Alist / NAS / Nextcloud，支持 `PROPFIND / HEAD / GET / PUT` 双向回推与冲突副本保护） | `@kit.NetworkKit` + `@kit.RemoteCommunicationKit` + `@kit.Security.AssetStoreKit` |
-| **知识库与批注** | 全格式文内多点书签（含 PDF 页码书签）、4 色划线高亮与上下文锚定批注、一键汇总导出读书笔记 `.md`、YAML Frontmatter / `#标签` 聚合、自定义书架分组与 Obsidian `[[双链]]` / 反向链接面板 | `ArkWeb` 选区桥接 + `Preferences` (`SCHEMA_VERSION = 3`) |
-| **离线语音与后台播控** | 支持 Markdown / TXT / HTML 分段离线朗读、上下句/暂停/续播、`0.75x~2.0x` 倍速，直走系统媒体音量通道（`STREAM_USAGE_MUSIC`），并接入 **`AVSession` 锁屏/通知栏播控与 `audioPlayback` 后台长时任务** | `@kit.CoreSpeechKit` + `@kit.AVSessionKit` + `@kit.BackgroundTasksKit` |
-| **系统体验与隐私安全** | 浅/深色、暖纸感、豆沙护眼绿与 OLED 纯黑主题，**多语言国际化（跟随系统 + 简中 / 繁中 / English / 日本語 / 한국어 / العربية RTL / Deutsch / Italiano / Français）**，自定义本地字体（`.ttf/.otf/.woff2`），Mermaid/宽表全屏双指缩放，横屏 50/50 分屏实时编辑与零权限相册插图，沉浸式阅读进度条，三档陀螺仪自动旋转，**生物识别/PIN 应用隐私锁**，**`PasteButton` 合规智能剪贴板识别**（Git 仓库 / 网页剪藏 / 笔记），以及 **`@kit.FormKit` 桌面服务卡片** | `@kit.UIDesignKit` + `@kit.LocalizationKit` + `@kit.UserAuthenticationKit` + `PasteButton` + `@kit.FormKit` |
-| **导出、剪藏、备份与直开** | 离线导出 A4 PDF / SVG 高清 PNG / 原文件与系统分享、网页 URL 剪藏为离线 `.md`、整库 `.zip` 一键备份/恢复（自动剔除私有凭据与重置隐私锁）、系统文件管理多格式 `FileOpen` 直开 | `WebviewController.createPdf` + `@kit.ShareKit` + `@kit.CoreFileKit` |
-
----
-
-## 二、目录结构
-
-```text
-/home/ztt/AI/huawei/
-├── app/
-│   ├── AppScope/
-│   │   ├── app.json5                          # 包名、versionCode、versionName
-│   │   └── resources/base/media/app_icon.png  # 1024×1024 RGB 全出血应用图标
-│   ├── build-profile.json5                    # compatibleSdkVersion 6.1.0(23) / targetSdkVersion 26.0.1
-│   ├── code-linter.json5                      # CodeLinter 静态检查规则
-│   ├── hvigor/hvigor-config.json5             # 4GB 低内存 Hvigor 配置（禁 daemon/parallel）
-│   └── entry/src/main/
-│       ├── module.json5                       # 权限（后台/生物识别）、audioPlayback、Form 扩展与 FileOpen 技能
-│       ├── ets/
-│       │   ├── entryability/EntryAbility.ets  # 生命周期、沉浸式窗口、应用锁超时、剪贴板探测、卡片路由与外部 URI
-│       │   ├── entryformability/EntryFormAbility.ets # @kit.FormKit 桌面卡片生命周期与数据推送
-│       │   ├── widget/pages/WidgetCard.ets    # 2*2 / 2*4 桌面服务卡片（最近阅读 + 一键新建）
-│       │   ├── models/Models.ets              # 文档/仓库/WebDAV/书签/批注/分组/卡片/设置模型
-│       │   ├── pages/Index.ets                # HdsNavigation + 悬浮 HdsTabs 主框架、锁屏浮层与路由
-│       │   ├── services/
-│       │   │   ├── FileFormatUtil.ets         # 多格式识别、标签提取、高亮语言、角标与 UTD 映射
-│       │   │   ├── StorageService.ets         # Preferences (v3) + 备份快照 + 全文检索 + 双链 + 卡片载荷
-│       │   │   ├── ImportService.ets          # 多格式/ZIP/外部 URI/相册插图/本地字体导入
-│       │   │   ├── GitHubSyncService.ets      # 多 Git 平台（GitHub/Gitee/GitLab/Gitea）增量同步
-│       │   │   ├── WebDavSyncService.ets      # WebDAV PROPFIND/HEAD/GET/PUT 双向同步
-│       │   │   ├── WebClipperService.ets      # 网页 URL 剪藏为离线 Markdown
-│       │   │   ├── BackupService.ets          # 整库 .zip 备份与恢复（剔除凭据）
-│       │   │   ├── TokenVaultService.ets      # AssetStoreKit 加密托管 PAT 与 WebDAV 密码
-│       │   │   ├── ExportService.ets          # PDF/PNG/原文件导出与系统分享
-│       │   │   ├── TtsService.ets             # 离线语音朗读（媒体音量通道）
-│       │   │   ├── TtsSessionManager.ets      # AVSession 锁屏播控与 audioPlayback 后台任务
-│       │   │   ├── AppLockService.ets         # @kit.UserAuthenticationKit 人脸/指纹/PIN 应用锁
-│       │   │   ├── ClipboardUtil.ts           # 智能剪贴板内容分类（Git 仓库 / 网页 / 笔记）
-│       │   │   ├── I18n.ets                   # 多语言引擎（跟随系统 + 9 语种切换 + RTL + 词典按需加载）
-│       │   │   └── WidgetRefreshService.ets   # 批量刷新桌面卡片并自动清理失效 formId
-│       │   └── views/
-│       │       ├── BookshelfTab.ets           # 统一全量书架、全文检索、分组/标签、新建、剪藏与 PasteButton
-│       │       ├── GitHubTab.ets              # 云端同步列表（Git 仓库 + WebDAV 网盘）
-│       │       ├── RepoDetailPage.ets         # Git / WebDAV 目录树与平铺浏览
-│       │       ├── RepoFormSheet.ets          # Git 仓库新增/编辑表单（支持预填 URL）
-│       │       ├── WebDavFormSheet.ets        # WebDAV 新增/编辑表单与连接测试
-│       │       ├── ReaderPage.ets             # ArkWeb 多格式阅读、分屏编辑、书签/批注/双链与后台朗读
-│       │       ├── PdfReaderPage.ets          # 原生 @kit.PDFKit 阅读页（含页码书签）
-│       │       ├── SettingsTab.ets            # 主题/旋转/同步策略/整库备份/隐私锁/版本信息
-│       │       └── ThemeHelper.ets            # 主题、状态栏、方向、常亮与格式化工具
-│       └── resources/
-│           ├── base/profile/form_config.json    # 桌面服务卡片配置（2*2 / 2*4）
-│           ├── base/media/start_window_icon.png # 192×192 RGBA 超椭圆冷启动闪屏图标
-│           ├── {zh_CN,zh_Hant,en,ja,ko,ar,de,it,fr}/element/string.json # 系统级多语言应用名与卡片描述
-│           └── rawfile/
-│               ├── i18n/                        # 8 份 507 键多语言 JSON 词典
-│               └── reader/                      # index.html / reader.css / reader.js / vendor/
-├── assets/cloudread_icon_1024.png             # 独立导出 1024×1024 主图标
-├── release/v1.2.1/                            # 发布清单、商店素材、隐私政策与 SHA256 校验（产物包已 gitignore）
-├── scripts/                                   # 环境检查、CLT 初始化、低内存构建、签名与部署脚本
-├── Makefile                                   # 常用开发命令入口
-├── AGENTS.md                                  # 工作区强制规范（README 追加与 Git 提交约定）
-├── .gitignore                                 # 忽略 .signing/、.toolchain/、构建缓存与 *.hap/*.app
-└── README.md                                  # 项目说明与全版本更新日志
-```
-
-> 注：`.signing/`（证书与私钥）、`.toolchain/`（Command Line Tools）、`downloads/*.zip` 与 `*.hap` / `*.app` 仅存于本地，已由 `.gitignore` 严格忽略，不会提交进 Git。
-
----
-
-## 三、4GB 内存 Linux CLI 开发、编译、签名与真机升级
-
-### 1. 首次环境搭建
-1. 从 [华为开发者联盟下载中心](https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos) 下载 **Command Line Tools for Linux (`x86_64`)** 压缩包，放入 `downloads/`。
-2. 初始化工具链与环境变量：
-   ```bash
-   make setup
-   ./scripts/setup-clt.sh --bashrc   # 可选：写入 ~/.bashrc 自动加载
-   ```
-3. 体检与检查：
-   ```bash
-   make check    # 体检内存、zram、JDK、Node、工具链与真机状态
-   make lint     # 运行 codelinter 静态检查
-   make build    # 低内存模式编译 debug 未签名 HAP
-   ```
-
-### 2. 常用命令速查 (`Makefile`)
-
-| 命令 | 说明 |
+| 模块 | 能力说明 |
 | :--- | :--- |
-| `make check` | 全面体检系统内存、zram、Swap、运行时、CLT 工具链、HDC 与签名文件 |
-| `make setup [ZIP=路径]` | 解压安装 Command Line Tools，修复权限并同步工程 SDK 版本 |
-| `make udev` | 写入华为 USB 调试 `udev` 规则（需 `sudo`，仅 USB 调试需要） |
-| `make lint` | 运行 `codelinter` 检查 ArkTS 源码规范（交付须零缺陷） |
-| `make build` | 4GB 低内存模式编译 `debug` 版未签名 `.hap` |
-| `make build-release` | 4GB 低内存模式编译 `release` 版未签名 `.hap` |
-| `make build-app` | 4GB 低内存模式编译 `release` 版 `.hap` 与上架用 `.app` |
-| `make gen-csr` | 本地生成调试 ECC 密钥库 `.signing/debug.p12` 与 `.signing/debug.csr` |
-| `make gen-release-csr` | 本地生成上架发布密钥库 `.signing/release.p12` 与 `.signing/release.csr` |
-| `make udid` | 读取已连接鸿蒙真机的 64 位 UDID |
-| `make sign` | 使用 `hap-sign-tool.jar` 离线调试签名生成 `entry-default-signed.hap` |
-| `make sign-release` | 使用 AGC 发布证书/Profile 签名 release `.hap` 与 `.app` |
-| `make run` | 通过 USB 真机 **`hdc install -r` 原地覆盖安装** 并启动 `EntryAbility` |
-| `make run-wifi ADDR=IP:PORT` | 通过 Wi-Fi 无线调试安装并启动应用（免 `sudo`） |
-| `make log` | 过滤查看真机 `CloudRead` / `com.ztt.CloudRead` 实时 `HiLog` |
-| `make clean` | 停止残留 `hvigor` 守护进程并清理构建缓存目录 |
-
-### 3. 4GB 物理内存优化机制
-- **运行时限额**（`scripts/env.sh`）：`NODE_OPTIONS="--max-old-space-size=1536"`、`HAP_SIGN_JVM_OPTS="-Xmx384m"`；优先使用 CLT 内置 Node 与 JRE。
-- **Hvigor 策略**（`app/hvigor/hvigor-config.json5`）：`daemon: false`、`parallel: false`、`incremental: true`、`hvigor.pool.maxSize: 2`、`ohos.arkCompile.maxSize: 1`、`enableMemoryCache: false`。
-- **实测峰值**：完整编译总耗时约 `12~15s`，单进程峰值 RSS 约 `586~631 MiB`，编译结束后内存立即归还。
-- **IDE 轻量化**（`.vscode/settings.json`）：仅推荐 `NailyZero.vscode-naily-ets`，`typescript.tsserver.maxTsServerMemory: 512`，排除 `.toolchain/`、`downloads/`、`oh_modules/`、`.hvigor/`、`build/` 监听。
-
-### 4. 真机连接、离线签名与覆盖升级红线
-1. **连接真机**：USB 开启开发者选项与 USB 调试并信任本机（首次需 `make udev`），或使用无线调试 `make run-wifi ADDR=192.168.x.x:xxxxx`。
-2. **离线签名**：`make udid` 获取真机 UDID -> `make gen-csr` -> 在 AppGallery Connect 为包名 **`com.ztt.CloudRead`** 申请调试证书（保存为 `.signing/debug.cer`）与 Profile（保存为 `.signing/debug.p7b`）-> `make sign`。
-3. **升级数据无损红线**：
-   > 真机更新版本**严禁执行 `hdc uninstall`**！请始终递增 `app/AppScope/app.json5` 的 `versionCode`、保持 `bundleName: "com.ztt.CloudRead"` 及存储键不变，使用 **`make run`（内部为 `hdc install -r`）** 原地覆盖安装以保留所有本地文档、阅读进度与 GitHub 仓库配置。
+| **多格式离线阅读** | 支持 **Markdown**（GFM 表格、任务清单、代码高亮、KaTeX 公式、Mermaid 图表、YAML Frontmatter、GitHub Alerts、`<details>` 折叠、脚注）、**独立 SVG 矢量图**（安全清洗、双指无损缩放 `0.2x~12x`、拖动/双击复位、4 种画布底色、XML 源码高亮）、**原生 PDF**（加密解锁、书签目录、滑块/页码跳页、搜索跳转、单/双页与连续滚动）、**代码 / JSON / XML / YAML**（38 种语言高亮、行号、换行、代码大纲、JSON 格式化与折叠树）、**TXT / LOG**（长文排版 / 等宽行号切换、章节识别）、**CSV / TSV**（冻结表头、智能排序、实时筛选、每批 500 行分页）、**离线 HTML**（禁用脚本安全清洗、阅读排版 / 原样式切换、相对路径本地配图） |
+| **极简书架与本地创作** | 顶部双图标直达 **新建 `.md`** 与 **导入/剪藏**；精简 2 排布局（搜索 + 圆形安全粘贴按钮、常驻一级筛选 `全部 / 本地 / 云端 / 最近 / 收藏` + 可折叠 **格式 / 分组 / `#标签`** 筛选面板）；支持多格式导入、含配图 `.zip` 整包解压、自定义分组长按重命名/删除与新建自动移入、标题无匹配自动展示正文全文命中；轻量编辑支持**光标处插入与选区包裹**（不跳回文档开头）、横屏 50/50 实时分屏预览与相册插图 |
+| **云端双向同步** | 支持 **GitHub / Gitee / GitLab / Gitea**（PAT 加密托管、镜像加速、自动识别默认分支、增量同步、索引范围切换）与 **WebDAV 网盘**（坚果云 / Alist / NAS / Nextcloud，支持双向回推与冲突副本保护）；同步资料在书架按文件夹卡片聚合展示 |
+| **知识库与批注** | 阅读顶栏 **一键添加/取消书签**（Markdown / TXT / HTML / PDF 全覆盖，自动按当前章节命名）、4 色划线高亮（置于系统选区菜单下方避让）与上下文锚定批注、一键汇总导出读书笔记 `.md`、YAML Frontmatter / `#标签` 聚合、Obsidian `[[双链]]` 与反向链接面板 |
+| **离线语音与后台播控** | 支持 Markdown / TXT / HTML 分段离线朗读、上下句 / 暂停 / 续播、`0.75x~2.0x` 倍速，跟随手机媒体音量键调节，接入锁屏 / 通知栏播控与后台持续播放 |
+| **个性化与隐私安全** | **6 套高对比度应用主题色**（鸿蒙蓝 / 翡翠绿 / 湖光青 / 琥珀橙 / 丁香紫 / 绯红玫，浅/深色自动适配）、浅/深色、暖纸感、豆沙护眼绿与 OLED 纯黑主题、**多语言国际化（跟随系统 + 简中 / 繁中 / English / 日本語 / 한국어 / العربية RTL / Deutsch / Italiano / Français）**、自定义本地字体（`.ttf/.otf/.woff2`）、Mermaid / 宽表全屏双指缩放、沉浸式阅读模式、三档陀螺仪自动旋转、全页面边界弹性回弹动效、**指纹/人脸/密码应用隐私锁**、合规智能剪贴板识别（Git 仓库 / 网页剪藏 / 笔记）与 **桌面服务卡片** |
+| **导出、剪藏与备份** | 离线导出 A4 PDF / SVG 高清 PNG / 原文件与系统分享、网页 URL 剪藏为离线 `.md`、整库 `.zip` 一键备份/恢复（自动剔除私有凭据与重置隐私锁）、系统文件管理多格式直开 |
 
 ---
 
-## 四、开发维护与版本记录约定
+## 二、支持格式与快捷操作
 
-本项目通过根目录 [AGENTS.md](AGENTS.md) 固化以下协作规范（后续每次迭代/修复自动执行）：
-
-1. **同步更新 README**：每次功能新增、缺陷修复或版本变更完成后，必须在下方「版本更新日志（Changelog）」**顶部**追加对应条目（版本号、`versionCode`、改动摘要与关键验证结果）。
-2. **规范 Git 管理**：
-   - 使用 Conventional Commits（`feat:` / `fix:` / `docs:` / `refactor:` / `chore:`）提交变更；
-   - 提交前核查 `git status` 与暂存列表，严禁将 `.signing/`、`*.p12`、`*.cer`、`*.p7b`、`*.csr`、`*.env`、`.toolchain/`、`*.hap`、`*.app` 纳入版本库；
-   - 每次 `versionCode` / `versionName` 递增发版时创建对应附注 Git Tag（如 `v1.4.0`）。
+- **支持格式**：`.md`、`.markdown`、`.svg`、`.pdf`、`.txt`、`.log`、`.csv`、`.tsv`、`.html`、`.htm`、`.json`、`.xml`、`.yaml`、`.yml` 及主流源代码文件，另支持 `.zip` 整包导入。
+- **高频快捷操作**：
+  - **一键书签**：阅读 Markdown / PDF 时直接点击右上角 **书签图标** 添加，再次点击取消（自动以当前章节/页码命名）。
+  - **书架文档长按**：长按任意文档卡片可 **直接编辑 / 移至分组 / 分享原文件 / 移除文档**；左右滑动可快速移分组或删除。
+  - **分组长按管理**：在「筛选」面板长按任意分组胶囊可 **重命名 / 删除（保留文档）**；移至分组时支持直接 **「+ 新建分组并移入」**。
+  - **新建文档回车直建**：新建 `.md` 弹窗输入标题后按键盘回车直接创建并进入编辑。
+  - **智能搜索回退**：书架默认按标题搜索，标题无匹配时自动展示正文全文命中结果。
+  - **轻量编辑工具栏**：点击 **加粗 / 斜体 / 代码 / 代码块 / 标题 / 待办 / 引用 / 表格 / 分割线 / 插图 / 日期** 直接在光标处插入或包裹选中文字，光标自动落在标记中间且保持当前滚动位置。
+  - **Mermaid / SVG / 宽表缩放**：点击右上角 **全屏缩放** 进入独立画布，支持双指无损缩放、单指平移与双击复位。
+  - **桌面卡片**：添加 `2×2` 或 `2×4` 服务卡片到桌面，一键打开最近阅读 Top 3 或直达新建 `.md`。
 
 ---
 
-## 五、版本更新日志（Changelog）
+## 三、版本更新日志（Changelog）
 
-> 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+> 倒序排列：最新更新位于顶部。
+
+### `v1.9.4` (`versionCode: 1000022`) — 一键书签、去冗余操作、修复编辑光标跳转与精简 README
+- **修复轻量编辑跳回开头与只能文末追加（`EditorUtil.ts` / `ReaderPage.ets`）**：
+  - 根因：`TextArea({ text: this.editText })` 绑定 `@State` 后每次拼接字符串都会重置滚动位置并把光标丢回开头，且 `insertMdSnippet` 只在文末追加；
+  - 将 `TextArea` 改为初始化一次（`editInitText`）+ `TextAreaController` 增量操作（`deleteText` / `addText` / `caretPosition` / `scrollToVisible`），工具栏按钮加 `.focusable(false)` 保持键盘与焦点不丢失；
+  - 新增纯函数 `computeMdInsertEdit()` 支持光标处插入、选区包裹、空选区成对标记居中落点（如 `**|**`）与块级语法自动补换行（7 项 Node 断言自检通过）。
+- **阅读顶栏一键添加/取消书签（`ReaderPage.ets` / `PdfReaderPage.ets`）**：
+  - 在 Markdown / TXT / HTML / PDF 阅读页右上角紧挨「目录」新增直接可见的书签按钮（空心/实心双态），1 步添加或取消当前位置/页码书签，自动按当前章节标题或页码命名。
+- **消除书架多步冗余操作（`BookshelfTab.ets`）**：
+  - 文档卡片支持长按快捷菜单：**直接编辑 / 移至分组 / 分享原文件 / 移除文档**；
+  - 移至分组支持 **「+ 新建分组并移入」** 并在创建后自动归类；
+  - 按标题搜索无匹配时自动回退展示正文全文命中；新建文档标题支持键盘回车直建。
+- **精简 `README.md`**：移除开发环境、目录结构、CLI 命令等开发向内容，仅保留应用介绍、核心功能、快捷操作与完整版本更新日志。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 补齐 14 个新增词条（各 `542` 键，占位符校验通过）；版本递增至 `v1.9.4 (1000022)`，同步更新 `BackupService.ets` 与 `SettingsTab.ets`。
+- **验证**：`EditorUtil` 7 项自检通过；修复 2 条 CodeLinter 循环内读 `@State` 警告后 `make lint` 零缺陷；低内存编译成功（`16.0s`，峰值 RSS `732.2 MiB`），签名包 **`6,215,425` B (`5.93 MB`)**；真机 `8AZUT26815010264` 原地覆盖安装成功（`1000022 / 1.9.4`）；实测确认：书架卡片长按菜单完整可用、阅读页右上角书签按钮 1 步添加（实心图标 + `已添加书签`）/ 取消（`已取消当前位置书签`）、新建文档回车直达编辑、文中光标处点「加粗」精确生成 `FIRST_****SECOND` 且键盘不收起、继续键入精确落在标记内生成 `FIRST_**HI**SECOND`，临时文档已通过长按菜单清理，`hilog` 零崩溃。
 
 ### `v1.9.3` (`versionCode: 1000021`) — 修复切换语言后按钮未跟随更新并新增应用主题色设置
 - **全量修复 `@Builder` 语言实时响应性（全部视图 + `ThemeHelper.ets`）**：
