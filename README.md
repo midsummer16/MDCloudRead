@@ -6,10 +6,10 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 (`bundleName`) | `com.ztt.CloudRead`（**禁止修改**，确保覆盖升级与沙箱数据保留） |
-| 当前版本 | **`v1.8.3` (`versionCode: 1000015`)** |
+| 当前版本 | **`v1.8.4` (`versionCode: 1000016`)** |
 | SDK 基线 | `compatibleSdkVersion: "6.1.0(23)"` / `targetSdkVersion: "26.0.1"` |
 | 目标设备 | HarmonyOS 手机（真机实测 `VOL-AL00`，API 26） |
-| 安装包体（Debug 签名） | 约 **`5.5 MB`**（`5,715,460` 字节，0 第三方重型引擎） |
+| 安装包体（Debug 签名） | 约 **`5.5 MB`**（`5,715,128` 字节，0 第三方重型引擎） |
 | 开发环境 | Ubuntu 24.04 (`x86_64`) · 4GB RAM · Command Line Tools `26.0.1.450` |
 
 ---
@@ -155,6 +155,11 @@
 ## 五、版本更新日志（Changelog）
 
 > 倒序排列：后续新版本或修改记录请直接追加在本提示行下方、最新版本之上。
+
+### `v1.8.4` (`versionCode: 1000016`) — 放宽锚点伪标签过滤正则至含中文
+- **彻底清理中英文编号锚点伪标签（`StorageService.ets`）**：提取共享正则 `ANCHOR_SLUG_TAG_RE = /^\d+-[a-z0-9_\-\u4e00-\u9fa5]+$/i`，同时在 `normalizeDoc()` 与 `getAllTags()` 生效，使书架顶部标签栏与单篇文档卡片角标立即隐藏历史同步缓存中的 `#31-步骤一-定义副表拼接窗口`、`#323-sql函数的返回值类型是nullable` 等伪标签（保留 `#HarmonyOS`、`#2026`、`#学习笔记`、`#笔记-2026` 等正常标签）。
+- **版本与备份清单**：`app.json5` 递增至 `1000016 / "1.8.4"`，`SettingsTab.ets` 与 `BackupService.ets` 同步更新。
+- **验证**：`node` 正则自检 `ANCHOR_REGEX_SELF_CHECK_OK`；`make lint` 零缺陷；`make build` 成功（`16.6s`，总耗时 `0:18.78`，峰值 RSS `619.7 MiB`）；`make sign` 成功，签名包 **`5,715,128` B (`5.5 MB`)**；真机 `8AZUT26815010264` 原地覆盖安装 `hdc install -r` 成功（`bm dump` 确认 `1000016 / 1.8.4`），`uitest dumpLayout` 实测书架标签栏仅剩 `+ 分组`，中英文编号锚点伪标签全部清除。
 
 ### `v1.8.3` (`versionCode: 1000015`) — 真机全流程 QA 修复：目录弹窗、标签过滤与友好异常提示
 - **修复目录半模态关闭按钮遮挡（`ReaderPage.ets` / `PdfReaderPage.ets`）**：将 `.bindSheet` 的 `showClose` 设为 `false`，保留 `dragBar: true`、下拉、侧滑返回与点击空白处关闭，彻底消除系统圆形 `X` 按钮遮挡第 4 个页签 `双链(0)` 的问题。

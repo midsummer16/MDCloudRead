@@ -32,6 +32,8 @@ const KEY_INIT: string = 'builtin_seeded_v1';
 const KEY_SCHEMA_VERSION: string = 'schema_version';
 const SCHEMA_VERSION: number = 3;
 const BACKUP_FILE_NAME: string = 'cloudread_index_backup.json';
+// shortcut: hides all ^\d+- tags (e.g. #2026-note) until old cached repo docs are re-synced
+const ANCHOR_SLUG_TAG_RE: RegExp = /^\d+-[a-z0-9_\-\u4e00-\u9fa5]+$/i;
 
 interface IndexBackupPayload {
   schemaVersion?: number;
@@ -302,7 +304,7 @@ export class StorageService {
       remoteHref: raw.remoteHref,
       remoteEtag: raw.remoteEtag,
       localModified: raw.localModified ?? false,
-      tags: Array.isArray(raw.tags) ? raw.tags : [],
+      tags: Array.isArray(raw.tags) ? raw.tags.filter((t: string) => !ANCHOR_SLUG_TAG_RE.test(t)) : [],
       folderId: raw.folderId ?? ''
     };
   }
@@ -1204,8 +1206,8 @@ export class StorageService {
       if (tags && tags.length > 0) {
         for (let j = 0; j < tags.length; j++) {
           const t: string = tags[j];
-          // Filter anchor slugs like #1-our-philosophy already cached from older repo syncs
-          if (/^\d+-[a-z0-9-]+$/i.test(t)) {
+          // Filter anchor slugs like #1-our-philosophy or #31-步骤一-xxx already cached from older repo syncs
+          if (ANCHOR_SLUG_TAG_RE.test(t)) {
             continue;
           }
           const key: string = t.toLowerCase();
