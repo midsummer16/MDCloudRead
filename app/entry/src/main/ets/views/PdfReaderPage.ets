@@ -519,7 +519,7 @@ export struct PdfReaderPage {
       {
         content: {
           icon: this.doc?.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
-          label: L('收藏', this.appLang),
+          label: L(this.doc?.isFavorite ? '取消收藏' : '收藏', this.appLang),
           action: () => {
             if (this.doc) {
               const nextFav: boolean = StorageService.getInstance().toggleFavorite(this.doc.id);

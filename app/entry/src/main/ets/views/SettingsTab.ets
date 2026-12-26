@@ -377,6 +377,7 @@ export struct SettingsTab {
               }
               .width('100%')
               .onClick(() => {
+                this.showPrivacySheet = false;
                 this.showLangSheet = true;
               })
 
@@ -734,6 +735,7 @@ export struct SettingsTab {
               }
               .width('100%')
               .onClick(() => {
+                this.showLangSheet = false;
                 this.showPrivacySheet = true;
               })
             }
@@ -752,7 +754,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 事务完善、同步加固与代码精简', ['1.12.6'], this.appLang))
+            Text(Lf('版本 {0} · 事务完善、同步加固与代码精简', ['1.12.7'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -778,18 +780,19 @@ export struct SettingsTab {
       .backgroundColor($r('sys.color.background_secondary'))
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+      // Keep one bindSheet per component node so privacy sheet does not overwrite language picker.
+      .bindSheet($$this.showLangSheet, this.langSheetBuilder(), {
+        height: SheetSize.LARGE,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: $r('sys.color.background_secondary'),
+        onDisappear: () => {
+          this.showLangSheet = false;
+        }
+      })
     }
     .width('100%')
     .height('100%')
-    .bindSheet($$this.showLangSheet, this.langSheetBuilder(), {
-      height: SheetSize.LARGE,
-      dragBar: true,
-      showClose: false,
-      backgroundColor: $r('sys.color.background_secondary'),
-      onDisappear: () => {
-        this.showLangSheet = false;
-      }
-    })
     .bindSheet($$this.showPrivacySheet, this.privacySheetBuilder(), {
       height: SheetSize.LARGE,
       dragBar: true,

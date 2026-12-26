@@ -673,6 +673,14 @@ try {
   assert.ok(!shelfTab.includes('ImportService.importExternalUri('), 'BookshelfTab must not call synchronous importExternalUri');
   assert.ok(shelfTab.includes("AppStorage.get<boolean>('isAppLocked')"), 'BookshelfTab must respect privacy lock for pendingNewDoc');
 
+  const settingsTab = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/views/SettingsTab.ets'), 'utf8');
+  assert.ok(!/\}\)\s*\.bindSheet\(/.test(settingsTab), 'SettingsTab must not chain two bindSheet modifiers on the same node');
+  const readerPage = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/views/ReaderPage.ets'), 'utf8');
+  assert.ok(readerPage.includes("this.doc?.isFavorite ? '取消收藏' : '收藏'"), 'ReaderPage menu must toggle favorite label');
+  assert.ok(readerPage.includes('.bindSheet($$this.showStyleSheet, this.styleSheetBuilder(), {\n          height: SheetSize.LARGE,'), 'ReaderPage style sheet must use SheetSize.LARGE');
+  const pdfReaderPage = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/views/PdfReaderPage.ets'), 'utf8');
+  assert.ok(pdfReaderPage.includes("this.doc?.isFavorite ? '取消收藏' : '收藏'"), 'PdfReaderPage menu must toggle favorite label');
+
 // 5. i18n parity & placeholder consistency
 const locales = ['zh-Hant', 'en', 'ja', 'ko', 'ar', 'de', 'it', 'fr'];
 const i18nDir = path.join(ROOT, 'app/entry/src/main/resources/rawfile/i18n');

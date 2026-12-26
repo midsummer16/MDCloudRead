@@ -1478,7 +1478,7 @@ export struct ReaderPage {
       {
         content: {
           icon: this.doc?.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
-          label: L('收藏', this.appLang),
+          label: L(this.doc?.isFavorite ? '取消收藏' : '收藏', this.appLang),
           action: () => {
             if (this.doc) {
               const nextFav: boolean = StorageService.getInstance().toggleFavorite(this.doc.id);
@@ -2193,13 +2193,15 @@ export struct ReaderPage {
           left: Math.max(16, this.leftAvoidVp + 12),
           right: Math.max(16, this.rightAvoidVp + 12),
           top: 18,
-          bottom: 28
+          bottom: Math.max(48, this.bottomAvoidVp + 32)
         })
       }
       .width('100%')
       .alignItems(HorizontalAlign.Center)
     }
     .width('100%')
+    .height('100%')
+    .align(Alignment.Top)
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .backgroundColor($r('sys.color.background_secondary'))
@@ -2471,7 +2473,7 @@ export struct ReaderPage {
         .width('100%')
         .height('100%')
         .bindSheet($$this.showStyleSheet, this.styleSheetBuilder(), {
-          height: this.isLandscape ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
+          height: SheetSize.LARGE,
           dragBar: true,
           showClose: true,
           backgroundColor: $r('sys.color.background_secondary'),

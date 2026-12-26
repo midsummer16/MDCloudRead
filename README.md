@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.12.6` (`versionCode: 1000035`)** |
+| 当前版本 | **`v1.12.7` (`versionCode: 1000036`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 调试签名约 **`6.39 MB`**（`6,699,371` B）；上一正式 Release（`v1.12.3`）`.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
+| 安装包体 | 调试签名约 **`6.39 MB`**（`6,699,052` B）；上一正式 Release（`v1.12.3`）`.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
 
 ---
 
@@ -46,6 +46,17 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.7` (`versionCode: 1000036`) — 修复语言弹层闪退、排版弹层遮挡与收藏菜单文案
+- **设置页语言选择弹层闪退修复（`SettingsTab.ets`）**：根因为外层 `Column` 链式挂载了两个 `.bindSheet()`（`showLangSheet` 被 `showPrivacySheet` 覆盖）；将 `showLangSheet` 迁移至内层 `List` 节点（每节点仅保留一个 `bindSheet`），并在两侧点击时互斥关闭另一弹层。
+- **阅读器排版弹层滚动与底部安全留白修复（`ReaderPage.ets`）**：`showStyleSheet` 统一使用 `SheetSize.LARGE`，外层 `Scroll()` 补充 `.height('100%').align(Alignment.Top)`，内容底部留白改为 `Math.max(48, this.bottomAvoidVp + 32)`，确保底部「左右边距」滑块完整可见且可调节。
+- **右上角菜单动态收藏文案（`ReaderPage.ets` / `PdfReaderPage.ets`）**：菜单项 label 绑定为 `L(this.doc?.isFavorite ? '取消收藏' : '收藏', this.appLang)`（复用已有 8 语种 `'取消收藏'` 词条）。
+- **回归护栏与版本同步（`tests/run_tests.mjs` / `app.json5` / `BackupService.ets` / `SettingsTab.ets`）**：新增 `SettingsTab` 禁链式双 `bindSheet`、`ReaderPage` 排版弹层 `SheetSize.LARGE` 及 Markdown/PDF 收藏文案绑定静态断言；版本递增至 `v1.12.7 (1000036)`。
+- **验证与真机实测（`8AZUT26815010264`，`1320×2232`，`make run` 原地覆盖）**：
+  - `make test`：`ALL TESTS PASSED (i18n=675 keys x 8 locales)`；
+  - `make lint`：零缺陷（`No defects found in your code.`）；
+  - `make build && make sign`：`BUILD SUCCESSFUL in 21 s 482 ms`（总耗时 `0:23.71`，峰值 RSS `716.2 MiB`），签名调试包 **`6,699,052` B (`6.39 MB`)**；
+  - 真机验证：`bm dump` 确认 `1000036 / 1.12.7`；「应用语言」弹层稳定展开并完整展示全部 10 项；打开《欢迎使用 MD云阅读》实测右上角菜单 `取消收藏 → 收藏 → 取消收藏` 双向实时切换；「排版」弹层可平滑滚至底部，「左右边距」滑块位于 `[90,1890][1230,2010]` 留白充足；`hilog` 零 `FATAL/CPP_CRASH/JSERROR`。
 
 ### `v1.12.6` (`versionCode: 1000035`) — 修复底部悬浮毛玻璃胶囊右偏
 - **HDS 悬浮底栏居中修复（`Index.ets`）**：根因为 `v1.11.0` 新增的 `.barWidth('100%')` 与手机/中屏 `.barFloatingStyle({ barWidth: ... })` 冲突导致胶囊向右偏移并裁切；拆出 `@Builder renderTabContents()`，仅在 `lg` 竖排分栏下应用 `.vertical(true).barWidth(76)`，手机/`md` 分支省略 `.barWidth()` 与 `.vertical()` 并保留 `index: this.currentTab` 保持切屏页签一致。
