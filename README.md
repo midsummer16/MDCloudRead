@@ -73,7 +73,10 @@
   - `make test`：`ALL TESTS PASSED (i18n=675 keys x 8 locales)`；
   - `make lint`：退出码 `0`，零缺陷（`No defects found in your code.`）；
   - `make build && make sign`：`BUILD SUCCESSFUL in 25 s 6 ms`（总耗时 `0:27.26`，峰值 RSS **`609.9 MiB`**，较 `v1.12.4` 降 `139.7 MiB`），签名调试包 **`6,693,291` B (`6.38 MB`)**（较 `v1.12.4` 减少 `44,011` B）；
-  - 真机状态：执行时 `hdc list targets` 为 `[Empty]`，未连接设备，待连机后运行 `make run` 原地覆盖验收。
+  - **真机实测（`8AZUT26815010264`，`1320×2232`，`make run` 原地覆盖 `1.12.0 → 1.12.5`）**：
+    - `bm dump` 确认 `versionCode: 1000034 / versionName: "1.12.5"`、`continuable: true` 与 `CloudReadBackupExtension` 注册生效；原有 `midsummer16/MDCloudRead`（66 份文档 / 4 个子目录）与《欢迎使用 MD云阅读》（`7.7 KB`，`已读 77%`）完整保留；
+    - 通过：云端同步（API 403 回退直连 zipball 超时后旧 66 份文档无损保留并展示异常提示）、`RepoDetailPage`（HDS 标题栏与目录树）、新建 `QA_1125` → 未保存改动点顶栏「编辑」弹出 **「放弃未保存的修改？」** 确认框 → 保存预览（Frontmatter / `[!NOTE]` / 代码块 / 任务清单）、切换 **OLED纯黑** 对比度（`#5c9eff` Alert + `#000000` 纯黑底）、字号滑块（`17 → 21 px`）与恢复 `暖纸感`、长按删除 `QA_1125`（设置页回核 `67 篇 / 1 仓`、`6.19 MB`）、版本号 `1.12.5` 与 **「隐私声明」**（含 `ztt@njust.edu.cn`）；`hilog` 零 `FATAL/CPP_CRASH/JSERROR` 与安全初始化报错；
+    - 待修视觉项：截图发现底部 `HdsTabs` 悬浮毛玻璃胶囊向右偏移（仅包住右侧「设置」，源自 `v1.11.0` 新增的 `.barWidth('100%')` 与 `.barFloatingStyle` 冲突）；另因直连 GitHub 超时未实测远端 zipball `inspectZipCentralDirectory` / `zlib.getOriginalSize` 端到端解压路径。
 
 ### `v1.12.4` (`versionCode: 1000033`) — 事务式备份恢复、统一归档预检、WebDAV 导出提醒与异步拖放
 - **P1-1 事务式备份恢复与全量资源校验（`BackupTransactionUtil.ts` / `BackupService.ets`）**：
