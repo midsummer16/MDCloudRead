@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.9.7` (`versionCode: 1000025`)** |
+| 当前版本 | **`v1.10.0` (`versionCode: 1000026`)** |
 | 适用设备 | HarmonyOS 手机（浅/深色自适应，横竖屏与陀螺仪旋转） |
-| 安装包体 | 约 **`6.12 MB`**（`6,412,368` 字节，全离线渲染引擎） |
+| 安装包体 | 约 **`6.15 MB`**（`6,451,322` 字节，全离线渲染引擎） |
 
 ---
 
@@ -46,6 +46,14 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.10.0` (`versionCode: 1000026`) — HarmonyOS 5/6/7 合规收口、分层图标、欢迎文档 v3 与无障碍适配
+- **应用市场合规与隐私声明（`EntryAbility.ets` / `SettingsTab.ets` / `docs/PRIVACY_POLICY.md`）**：按已上架 AGC 托管规范，**不添加**自定义首启隐私弹窗；移除未使用的 `refreshClipboardFlag()`；在「设置 → 隐私与安全」新增只读 **「隐私声明」** 弹层（含联系邮箱 `ztt@njust.edu.cn`），新增根目录 `docs/PRIVACY_POLICY.md` 并替换历史版本占位邮箱。
+- **全面欢迎文档与编辑测试沙箱（`StorageService.ets`）**：`WELCOME_DOC_VERSION` 升级至 `3`，重写《欢迎使用 MD云阅读》覆盖 YAML Frontmatter、5 类 GitHub Alerts、行内排版、宽表格、TS/JSON 代码高亮、KaTeX 行内/块级公式、Mermaid 流程图与时序图、`<details>` 折叠、双链、脚注及文末 **「编辑测试沙箱」**；支持从 v1 / v2 自动平滑升级。
+- **分层图标、深色闪屏与系统配置（`app.json5` / `module.json5` / `layered_image.json` / `configuration.json`）**：将 `app_icon.png` 无损拆分为 `icon_background.png` + `icon_foreground.png` 并配置 `layered_image.json`（删除旧单图）；新增 `dark/element/color.json` 深色冷启动闪屏（`#000000`）；新增 `configuration.json`（`followSystem` / `fontSizeMaxScale: 1.75`）；清理 `module.json5` 重复 `viewData`/`FileOpen` 技能项（保留 18 条 `viewData` 含 `general.text`，拆出独立 `sendData`）。
+- **核心体验、安全与无障碍（`EntryAbility.ets` / `AppLockService.ets` / `WidgetCard.ets` / `ReaderPage.ets` / `BookshelfTab.ets` / `GitHubTab.ets` / `RepoDetailPage.ets` / `PdfReaderPage.ets` / `ThemeHelper.ets`）**：启动预加载 `webview.WebviewController.initializeWebEngine()` 并设置 `KeyboardAvoidMode.RESIZE`；`AppLockService` 改用 `cryptoFramework.createRandom()` 生成安全随机 `challenge`；桌面卡片支持 `2×2` 紧凑模式（最多 2 条）与深浅色语义强调色；`ReaderPage` 新增 `.onBackPressed()` 逐层关闭全屏预览 / 批注弹层 / 搜索栏；全应用纯图标按钮补齐 `.accessibilityText(...)` 与 `44–48vp` 触控热区（搜索框与 `PasteButton` 升至 `44vp`）；紧凑标签与底栏文字加 `.maxFontScale(1.3)`；弹窗取消按钮改用 `$r('sys.color.font_secondary')`，剪贴板改用 `setDataSync()`。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 同步补齐 23 个词条（各 **`645`** 键，占位符校验通过）；版本递增至 `v1.10.0 (1000026)`。
+- **验证**：`test_tier_b.mjs` + `test_v197.mjs` 全部通过；`make lint` 零缺陷（`No defects found in your code.`）；`make build` 成功（`20.6s`，总耗时 `0:22.94`，峰值 RSS `731.5 MiB`）；`make sign` 成功，签名包 **`6,451,322` B (`6.15 MB`)**。
 
 ### `v1.9.7` (`versionCode: 1000025`) — 档位 C 第一组 7 项修复与真机全链路验收
 - **多选导入逐项容错（A7，`ImportService.ets` / `Index.ets`）**：新增 `lastImportFailedCount`，循环内逐项 `try/catch` 并在失败时清理残留目录，按成功/失败数弹出精确提示，避免单个 URI 失效连带丢弃已导入文档。

@@ -31,9 +31,10 @@ const KEY_ANNOTATIONS: string = 'doc_annotations';
 const KEY_FOLDERS: string = 'shelf_folders';
 const KEY_SETTINGS: string = 'reader_settings';
 const KEY_FORM_IDS: string = 'widget_form_ids';
+const KEY_FORM_DIMS: string = 'widget_form_dims';
 const KEY_INIT: string = 'builtin_seeded_v1';
 const KEY_WELCOME_VERSION: string = 'builtin_welcome_ver';
-const WELCOME_DOC_VERSION: number = 2;
+const WELCOME_DOC_VERSION: number = 3;
 const KEY_SCHEMA_VERSION: string = 'schema_version';
 const SCHEMA_VERSION: number = 3;
 const BACKUP_FILE_NAME: string = 'cloudread_index_backup.json';
@@ -58,41 +59,63 @@ interface RankedSearchHit {
 
 const WELCOME_MARKDOWN: string = `---
 title: 欢迎使用 MD云阅读
-version: "1.9.1"
-tags: [指南, 示例]
+version: "1.10.0"
+tags: [指南, 示例, 测试]
 ---
 
 # 欢迎使用 MD云阅读
 
+> [!NOTE]
+> 本文既是 **MD云阅读** 全功能指南，也是一份完整的 **渲染与编辑测试文档**。你可以直接浏览下方全部语法效果，或点击右上角 **编辑** 在文末「编辑测试沙箱」体验实时分屏与快捷格式工具。
+
 > [!TIP]
-> 基于 **HarmonyOS Stage 模型**、**HDS 悬浮毛玻璃设计规范**、**离线 ArkWeb 引擎** 与 **原生 PDFKit** 打造的全能多格式技术文档阅读器。
+> 鸿蒙本地优先架构：所有文档、书签、四色批注、分组与偏好均保存在设备沙箱中；升级采用原地覆盖安装，数据完整保留。
+
+> [!IMPORTANT]
+> 云同步（Git 仓库 / WebDAV）与网页剪藏仅在你的设备与你配置的目标地址之间直连，不经过任何第三方中转服务器；私有凭据由 \`AssetStoreKit\` 加密托管。
+
+> [!WARNING]
+> 本版本已移除自定义首启隐私弹窗（符合应用市场托管规范），你随时可在 **设置 → 隐私与安全 → 隐私声明** 查看完整说明。
+
+> [!CAUTION]
+> 整库 \`.zip\` 备份为安全考虑会自动剔除 Git PAT 令牌与 WebDAV 密码；恢复备份至新设备后请重新填写凭据。
+
+---
 
 ## 核心能力速览
 
-- [x] **多格式离线阅读**：支持 Markdown、独立 SVG 矢量图、原生 PDF、代码 / JSON 折叠树、TXT / LOG、CSV / TSV 表格及离线 HTML
-- [x] **统一书架与云端双向同步**：支持 **GitHub / Gitee / GitLab / Gitea** 增量拉取（默认分支自动探测 + 目录树同步）与 **WebDAV**（坚果云 / Alist / NAS / Nextcloud）双向回推；同步资料按文件夹呈现
-- [x] **知识库与创作**：全格式书签、4 色划线批注与一键导出读书笔记、自定义分组与 \`#标签\`、Obsidian \`[[双链]]\` 与反向链接、横屏 50/50 分屏编辑与零权限相册插图
-- [x] **听书、隐私与系统集成**：离线语音朗读（媒体音量键控制 + \`AVSession\` 锁屏后台播控）、生物识别/PIN 应用隐私锁、\`PasteButton\` 智能剪贴板识别、\`2×2 / 2×4\` 桌面服务卡片与网页 URL 剪藏
-- [x] **多语言与舒适体验**：默认跟随系统语言，支持自定义 **简中 / 繁中 / English / 日本語 / 한국어 / العربية（RTL）/ Deutsch / Italiano / Français**；内置暖纸感 / 护眼绿 / OLED 纯黑主题、自定义本地字体与陀螺仪自动旋转
+- [x] **多格式离线阅读**：Markdown、独立 SVG 矢量图、原生 PDF（加密解锁 / 目录 / 双页）、代码 / JSON 折叠树、TXT / LOG、CSV / TSV 表格及离线 HTML
+- [x] **统一书架与云端同步**：**GitHub / Gitee / GitLab / Gitea** 增量拉取（默认分支自动探测 + 目录树）与 **WebDAV**（坚果云 / Alist / NAS / Nextcloud）双向回推与冲突副本保护
+- [x] **知识库与创作**：全格式书签、4 色划线批注与读书笔记导出、自定义分组与 \`#标签\`、Obsidian \`[[双链]]\` 与反向链接、横屏 50/50 分屏编辑与零权限相册插图
+- [x] **听书、隐私与系统集成**：离线语音朗读（媒体音量键控制 + \`AVSession\` 锁屏播控）、生物识别/PIN 应用隐私锁、\`PasteButton\` 智能粘贴、\`2×2 / 2×4\` 深浅色桌面卡片与网页 URL 剪藏
+- [x] **多语言、无障碍与大字号**：跟随系统或手动切换 10 种语言（含阿拉伯语 RTL）、6 套语义主题色、暖纸感 / 护眼绿 / OLED 纯黑、自定义本地字体、陀螺仪自动旋转与系统字体缩放适配
 
 ---
 
-## 1. 核心能力与架构一览
+## 1. 行内排版测试
 
-| 模块 | 核心能力 | 实现技术 |
-| :--- | :--- | :--- |
-| 主框架与视觉 | 悬浮毛玻璃 \`HdsTabs\`、全容器弹性回弹、10 种语言与 RTL 适配 | \`@kit.UIDesignKit\` + \`@kit.LocalizationKit\` |
-| 多格式阅读 | MD（表格/公式/Mermaid/Alerts/折叠/脚注）、SVG 无损缩放、代码/JSON 树、CSV 排序筛选、离线 HTML | 离线 \`ArkWeb\` + \`rawfile\` |
-| 原生 PDF | 加密解锁、目录与页码书签、滑块跳页、文内搜索、单/双页与连续滚动 | \`@kit.PDFKit\` |
-| 云端同步 | 多 Git 平台（PAT 加密、镜像加速、分支自动探测）、WebDAV 双向同步与冲突副本保护 | \`NetworkKit\` + \`RCP\` + \`AssetStoreKit\` |
-| 离线朗读与播控 | 分段朗读、倍速切换、媒体音量通道、锁屏与通知栏后台播控 | \`CoreSpeechKit\` + \`AVSessionKit\` + \`BackgroundTasksKit\` |
-| 安全与备份 | 生物识别/PIN 应用锁、整库 \`.zip\` 备份恢复（自动剔除私有凭据）、文件管理多格式直开 | \`UserAuthenticationKit\` + \`zlib\` + \`FileOpen\` |
-
-> 提示：点击本表格右上角 **全屏表格**，体验双指无损缩放与拖拽查看宽表。
+普通文本、**粗体强调**、*斜体文字*、***粗斜体组合***、~~删除线~~、\`行内代码 inlineCode()\`、键盘按键 <kbd>Ctrl</kbd>+<kbd>S</kbd>、以及 [HarmonyOS 开发者文档](https://developer.huawei.com/)。
 
 ---
 
-## 2. 代码高亮、行号、折叠与一键复制
+## 2. 宽表格测试（全屏缩放 / 排序）
+
+| 模块 | 核心能力 | 关键 Kit / 技术 | 默认支持 | 备注 |
+| :--- | :--- | :--- | :---: | :--- |
+| 主框架与视觉 | 悬浮毛玻璃 \`HdsTabs\`、弹性回弹、10 语言与 RTL | \`@kit.UIDesignKit\` + \`@kit.LocalizationKit\` | ✅ | 支持深浅色冷启闪屏 |
+| 多格式阅读 | MD / SVG / 代码树 / CSV 筛选 / 离线 HTML | 离线 \`ArkWeb\` + \`rawfile\` | ✅ | 预加载引擎提速 |
+| 原生 PDF | 加密解锁、目录与页码书签、文内搜索、双页 | \`@kit.PDFKit\` | ✅ | 支持连续滚动 |
+| 云端同步 | 多 Git 平台与 WebDAV 双向同步、412 冲突副本 | \`NetworkKit\` + \`RCP\` + \`AssetStoreKit\` | ✅ | 凭据加密不落备份 |
+| 离线听书 | 分段朗读、倍速、媒体音量通道、锁屏播控 | \`CoreSpeechKit\` + \`AVSessionKit\` | ✅ | 后台持续播放 |
+| 隐私与安全 | 生物识别/PIN 应用锁、随机 challenge、整库备份 | \`UserAuthKit\` + \`CryptoArchitectureKit\` | ✅ | 卡片自动脱敏 |
+
+> 点击本表格右上角 **全屏表格**，体验双指缩放与横向拖拽。
+
+---
+
+## 3. 代码高亮与折叠测试
+
+### TypeScript（ArkTS）
 
 \`\`\`typescript
 import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
@@ -103,30 +126,43 @@ export struct CloudReadSample {
 
   build() {
     Column({ space: 12 }) {
-      Text(\`MD云阅读 v1.9.1 已就绪: \${this.count}\`)
+      Text(\`MD云阅读 v1.10.0 已就绪: \${this.count}\`)
         .fontColor($r('sys.color.font_primary'))
     }
   }
 }
 \`\`\`
 
+### JSON
+
+\`\`\`json
+{
+  "app": "MD云阅读",
+  "bundleName": "com.ztt.CloudRead",
+  "version": "1.10.0",
+  "features": ["markdown", "svg", "pdf", "git-sync", "webdav", "tts", "app-lock"],
+  "contact": "ztt@njust.edu.cn"
+}
+\`\`\`
+
 ---
 
-## 3. 离线 KaTeX 数学公式
+## 4. 离线 KaTeX 数学公式
 
 行内公式：质能方程 $E = mc^2$ 与欧拉恒等式 $e^{i\\pi} + 1 = 0$。
 
-块级高斯积分公式：
+块级高斯积分与正态分布：
 
 $$
-\\int_{-\\infty}^{+\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}
+\\int_{-\\infty}^{+\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}, \\qquad
+f(x) = \\frac{1}{\\sigma\\sqrt{2\\pi}}\\exp\\!\\left(-\\frac{(x-\\mu)^2}{2\\sigma^2}\\right)
 $$
 
 ---
 
-## 4. 离线 Mermaid 流程图
+## 5. 离线 Mermaid 图表（支持全屏缩放）
 
-> 点击下方流程图右上角 **全屏缩放**，即可在独立画布中双指放大、拖动或双击复位。
+### 流程图（flowchart LR）
 
 \`\`\`mermaid
 flowchart LR
@@ -137,34 +173,62 @@ flowchart LR
   E --> F["书签 / 批注 / 双链 / 朗读"]
 \`\`\`
 
+### 时序图（sequenceDiagram）
+
+\`\`\`mermaid
+sequenceDiagram
+  participant U as 用户
+  participant S as 书架
+  participant W as ArkWeb 引擎
+  participant T as 离线朗读 TTS
+  U->>S: 点击文档或快捷打开
+  S->>W: 载入本地正文与批注
+  W-->>U: 渲染目录 / 公式 / 图表
+  U->>T: 启动朗读并锁屏
+  T-->>U: AVSession 持续播控
+\`\`\`
+
 ---
 
-## 5. 折叠面板、脚注与双链体验
+## 6. 折叠面板、脚注与双链测试
 
 <details>
 <summary>点击展开：支持的文件格式与导出能力</summary>
 
 - **文档与矢量**：\`.md\`、\`.markdown\`、\`.svg\`（可导出高清 PNG / 系统分享）、\`.pdf\`
-- **代码与配置**：\`.json\`（支持格式化与折叠树）、\`.xml\`、\`.yaml\`、\`.ts/.ets/.js/.py/.c/.cpp/.go/.rs/.sql\` 等 38 种语言
-- **纯文本与表格**：\`.txt\`、\`.log\`、\`.csv\`、\`.tsv\`（智能排序、筛选、分页加载）
-- **网页与整包**：离线 \`.html\`（禁用脚本安全清洗）、含配图 \`.zip\` 文档包
+- **代码与配置**：\`.json\`（格式化与折叠树）、\`.xml\`、\`.yaml\`、\`.ts/.ets/.js/.py/.c/.cpp/.go/.rs/.sql\` 等 38 种语言
+- **纯文本与表格**：\`.txt\`、\`.log\`、\`.csv\`、\`.tsv\`（排序、筛选、分页）
+- **网页与整包**：离线 \`.html\`（安全清洗）、含配图 \`.zip\` 文档包
 
 </details>
 
-尝试点击双链跳转回本文：[[欢迎使用 MD云阅读]]，也可以点击右上角脚注标号体验页内跳转[^1]。
+尝试点击双链跳转回本文：[[欢迎使用 MD云阅读]]，也可以点击脚注标号体验页内跳转[^1]。
 
-[^1]: MD云阅读所有本地文档、批注与配置均保存在设备沙箱中，应用升级时采用原地覆盖安装（保留全部数据），并支持随时导出整库 \`.zip\` 备份。
+[^1]: 本应用所有本地文档、批注与配置均保存在设备沙箱中；如有疑问请联系 \`ztt@njust.edu.cn\`。
 
 ---
 
-## 6. 常用手势与操作速查
+## 7. 常用手势与操作速查
 
-1. **目录与知识库**：点击右上角 **目录** 按钮，可切换「目录 / 书签 / 批注 / 双链」4 个页签。
-2. **划词高亮与批注**：在正文中长按选中文本，**四色高亮栏自动出现在选区下方**（避免遮挡系统「复制 / 全选」菜单），支持一键划线或写批注并汇总导出为读书笔记 \`.md\`。
-3. **沉浸阅读**：点击正文空白段落可隐藏/恢复顶栏；横屏编辑 Markdown 自动开启 50/50 分屏实时预览并支持从相册插图。
-4. **排版与多语言**：点击 **排版** 可切换暖纸感 / 护眼绿 / OLED 纯黑、自定义本地字体、代码折叠、中英文混排空格与屏幕旋转；前往 **设置 → 应用语言** 可实时切换语言。
-5. **听书与隐私**：点击 **朗读** 开启离线听书并支持锁屏后台控制；在 **设置 → 隐私与安全** 可启用指纹 / 人脸 / 密码应用锁。
-6. **智能粘贴与云同步**：书架点击 **粘贴** 自动识别 Git 仓库、网页剪藏链接或笔记文本；在 **云同步** 配置仓库或 WebDAV 后，同步资料自动按文件夹聚合在书架中。
+1. **目录与知识库**：点击右上角 **目录** 按钮，切换「目录 / 书签 / 批注 / 双链」4 个页签；长按目录项可快速加书签。
+2. **划词高亮与批注**：在正文长按选中文本，**四色高亮栏出现在选区下方**（避免遮挡系统「复制 / 全选」），可汇总导出为读书笔记 \`.md\`。
+3. **沉浸与快捷编辑**：点击空白段落隐藏/恢复顶栏；横屏编辑 Markdown 自动开启 50/50 分屏预览，快捷按钮均在当前光标处插入。
+4. **排版、旋转与语言**：在 **排版** 面板切换阅读背景、本地字体、代码折叠、混排空格与屏幕旋转；前往 **设置** 可切换语言、主题色与隐私锁。
+5. **返回键层级**：阅读页按系统返回键会依次关闭图片/图表全屏预览、批注弹层与文内搜索栏，再返回书架。
+6. **智能粘贴与云同步**：书架点击 **粘贴** 自动识别 Git 仓库、网页剪藏链接或笔记文本；长按书架文档/目录/分组可唤起快捷操作菜单。
+
+---
+
+## 8. ✏️ 编辑测试沙箱
+
+> 以下区域专供你在「编辑模式」下实测光标处插入 **加粗 / 斜体 / 行内代码 / 列表 / 引用 / 链接 / 代码块 / 相册插图** 以及放弃修改确认弹窗与自动保存：
+
+- [ ] 待测项 A：把光标放在这里，点击「加粗」或「斜体」按钮测试光标插入
+- [ ] 待测项 B：在下一行输入 \`-\` 或点击「待办列表」新增任务
+- [ ] 待测项 C：切换横屏查看左侧编辑、右侧实时渲染效果
+- [ ] 待测项 D：点击「取消」确认是否弹出「放弃未保存修改」提示
+
+<!-- 可以在此处自由涂鸦测试，不会影响上方功能示例 -->
 `;
 
 export function createDefaultSettings(): ReaderSettings {
@@ -525,7 +589,9 @@ export class StorageService {
           const target: DocItem = existingDocs[idx];
           try {
             const oldText: string = fileIo.accessSync(target.filePath) ? fileIo.readTextSync(target.filePath) : '';
-            if (oldText.indexOf('## 核心能力速览') >= 0 && oldText.indexOf('## 5. 快速体验提示') >= 0) {
+            const isBuiltinV1: boolean = oldText.indexOf('## 核心能力速览') >= 0 && oldText.indexOf('## 5. 快速体验提示') >= 0;
+            const isBuiltinV2: boolean = oldText.indexOf('## 核心能力速览') >= 0 && oldText.indexOf('## 6. 常用手势与操作速查') >= 0;
+            if (isBuiltinV1 || isBuiltinV2) {
               this.ensureDir(target.baseDir);
               this.writeTextFile(target.filePath, WELCOME_MARKDOWN);
               const updatedStat: fileIo.Stat = fileIo.statSync(target.filePath);
@@ -1610,11 +1676,54 @@ export class StorageService {
     }
     const ids: Array<string> = this.getFormIds().filter((id: string) => id !== formId);
     this.prefs.putSync(KEY_FORM_IDS, JSON.stringify(ids));
+    const dims: Record<string, number> = this.getFormDimensionsMap();
+    if (dims[formId] !== undefined) {
+      const nextDims: Record<string, number> = {};
+      const keys: Array<string> = Object.keys(dims);
+      for (let i = 0; i < keys.length; i++) {
+        const k: string = keys[i];
+        if (k !== formId) {
+          nextDims[k] = dims[k];
+        }
+      }
+      this.prefs.putSync(KEY_FORM_DIMS, JSON.stringify(nextDims));
+    }
     this.prefs.flushSync();
   }
 
-  buildWidgetPayload(): WidgetCardPayload {
+  private getFormDimensionsMap(): Record<string, number> {
+    if (!this.prefs) {
+      return {};
+    }
+    const raw: string = this.prefs.getSync(KEY_FORM_DIMS, '{}') as string;
+    try {
+      const parsed: Record<string, number> = JSON.parse(raw) as Record<string, number>;
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  setFormDimension(formId: string, dim: number): void {
+    if (!this.prefs || formId.length === 0) {
+      return;
+    }
+    const dims: Record<string, number> = this.getFormDimensionsMap();
+    dims[formId] = dim;
+    this.prefs.putSync(KEY_FORM_DIMS, JSON.stringify(dims));
+    this.prefs.flushSync();
+  }
+
+  getFormDimension(formId: string): number {
+    const dims: Record<string, number> = this.getFormDimensionsMap();
+    return dims[formId] ?? 0;
+  }
+
+  buildWidgetPayload(isCompact: boolean = false, isDarkOverride?: boolean): WidgetCardPayload {
     const settings: ReaderSettings = this.getSettings();
+    const isDark: boolean = isDarkOverride ?? (AppStorage.get<boolean>('isDarkMode') ?? settings.themeMode === 'dark');
+    const preset = getAccentPreset(settings.accentColor);
+    const accentHex: string = isDark ? preset.darkFill : preset.lightFill;
     if (settings.appLockEnabled) {
       return {
         count: 0,
@@ -1632,21 +1741,23 @@ export class StorageService {
         emptyTitle: L('隐私锁已开启'),
         emptyDesc: L('点击验证身份后查看文档'),
         isRtl: isRtlLang(),
-        accentColor: getAccentPreset(settings.accentColor).lightFill
+        accentColor: accentHex,
+        isCompact: isCompact
       };
     }
+    const maxItems: number = isCompact ? 2 : 3;
     const picked: Array<DocItem> = [];
     const seen: Set<string> = new Set<string>();
     const recent: Array<DocItem> = this.getRecentDocs();
-    for (let i = 0; i < recent.length && picked.length < 3; i++) {
+    for (let i = 0; i < recent.length && picked.length < maxItems; i++) {
       if (!seen.has(recent[i].id)) {
         seen.add(recent[i].id);
         picked.push(recent[i]);
       }
     }
-    if (picked.length < 3) {
+    if (picked.length < maxItems) {
       const all: Array<DocItem> = this.getAllShelfDocs();
-      for (let i = 0; i < all.length && picked.length < 3; i++) {
+      for (let i = 0; i < all.length && picked.length < maxItems; i++) {
         if (!seen.has(all[i].id)) {
           seen.add(all[i].id);
           picked.push(all[i]);
@@ -1668,15 +1779,16 @@ export class StorageService {
       item1Id: picked.length > 1 ? picked[1].id : '',
       item1Title: picked.length > 1 ? picked[1].title : '',
       item1Meta: picked.length > 1 ? formatMeta(picked[1]) : '',
-      item2Id: picked.length > 2 ? picked[2].id : '',
-      item2Title: picked.length > 2 ? picked[2].title : '',
-      item2Meta: picked.length > 2 ? formatMeta(picked[2]) : '',
+      item2Id: !isCompact && picked.length > 2 ? picked[2].id : '',
+      item2Title: !isCompact && picked.length > 2 ? picked[2].title : '',
+      item2Meta: !isCompact && picked.length > 2 ? formatMeta(picked[2]) : '',
       appTitle: L('MD云阅读'),
       newBtn: L('+ 新建'),
       emptyTitle: L('暂无最近文档'),
       emptyDesc: L('点击打开书架开始阅读'),
       isRtl: isRtlLang(),
-      accentColor: getAccentPreset(this.getSettings().accentColor).lightFill
+      accentColor: accentHex,
+      isCompact: isCompact
     };
   }
 

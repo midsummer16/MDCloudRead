@@ -114,7 +114,7 @@ export class BackupService {
 
       const manifest: BackupManifest = {
         schemaVersion: 3,
-        appVersion: '1.9.7',
+        appVersion: '1.10.0',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),
@@ -210,7 +210,7 @@ export class BackupService {
           lang
         ),
         [
-          { text: L('取消', lang), color: '#5C6270' },
+          { text: L('取消', lang), color: $r('sys.color.font_secondary') },
           { text: L('智能合并', lang), color: '#0A59F7' },
           { text: L('覆盖恢复', lang), color: '#E84026' }
         ]

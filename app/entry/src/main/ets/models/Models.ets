@@ -248,4 +248,5 @@ export interface WidgetCardPayload {
   emptyDesc?: string;
   isRtl?: boolean;
   accentColor?: string;
+  isCompact?: boolean;
 }

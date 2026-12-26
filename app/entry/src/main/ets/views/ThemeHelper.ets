@@ -209,7 +209,7 @@ export async function confirmActionDialog(
   confirmColor: string = '#E84026'
 ): Promise<boolean> {
   const idx: number = await chooseDialogOption(uiCtx, title, message, [
-    { text: cancelText, color: '#5C6270' },
+    { text: cancelText, color: $r('sys.color.font_secondary') },
     { text: confirmText, color: confirmColor }
   ]);
   return idx === 1;
@@ -219,7 +219,7 @@ export function copyTextToClipboard(text: string): boolean {
   try {
     const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
     const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
-    pb.setData(data);
+    pb.setDataSync(data);
     return true;
   } catch {
     return false;

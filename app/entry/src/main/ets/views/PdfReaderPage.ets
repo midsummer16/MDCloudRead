@@ -619,6 +619,8 @@ export struct PdfReaderPage {
                     }
                     .width(28)
                     .height(28)
+                    .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
+                    .accessibilityText(L('删除书签', this.appLang))
                     .backgroundColor(Color.Transparent)
                     .onClick(() => {
                       StorageService.getInstance().deleteBookmark(bm.id);
@@ -960,6 +962,8 @@ export struct PdfReaderPage {
               }
               .width(32)
               .height(32)
+              .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+              .accessibilityText(L('上一处', this.appLang))
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onClick(() => {
                 this.stepPdfSearch(-1);
@@ -971,6 +975,8 @@ export struct PdfReaderPage {
               }
               .width(32)
               .height(32)
+              .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+              .accessibilityText(L('下一处', this.appLang))
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onClick(() => {
                 this.stepPdfSearch(1);
@@ -982,6 +988,8 @@ export struct PdfReaderPage {
               }
               .width(32)
               .height(32)
+              .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+              .accessibilityText(L('关闭搜索', this.appLang))
               .backgroundColor(Color.Transparent)
               .onClick(() => {
                 this.showSearchBar = false;

@@ -19,6 +19,7 @@ struct WidgetCard {
   @LocalStorageProp('emptyDesc') emptyDesc: string = '点击打开书架开始阅读';
   @LocalStorageProp('isRtl') isRtl: boolean = false;
   @LocalStorageProp('accentColor') accentColor: string = '#0A59F7';
+  @LocalStorageProp('isCompact') isCompact: boolean = false;
 
   @Builder
   private docRow(docId: string, title: string, meta: string) {
@@ -113,7 +114,7 @@ struct WidgetCard {
           if (this.item1Id.length > 0) {
             this.docRow(this.item1Id, this.item1Title, this.item1Meta)
           }
-          if (this.item2Id.length > 0) {
+          if (!this.isCompact && this.item2Id.length > 0) {
             this.docRow(this.item2Id, this.item2Title, this.item2Meta)
           }
         }

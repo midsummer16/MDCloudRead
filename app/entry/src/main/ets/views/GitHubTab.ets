@@ -261,6 +261,7 @@ export struct GitHubTab {
     .backgroundColor($r('sys.color.alert'))
     .borderRadius(18)
     .margin({ left: 8 })
+    .accessibilityText(L('移除仓库', this.appLang))
     .onClick(async () => {
       const ok: boolean = await confirmActionDialog(
         this.getUIContext(),
@@ -290,6 +291,7 @@ export struct GitHubTab {
     .backgroundColor($r('sys.color.alert'))
     .borderRadius(18)
     .margin({ left: 8 })
+    .accessibilityText(L('移除网盘', this.appLang))
     .onClick(async () => {
       const ok: boolean = await confirmActionDialog(
         this.getUIContext(),
@@ -495,6 +497,8 @@ export struct GitHubTab {
                       }
                       .width(34)
                       .height(34)
+                      .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
+                      .accessibilityText(L('立即同步', this.appLang))
                       .backgroundColor($r('sys.color.comp_background_tertiary'))
                       .onClick(() => {
                         this.triggerSyncWebDav(cfg);
@@ -507,6 +511,8 @@ export struct GitHubTab {
                       }
                       .width(34)
                       .height(34)
+                      .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
+                      .accessibilityText(L('编辑配置', this.appLang))
                       .backgroundColor(Color.Transparent)
                       .onClick(() => {
                         this.editingWebDav = cfg;
@@ -650,6 +656,8 @@ export struct GitHubTab {
                       }
                       .width(34)
                       .height(34)
+                      .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
+                      .accessibilityText(L('立即同步', this.appLang))
                       .backgroundColor($r('sys.color.comp_background_tertiary'))
                       .onClick(() => {
                         this.triggerSyncRepo(repo);
@@ -662,6 +670,8 @@ export struct GitHubTab {
                       }
                       .width(34)
                       .height(34)
+                      .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
+                      .accessibilityText(L('编辑配置', this.appLang))
                       .backgroundColor(Color.Transparent)
                       .onClick(() => {
                         this.editingRepo = repo;

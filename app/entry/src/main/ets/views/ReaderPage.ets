@@ -341,7 +341,7 @@ export struct ReaderPage {
       try {
         const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
         const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, code);
-        pb.setData(data);
+        pb.setDataSync(data);
         showToastMsg(this.getUIContext(), L('代码已复制到剪贴板', this.appLang));
       } catch {
         showToastMsg(this.getUIContext(), L('复制失败', this.appLang));
@@ -370,7 +370,7 @@ export struct ReaderPage {
       try {
         const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
         const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url);
-        pb.setData(data);
+        pb.setDataSync(data);
         showToastMsg(this.getUIContext(), Lf('已复制外链: {0}', [url], this.appLang));
       } catch {
         showToastMsg(this.getUIContext(), url);
@@ -1598,6 +1598,8 @@ export struct ReaderPage {
                       }
                       .width(28)
                       .height(28)
+                      .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
+                      .accessibilityText(L('删除书签', this.appLang))
                       .backgroundColor(Color.Transparent)
                       .onClick(() => {
                         StorageService.getInstance().deleteBookmark(bm.id);
@@ -1700,6 +1702,8 @@ export struct ReaderPage {
                       }
                       .width(28)
                       .height(28)
+                      .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
+                      .accessibilityText(L('删除批注', this.appLang))
                       .backgroundColor(Color.Transparent)
                       .onClick(() => {
                         StorageService.getInstance().deleteAnnotation(ann.id);
@@ -2141,6 +2145,8 @@ export struct ReaderPage {
               }
               .width(32)
               .height(32)
+              .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+              .accessibilityText(L('上一处', this.appLang))
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onClick(() => {
                 this.webController.runJavaScript('window.crSearchNav(-1)').catch(() => {
@@ -2154,6 +2160,8 @@ export struct ReaderPage {
               }
               .width(32)
               .height(32)
+              .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+              .accessibilityText(L('下一处', this.appLang))
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onClick(() => {
                 this.webController.runJavaScript('window.crSearchNav(1)').catch(() => {
@@ -2167,6 +2175,8 @@ export struct ReaderPage {
               }
               .width(32)
               .height(32)
+              .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+              .accessibilityText(L('关闭搜索', this.appLang))
               .backgroundColor(Color.Transparent)
               .onClick(() => {
                 this.showSearchBar = false;
@@ -2428,6 +2438,8 @@ export struct ReaderPage {
               }
               .width(34)
               .height(34)
+              .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
+              .accessibilityText(L('上一段', this.appLang))
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onClick(() => {
                 this.ttsService.jumpDelta(-1);
@@ -2440,6 +2452,8 @@ export struct ReaderPage {
               }
               .width(38)
               .height(38)
+              .responseRegion({ x: -5, y: -5, width: 48, height: 48 })
+              .accessibilityText(L(this.ttsStatus.isPlaying ? '暂停朗读' : '继续朗读', this.appLang))
               .backgroundColor(this.appAccent)
               .onClick(() => {
                 if (this.ttsStatus.isPlaying) {
@@ -2456,6 +2470,8 @@ export struct ReaderPage {
               }
               .width(34)
               .height(34)
+              .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
+              .accessibilityText(L('下一段', this.appLang))
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onClick(() => {
                 this.ttsService.jumpDelta(1);
@@ -2485,6 +2501,8 @@ export struct ReaderPage {
               }
               .width(30)
               .height(30)
+              .responseRegion({ x: -7, y: -7, width: 44, height: 44 })
+              .accessibilityText(L('停止朗读', this.appLang))
               .backgroundColor(Color.Transparent)
               .onClick(() => {
                 this.ttsService.stopAndRelease();
@@ -2555,6 +2573,8 @@ export struct ReaderPage {
             }
             .width(40)
             .height(40)
+            .responseRegion({ x: -4, y: -4, width: 48, height: 48 })
+            .accessibilityText(L('关闭预览', this.appLang))
             .backgroundColor('#66000000')
             .margin({ top: this.topAvoidVp + 16, right: 16 })
             .onClick(() => {
@@ -2582,6 +2602,8 @@ export struct ReaderPage {
                 }
                 .width(30)
                 .height(30)
+                .responseRegion({ x: -7, y: -7, width: 44, height: 44 })
+                .accessibilityText(L('关闭', this.appLang))
                 .backgroundColor(Color.Transparent)
                 .onClick(() => {
                   this.showNoteOverlay = false;
@@ -2738,6 +2760,25 @@ export struct ReaderPage {
           value: this.buildMenuItems()
         }
       }
+    })
+    .onBackPressed(() => {
+      if (this.previewImageSrc.length > 0) {
+        this.previewImageSrc = '';
+        return true;
+      }
+      if (this.showNoteOverlay) {
+        this.showNoteOverlay = false;
+        return true;
+      }
+      if (this.showSearchBar) {
+        this.showSearchBar = false;
+        this.searchKeyword = '';
+        this.webController.runJavaScript(`window.crSearch('')`).catch(() => {
+          // ignore search clear error
+        });
+        return true;
+      }
+      return false;
     })
     .onReady((ctx: NavDestinationContext) => {
       this.settings = StorageService.getInstance().getSettings();

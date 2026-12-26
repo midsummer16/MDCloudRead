@@ -48,6 +48,7 @@ export struct SettingsTab {
   @State mirrorDraft: string = '';
   @State togglingLock: boolean = false;
   @State showLangSheet: boolean = false;
+  @State showPrivacySheet: boolean = false;
 
   aboutToAppear(): void {
     this.reload();
@@ -194,9 +195,100 @@ export struct SettingsTab {
   }
 
   @Builder
+  private privacySheetBuilder() {
+    Column({ space: 12 }) {
+      Text(L('隐私声明', this.appLang))
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('sys.color.font_primary'))
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 16, bottom: 4 })
+
+      Scroll() {
+        Column({ space: 12 }) {
+          Column({ space: 6 }) {
+            Text(L('数据本地优先存储', this.appLang))
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+            Text(L('MD云阅读不设任何开发者自建后端服务器，不收集、不追踪、不上传您的个人身份信息或文档内容。所有文档、书签、批注与偏好仅保存在设备沙箱中。', this.appLang))
+              .fontSize(13)
+              .lineHeight(20)
+              .fontColor($r('sys.color.font_secondary'))
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(16)
+
+          Column({ space: 6 }) {
+            Text(L('云端同步与剪藏直连', this.appLang))
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+            Text(L('仅在您主动配置或触发 Git 仓库同步、WebDAV 双向同步与网页 URL 剪藏时，由设备直连您指定的目标服务；私有令牌与密码通过系统 AssetStoreKit 加密托管且不写入整库备份。', this.appLang))
+              .fontSize(13)
+              .lineHeight(20)
+              .fontColor($r('sys.color.font_secondary'))
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(16)
+
+          Column({ space: 6 }) {
+            Text(L('最小权限原则', this.appLang))
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+            Text(L('仅使用网络访问、网络状态检测（仅 Wi-Fi 同步）、后台音频播控（离线朗读锁屏控制）与生物识别/锁屏验证（应用隐私锁）；文件导入、相册插图与剪贴板识别均通过零权限系统控件完成。', this.appLang))
+              .fontSize(13)
+              .lineHeight(20)
+              .fontColor($r('sys.color.font_secondary'))
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(16)
+
+          Column({ space: 6 }) {
+            Text(L('开发者联系方式', this.appLang))
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+            Text(Lf('联系邮箱：{0}', ['ztt@njust.edu.cn'], this.appLang))
+              .fontSize(13)
+              .fontColor(this.appAccentText)
+              .copyOption(CopyOptions.LocalDevice)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(16)
+          .backgroundColor($r('sys.color.comp_background_list_card'))
+          .borderRadius(16)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+    }
+    .width('100%')
+    .height('100%')
+    .direction(this.appLang === 'ar' ? Direction.Rtl : Direction.Ltr)
+    .backgroundColor($r('sys.color.background_secondary'))
+  }
+
+  @Builder
   private themeChip(labelKey: string, mode: ThemeModeSetting) {
     Text(L(labelKey, this.appLang))
       .fontSize(13)
+      .maxFontScale(1.3)
       .fontWeight(this.settings.themeMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.themeMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
       .backgroundColor(this.settings.themeMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
@@ -215,6 +307,7 @@ export struct SettingsTab {
   private orientationChip(labelKey: string, mode: OrientationModeSetting) {
     Text(L(labelKey, this.appLang))
       .fontSize(13)
+      .maxFontScale(1.3)
       .fontWeight(this.settings.orientationMode === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.orientationMode === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
       .backgroundColor(this.settings.orientationMode === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
@@ -232,6 +325,7 @@ export struct SettingsTab {
   private readerThemeChip(labelKey: string, mode: ReaderThemeMode) {
     Text(L(labelKey, this.appLang))
       .fontSize(12)
+      .maxFontScale(1.3)
       .fontWeight(this.settings.readerTheme === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.settings.readerTheme === mode ? $r('sys.color.font_on_primary') : $r('sys.color.font_secondary'))
       .backgroundColor(this.settings.readerTheme === mode ? this.appAccent : $r('sys.color.comp_background_tertiary'))
@@ -593,25 +687,52 @@ export struct SettingsTab {
               .fontColor($r('sys.color.font_secondary'))
               .width('100%')
 
-            Row() {
-              Column({ space: 2 }) {
-                Text(L('应用隐私锁（指纹 / 人脸 / 密码）', this.appLang))
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('sys.color.font_primary'))
-                Text(L('冷启动或退至后台超过 15 秒后需验证身份解锁', this.appLang))
-                  .fontSize(12)
-                  .fontColor($r('sys.color.font_tertiary'))
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
+            Column({ space: 14 }) {
+              Row() {
+                Column({ space: 2 }) {
+                  Text(L('应用隐私锁（指纹 / 人脸 / 密码）', this.appLang))
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.font_primary'))
+                  Text(L('冷启动或退至后台超过 15 秒后需验证身份解锁', this.appLang))
+                    .fontSize(12)
+                    .fontColor($r('sys.color.font_tertiary'))
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
 
-              Toggle({ type: ToggleType.Switch, isOn: this.settings.appLockEnabled ?? false })
-                .selectedColor(this.appAccent)
-                .enabled(!this.togglingLock)
-                .onChange((val: boolean) => {
-                  this.handleToggleAppLock(val);
-                })
+                Toggle({ type: ToggleType.Switch, isOn: this.settings.appLockEnabled ?? false })
+                  .selectedColor(this.appAccent)
+                  .enabled(!this.togglingLock)
+                  .onChange((val: boolean) => {
+                    this.handleToggleAppLock(val);
+                  })
+              }
+              .width('100%')
+
+              Divider().color($r('sys.color.comp_divider'))
+
+              Row({ space: 8 }) {
+                Column({ space: 2 }) {
+                  Text(L('隐私声明', this.appLang))
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.font_primary'))
+                  Text(L('本地优先、无自建服务端、最小权限说明与联系邮箱', this.appLang))
+                    .fontSize(12)
+                    .fontColor($r('sys.color.font_tertiary'))
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(16)
+                  .fontColor([$r('sys.color.icon_secondary')])
+              }
+              .width('100%')
+              .onClick(() => {
+                this.showPrivacySheet = true;
+              })
             }
             .width('100%')
             .padding(16)
@@ -628,7 +749,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 安全加固、备份确认与性能调优', ['1.9.7'], this.appLang))
+            Text(Lf('版本 {0} · 隐私声明、分层图标与无障碍适配', ['1.10.0'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -664,6 +785,15 @@ export struct SettingsTab {
       backgroundColor: $r('sys.color.background_secondary'),
       onDisappear: () => {
         this.showLangSheet = false;
+      }
+    })
+    .bindSheet($$this.showPrivacySheet, this.privacySheetBuilder(), {
+      height: SheetSize.LARGE,
+      dragBar: true,
+      showClose: false,
+      backgroundColor: $r('sys.color.background_secondary'),
+      onDisappear: () => {
+        this.showPrivacySheet = false;
       }
     })
   }

@@ -874,7 +874,7 @@ export struct BookshelfTab {
     const uiCtx: UIContext = this.getUIContext();
     try {
       const title: string = Lf('移动「{0}」至分组', [doc.title.slice(0, 12)], this.appLang);
-      const btns: Array<promptAction.Button> = [{ text: L('移出当前分组', this.appLang), color: '#5C6270' }];
+      const btns: Array<promptAction.Button> = [{ text: L('移出当前分组', this.appLang), color: $r('sys.color.font_secondary') }];
       const shownCount: number = Math.min(4, this.folders.length);
       for (let i = 0; i < shownCount; i++) {
         btns.push({ text: this.folders[i].name, color: this.appAccentText });
@@ -914,6 +914,7 @@ export struct BookshelfTab {
     .backgroundColor(this.appAccent)
     .borderRadius(18)
     .margin({ right: 8 })
+    .accessibilityText(L('移至分组', this.appLang))
     .onClick(() => {
       this.openAssignFolderMenu(doc);
     })
@@ -932,6 +933,7 @@ export struct BookshelfTab {
       .backgroundColor($r('sys.color.alert'))
       .borderRadius(18)
       .margin({ left: 8 })
+      .accessibilityText(L('移除文档', this.appLang))
       .onClick(async () => {
         const ok: boolean = await confirmActionDialog(
           this.getUIContext(),
@@ -957,7 +959,7 @@ export struct BookshelfTab {
         Column({ space: 10 }) {
           Row({ space: 8 }) {
             Search({ value: this.searchKeyword, placeholder: L('搜索标题，或切换全文检索...', this.appLang) })
-              .height(40)
+              .height(44)
               .layoutWeight(1)
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onChange((val: string) => {
@@ -979,8 +981,8 @@ export struct BookshelfTab {
             // Recreate PasteButton on accent change so security component stays static per instance.
             ForEach([this.appAccent], (accentHex: string) => {
               PasteButton({ icon: PasteIconStyle.LINES, buttonType: ButtonType.Circle })
-                .width(40)
-                .height(40)
+                .width(44)
+                .height(44)
                 .iconSize(18)
                 .iconColor($r('sys.color.icon_on_primary'))
                 .backgroundColor(accentHex)
@@ -1121,6 +1123,8 @@ export struct BookshelfTab {
                 }
                 .width(24)
                 .height(24)
+                .responseRegion({ x: -10, y: -10, width: 44, height: 44 })
+                .accessibilityText(L('收起筛选', this.appLang))
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
                 .onClick(() => {
                   this.showFilterPanel = false;
@@ -1254,6 +1258,8 @@ export struct BookshelfTab {
                     }
                     .width(30)
                     .height(30)
+                    .responseRegion({ x: -7, y: -7, width: 44, height: 44 })
+                    .accessibilityText(L('取消', this.appLang))
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .onClick(() => {
                       this.showNewFolderBar = false;
@@ -1597,6 +1603,8 @@ export struct BookshelfTab {
               }
               .width(34)
               .height(34)
+              .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
+              .accessibilityText(L(doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang))
               .backgroundColor(Color.Transparent)
               .onClick(() => {
                 StorageService.getInstance().toggleFavorite(doc.id);

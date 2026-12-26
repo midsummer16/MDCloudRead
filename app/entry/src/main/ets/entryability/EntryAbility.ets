@@ -1,8 +1,8 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
-import { pasteboard } from '@kit.BasicServicesKit';
+import { KeyboardAvoidMode, ThemeControl, window } from '@kit.ArkUI';
+import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { window, ThemeControl } from '@kit.ArkUI';
 import { DocItem, ReaderSettings } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { applyAppLanguage, initI18n } from '../services/I18n';
@@ -36,7 +36,11 @@ export default class EntryAbility extends UIAbility {
     applyAppAccentColor(settings.accentColor);
     AppStorage.setOrCreate('isAppLocked', settings.appLockEnabled ?? false);
     AppStorage.setOrCreate('isAppLockPrompting', false);
-    this.refreshClipboardFlag();
+    try {
+      webview.WebviewController.initializeWebEngine();
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'initializeWebEngine failed: %{public}s', JSON.stringify(err));
+    }
     try {
       const probeExts: Array<string> = ['.md', '.svg', '.pdf', '.csv', '.html', '.json'];
       for (let i = 0; i < probeExts.length; i++) {
@@ -77,15 +81,6 @@ export default class EntryAbility extends UIAbility {
       }
     }
     return '';
-  }
-
-  private refreshClipboardFlag(): void {
-    try {
-      const hasData: boolean = pasteboard.getSystemPasteboard().hasDataSync();
-      AppStorage.setOrCreate('hasClipboardData', hasData);
-    } catch {
-      AppStorage.setOrCreate('hasClipboardData', false);
-    }
   }
 
   private handleWidgetParams(want: Want): boolean {
@@ -225,6 +220,11 @@ export default class EntryAbility extends UIAbility {
       if (this.mainWindow) {
         this.updateAvoidAreas(this.mainWindow);
         this.updateWindowMetrics(this.mainWindow);
+        try {
+          this.mainWindow.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+        } catch (kbErr) {
+          hilog.warn(DOMAIN, TAG, 'setKeyboardAvoidMode failed: %{public}s', JSON.stringify(kbErr));
+        }
       }
       const curSettings: ReaderSettings = StorageService.getInstance().getSettings();
       ThemeControl.setDefaultTheme(buildCustomTheme(curSettings.accentColor));
@@ -277,7 +277,6 @@ export default class EntryAbility extends UIAbility {
       AppStorage.setOrCreate('isAppLocked', true);
     }
     const isLocked: boolean = AppStorage.get<boolean>('isAppLocked') ?? false;
-    this.refreshClipboardFlag();
     if (!isLocked) {
       GitHubSyncService.autoSyncDueRepos().catch((err: Error) => {
         hilog.warn(DOMAIN, TAG, 'autoSyncDueRepos error: %{public}s', err.message);

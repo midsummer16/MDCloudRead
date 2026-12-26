@@ -1,3 +1,4 @@
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
 
@@ -51,10 +52,7 @@ export class AppLockService {
       };
 
       try {
-        const challenge: Uint8Array = new Uint8Array(16);
-        for (let i = 0; i < 16; i++) {
-          challenge[i] = Math.floor(Math.random() * 256);
-        }
+        const challenge: Uint8Array = cryptoFramework.createRandom().generateRandomSync(16).data;
         const authParam: userAuth.AuthParam = {
           challenge: challenge,
           authType: supported,

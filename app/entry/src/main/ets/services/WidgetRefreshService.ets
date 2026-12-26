@@ -1,5 +1,5 @@
 import { BusinessError } from '@kit.BasicServicesKit';
-import { formBindingData, formProvider } from '@kit.FormKit';
+import { formBindingData, formInfo, formProvider } from '@kit.FormKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { WidgetCardPayload } from '../models/Models';
 import { StorageService } from './StorageService';
@@ -15,10 +15,11 @@ export class WidgetRefreshService {
     if (formIds.length === 0) {
       return;
     }
-    const payload: WidgetCardPayload = storage.buildWidgetPayload();
-    const binding: formBindingData.FormBindingData = formBindingData.createFormBindingData(payload);
     for (let i = 0; i < formIds.length; i++) {
       const id: string = formIds[i];
+      const isCompact: boolean = storage.getFormDimension(id) === formInfo.FormDimension.Dimension_2_2;
+      const payload: WidgetCardPayload = storage.buildWidgetPayload(isCompact);
+      const binding: formBindingData.FormBindingData = formBindingData.createFormBindingData(payload);
       try {
         await formProvider.updateForm(id, binding);
       } catch (err) {

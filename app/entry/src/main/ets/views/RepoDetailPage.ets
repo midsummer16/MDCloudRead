@@ -147,7 +147,7 @@ export struct RepoDetailPage {
       showToastMsg(uiCtx, L('请先创建一个自定义分组', this.appLang));
       return;
     }
-    const btns: Array<promptAction.Button> = [{ text: L('移出当前分组', this.appLang), color: '#5C6270' }];
+    const btns: Array<promptAction.Button> = [{ text: L('移出当前分组', this.appLang), color: $r('sys.color.font_secondary') }];
     const shownCount: number = Math.min(5, folders.length);
     for (let i = 0; i < shownCount; i++) {
       btns.push({ text: folders[i].name, color: this.appAccentText });
@@ -450,6 +450,8 @@ export struct RepoDetailPage {
                 }
                 .width(32)
                 .height(32)
+                .responseRegion({ x: -8, y: -8, width: 48, height: 48 })
+                .accessibilityText(L(doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang))
                 .backgroundColor(Color.Transparent)
                 .onClick(() => {
                   StorageService.getInstance().toggleFavorite(doc.id);
@@ -527,6 +529,8 @@ export struct RepoDetailPage {
                   }
                   .width(32)
                   .height(32)
+                  .responseRegion({ x: -8, y: -8, width: 48, height: 48 })
+                  .accessibilityText(L(node.doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang))
                   .backgroundColor(Color.Transparent)
                   .onClick(() => {
                     if (node.doc) {

@@ -325,6 +325,7 @@ struct Index {
       }
       Text(L(titleKey, this.appLang))
         .fontSize(10)
+        .maxFontScale(1.3)
         .fontWeight(this.currentTab === index ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.currentTab === index ? this.appAccentText : $r('sys.color.font_secondary'))
     }
