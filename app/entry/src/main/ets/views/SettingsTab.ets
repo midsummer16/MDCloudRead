@@ -753,7 +753,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 安全顺序、WebDAV 重定向与接续修复', ['1.12.1'], this.appLang))
+            Text(Lf('版本 {0} · 归档配额、备份校验与大文件防溢出', ['1.12.2'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

@@ -156,3 +156,159 @@ export function copyFileStreamConcurrent(src: string, dst: string): boolean {
     fileIo.closeSync(dstFile);
   }
 }
+
+@Concurrent
+export function copyUriWithLimitConcurrent(src: string, dst: string, maxBytes: number): number {
+  const srcFile: fileIo.File = fileIo.openSync(src, fileIo.OpenMode.READ_ONLY);
+  const dstFile: fileIo.File = fileIo.openSync(
+    dst,
+    fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+  );
+  let total: number = 0;
+  let exceeded: boolean = false;
+  try {
+    const buf: ArrayBuffer = new ArrayBuffer(65536);
+    while (true) {
+      const n: number = fileIo.readSync(srcFile.fd, buf);
+      if (n <= 0) {
+        break;
+      }
+      total += n;
+      if (maxBytes > 0 && total > maxBytes) {
+        exceeded = true;
+        break;
+      }
+      fileIo.writeSync(dstFile.fd, buf, { length: n });
+    }
+  } finally {
+    fileIo.closeSync(srcFile);
+    fileIo.closeSync(dstFile);
+  }
+  if (exceeded) {
+    try {
+      if (fileIo.accessSync(dst)) {
+        fileIo.unlinkSync(dst);
+      }
+    } catch {
+      // ignore partial file cleanup error
+    }
+    throw new Error('SIZE_LIMIT_EXCEEDED');
+  }
+  return total;
+}
+
+@Concurrent
+export function copyDirConcurrent(srcDir: string, dstDir: string, overwrite: boolean): Array<string> {
+  const failed: Array<string> = [];
+  try {
+    if (!fileIo.accessSync(srcDir)) {
+      return failed;
+    }
+  } catch {
+    return failed;
+  }
+  const stack: Array<Array<string>> = [[srcDir, dstDir, '']];
+  while (stack.length > 0) {
+    const frame: Array<string> | undefined = stack.pop();
+    if (!frame || frame.length < 3) {
+      continue;
+    }
+    const curSrc: string = frame[0];
+    const curDst: string = frame[1];
+    const relPrefix: string = frame[2];
+    try {
+      if (!fileIo.accessSync(curDst)) {
+        fileIo.mkdirSync(curDst, true);
+      }
+    } catch {
+      failed.push(relPrefix.length > 0 ? relPrefix : curSrc);
+      continue;
+    }
+    let names: Array<string> = [];
+    try {
+      names = fileIo.listFileSync(curSrc);
+    } catch {
+      failed.push(relPrefix.length > 0 ? relPrefix : curSrc);
+      continue;
+    }
+    for (let i = 0; i < names.length; i++) {
+      const name: string = names[i];
+      const childSrc: string = `${curSrc}/${name}`;
+      const childDst: string = `${curDst}/${name}`;
+      const childRel: string = relPrefix.length > 0 ? `${relPrefix}/${name}` : name;
+      try {
+        const st: fileIo.Stat = fileIo.statSync(childSrc);
+        if (st.isDirectory()) {
+          stack.push([childSrc, childDst, childRel]);
+        } else if (overwrite || !fileIo.accessSync(childDst)) {
+          fileIo.copyFileSync(childSrc, childDst);
+        }
+      } catch {
+        failed.push(childRel);
+      }
+    }
+  }
+  return failed;
+}
+
+@Concurrent
+export function validateDirQuotaConcurrent(
+  rootDir: string,
+  maxFiles: number,
+  maxDepth: number,
+  maxSingleBytes: number,
+  maxTotalBytes: number
+): string {
+  let fileCount: number = 0;
+  let totalBytes: number = 0;
+  const dirs: Array<string> = [rootDir];
+  const depths: Array<number> = [0];
+  while (dirs.length > 0) {
+    const cur: string | undefined = dirs.pop();
+    const depth: number = depths.pop() ?? 0;
+    if (!cur) {
+      continue;
+    }
+    if (depth > maxDepth) {
+      return 'depth';
+    }
+    let names: Array<string> = [];
+    try {
+      if (!fileIo.accessSync(cur)) {
+        continue;
+      }
+      names = fileIo.listFileSync(cur);
+    } catch {
+      return 'io';
+    }
+    for (let i = 0; i < names.length; i++) {
+      const full: string = `${cur}/${names[i]}`;
+      let st: fileIo.Stat;
+      try {
+        st = fileIo.statSync(full);
+      } catch {
+        return 'io';
+      }
+      if (st.isDirectory()) {
+        if (depth + 1 > maxDepth) {
+          return 'depth';
+        }
+        dirs.push(full);
+        depths.push(depth + 1);
+      } else {
+        fileCount += 1;
+        if (fileCount > maxFiles) {
+          return 'files';
+        }
+        if (st.size > maxSingleBytes) {
+          return 'single';
+        }
+        totalBytes += st.size;
+        if (totalBytes > maxTotalBytes) {
+          return 'total';
+        }
+      }
+    }
+  }
+  return '';
+}

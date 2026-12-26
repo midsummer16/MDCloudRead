@@ -200,12 +200,21 @@ export default class EntryAbility extends UIAbility {
     }
     hilog.info(DOMAIN, TAG, 'handleIncomingWant uri=%{public}s, action=%{public}s, type=%{public}s',
       targetUri, want.action ?? '', want.type ?? '');
-    const doc: DocItem | undefined = ImportService.importExternalUri(targetUri, want.type);
-    if (doc) {
-      AppStorage.setOrCreate('pendingOpenDocId', doc.id);
-      const prevSeq: number = AppStorage.get<number>('pendingOpenDocSeq') ?? 0;
-      AppStorage.setOrCreate('pendingOpenDocSeq', prevSeq + 1);
-    }
+    ImportService.importExternalUriAsync(targetUri, want.type).then((doc: DocItem | undefined) => {
+      if (doc) {
+        AppStorage.setOrCreate('pendingOpenDocId', doc.id);
+        const prevSeq: number = AppStorage.get<number>('pendingOpenDocSeq') ?? 0;
+        AppStorage.setOrCreate('pendingOpenDocSeq', prevSeq + 1);
+      } else {
+        AppStorage.setOrCreate('pendingContinuationMsg', L('文件导入失败或超出大小上限'));
+        const toastSeq: number = AppStorage.get<number>('pendingToastSeq') ?? 0;
+        AppStorage.setOrCreate('pendingToastSeq', toastSeq + 1);
+      }
+    }).catch(() => {
+      AppStorage.setOrCreate('pendingContinuationMsg', L('文件导入失败或超出大小上限'));
+      const toastSeq: number = AppStorage.get<number>('pendingToastSeq') ?? 0;
+      AppStorage.setOrCreate('pendingToastSeq', toastSeq + 1);
+    });
   }
 
   onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {

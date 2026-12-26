@@ -655,17 +655,18 @@ export class StorageService {
     }
   }
 
-  static readFileTextSmart(filePath: string): string {
+  static readFileTextSmart(filePath: string, maxBytes: number = 10 * 1024 * 1024): string {
     const stat: fileIo.Stat = fileIo.statSync(filePath);
     if (stat.size <= 0) {
       return '';
     }
+    const readCap: number = maxBytes > 0 ? Math.min(stat.size, maxBytes) : stat.size;
     const file: fileIo.File = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
     let bytes: Uint8Array;
     try {
-      const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+      const buf: ArrayBuffer = new ArrayBuffer(readCap);
       const readLen: number = fileIo.readSync(file.fd, buf);
-      bytes = readLen < stat.size ? new Uint8Array(buf, 0, Math.max(0, readLen)) : new Uint8Array(buf);
+      bytes = readLen < readCap ? new Uint8Array(buf, 0, Math.max(0, readLen)) : new Uint8Array(buf);
     } finally {
       fileIo.closeSync(file);
     }
@@ -700,7 +701,14 @@ export class StorageService {
 
   readDocText(doc: DocItem): string {
     try {
-      return StorageService.readFileTextSmart(doc.filePath);
+      const maxReadBytes: number = 10 * 1024 * 1024;
+      const stat: fileIo.Stat = fileIo.statSync(doc.filePath);
+      const text: string = StorageService.readFileTextSmart(doc.filePath, maxReadBytes);
+      if (stat.size > maxReadBytes) {
+        const notice: string = L('文件超过 10 MB，已截断仅展示前 10 MB 内容以防止卡顿');
+        return resolveDocFormat(doc) === 'md' ? `> [!WARNING]\n> ${notice}\n\n${text}` : `${text}\n\n[${notice}]`;
+      }
+      return text;
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'readDocText failed %{public}s: %{public}s', doc.filePath, JSON.stringify(err));
       return '# 读取文档失败\n\n文件可能已被移除或损坏。';
@@ -1312,34 +1320,53 @@ export class StorageService {
     this.saveDocsInternal(mergedDocs);
 
     const curRepos: Array<RepoConfig> = this.getRepos();
-    const repoIds: Set<string> = new Set<string>(curRepos.map((r: RepoConfig) => r.id));
+    const repoIdxMap: Map<string, number> = new Map<string, number>();
+    for (let i = 0; i < curRepos.length; i++) {
+      repoIdxMap.set(curRepos[i].id, i);
+    }
     for (let i = 0; i < restoredRepos.length; i++) {
       const norm: RepoConfig = this.normalizeRepo(restoredRepos[i]);
-      if (!repoIds.has(norm.id)) {
+      const existIdx: number | undefined = repoIdxMap.get(norm.id);
+      if (existIdx === undefined) {
+        repoIdxMap.set(norm.id, curRepos.length);
         curRepos.push(norm);
-        repoIds.add(norm.id);
+      } else if (overwriteExisting) {
+        curRepos[existIdx] = norm;
       }
     }
     this.saveReposInternal(curRepos);
 
     const curDavs: Array<WebDavConfig> = this.getWebDavConfigs();
-    const davIds: Set<string> = new Set<string>(curDavs.map((w: WebDavConfig) => w.id));
+    const davIdxMap: Map<string, number> = new Map<string, number>();
+    for (let i = 0; i < curDavs.length; i++) {
+      davIdxMap.set(curDavs[i].id, i);
+    }
     for (let i = 0; i < restoredWebDavs.length; i++) {
       const norm: WebDavConfig = this.normalizeWebDav(restoredWebDavs[i]);
-      if (!davIds.has(norm.id)) {
+      const existIdx: number | undefined = davIdxMap.get(norm.id);
+      if (existIdx === undefined) {
+        davIdxMap.set(norm.id, curDavs.length);
         curDavs.push(norm);
-        davIds.add(norm.id);
+      } else if (overwriteExisting) {
+        curDavs[existIdx] = norm;
       }
     }
     this.saveWebDavInternal(curDavs);
 
     if (restoredBookmarks && restoredBookmarks.length > 0 && this.prefs) {
       const curBms: Array<DocBookmark> = this.getBookmarks();
-      const bmIds: Set<string> = new Set<string>(curBms.map((b: DocBookmark) => b.id));
+      const bmIdxMap: Map<string, number> = new Map<string, number>();
+      for (let i = 0; i < curBms.length; i++) {
+        bmIdxMap.set(curBms[i].id, i);
+      }
       for (let i = 0; i < restoredBookmarks.length; i++) {
-        if (!bmIds.has(restoredBookmarks[i].id)) {
-          curBms.push(restoredBookmarks[i]);
-          bmIds.add(restoredBookmarks[i].id);
+        const bm: DocBookmark = restoredBookmarks[i];
+        const existIdx: number | undefined = bmIdxMap.get(bm.id);
+        if (existIdx === undefined) {
+          bmIdxMap.set(bm.id, curBms.length);
+          curBms.push(bm);
+        } else if (overwriteExisting) {
+          curBms[existIdx] = bm;
         }
       }
       this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(curBms));
@@ -1347,11 +1374,18 @@ export class StorageService {
     }
     if (restoredAnnotations && restoredAnnotations.length > 0 && this.prefs) {
       const curAnns: Array<DocAnnotation> = this.getAnnotations();
-      const annIds: Set<string> = new Set<string>(curAnns.map((a: DocAnnotation) => a.id));
+      const annIdxMap: Map<string, number> = new Map<string, number>();
+      for (let i = 0; i < curAnns.length; i++) {
+        annIdxMap.set(curAnns[i].id, i);
+      }
       for (let i = 0; i < restoredAnnotations.length; i++) {
-        if (!annIds.has(restoredAnnotations[i].id)) {
-          curAnns.push(restoredAnnotations[i]);
-          annIds.add(restoredAnnotations[i].id);
+        const ann: DocAnnotation = restoredAnnotations[i];
+        const existIdx: number | undefined = annIdxMap.get(ann.id);
+        if (existIdx === undefined) {
+          annIdxMap.set(ann.id, curAnns.length);
+          curAnns.push(ann);
+        } else if (overwriteExisting) {
+          curAnns[existIdx] = ann;
         }
       }
       this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(curAnns));
@@ -1359,11 +1393,18 @@ export class StorageService {
     }
     if (restoredFolders && restoredFolders.length > 0 && this.prefs) {
       const curFolders: Array<ShelfFolder> = this.getFolders();
-      const fIds: Set<string> = new Set<string>(curFolders.map((f: ShelfFolder) => f.id));
+      const fIdxMap: Map<string, number> = new Map<string, number>();
+      for (let i = 0; i < curFolders.length; i++) {
+        fIdxMap.set(curFolders[i].id, i);
+      }
       for (let i = 0; i < restoredFolders.length; i++) {
-        if (!fIds.has(restoredFolders[i].id)) {
-          curFolders.push(restoredFolders[i]);
-          fIds.add(restoredFolders[i].id);
+        const folder: ShelfFolder = restoredFolders[i];
+        const existIdx: number | undefined = fIdxMap.get(folder.id);
+        if (existIdx === undefined) {
+          fIdxMap.set(folder.id, curFolders.length);
+          curFolders.push(folder);
+        } else if (overwriteExisting) {
+          curFolders[existIdx] = folder;
         }
       }
       this.prefs.putSync(KEY_FOLDERS, JSON.stringify(curFolders));

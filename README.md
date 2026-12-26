@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.12.1` (`versionCode: 1000030`)** |
+| 当前版本 | **`v1.12.2` (`versionCode: 1000031`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 调试签名约 **`6.30 MB`**（`6,610,382` B）；上一正式 Release `v1.12.0` `.hap` `4.97 MB` / `.app` `2.33 MB` |
+| 安装包体 | 调试签名约 **`6.37 MB`**（`6,679,672` B）；上一正式 Release `v1.12.0` `.hap` `4.97 MB` / `.app` `2.33 MB` |
 
 ---
 
@@ -46,6 +46,13 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.2` (`versionCode: 1000031`) — 审查批次 B：归档配额、备份 SHA-256 校验、完整覆盖语义与大文件防溢出
+- **P2-1 统一归档配额与迭代遍历（`BackgroundTasks.ets` / `ImportService.ets` / `BackupService.ets`）**：限制压缩包 `<= 50 MB`、解压总字节 `<= 200 MB`、文件数 `<= 1000`、目录深度 `<= 10`、单文件 `<= 30 MB`、`manifest.json <= 5 MB`、`schemaVersion`（`1..10` 整数）与条目数组 `<= 5000`；`scanAndPrunePackageDir()` 改为迭代栈遍历，超限自动清理临时目录并明确报错。
+- **P2-3 & P3-2 备份完整性与完整覆盖语义（`BackupService.ets` / `BackgroundTasks.ets` / `StorageService.ets`）**：新增 `copyDirConcurrent()` 返回失败相对路径清单，导出/恢复任一文件复制失败即显式中止报错；导出为每份文档写入长度与 SHA-256（`hash.hash`），恢复时逐项核验；`importBackupSnapshot()` 在「覆盖恢复」时同步覆盖同 ID 的 `repos / webdavs / bookmarks / annotations / folders`（仍保持 `appLockEnabled = false` 且不接触私有凭据），并同步更新确认弹窗文案。
+- **P2-2 异步导入与大文件防 OOM（`ImportService.ets` / `EntryAbility.ets` / `StorageService.ets`）**：文件/ZIP/字体/插图复制统一走 TaskPool `copyUriWithLimitConcurrent()`（超限立即删残文件）；`handleIncomingWant()` 改调 `importExternalUriAsync()` 不再阻塞 Ability 生命周期；`readFileTextSmart()` 默认上限 `10 MB`，超限仅读取前 10 MB 并插入截断提示。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 同步补齐 21 个词条（各 **`681`** 键，占位符校验通过）；版本递增至 `v1.12.2 (1000031)`。
+- **验证**：`make lint` 零缺陷（`No defects found in your code.`）；`make build` 成功（`22.8s`，总耗时 `0:24.83`，峰值 RSS `710.9 MiB`）；`make sign` 成功，签名包 **`6,679,672` B (`6.37 MB`)**。
 
 ### `v1.12.1` (`versionCode: 1000030`) — 审查批次 A：ArkWeb 安全顺序、WebDAV 重定向、接续格式、UDMF 重试与多窗口 Knock Share
 - **P1-1 ArkWeb 高级安全模式前移（`EntryAbility.ets`）**：在 `onCreate()` 中将 `deviceInfo.apiAvailable('26.0.0')` → `enableAdvancedSecurityMode()` 移至 `initializeWebEngine()` **之前**，补充 `disableMathML: true` 并记录可观测状态 `webSecurityModeEnabled`（保留 `disableJITCompilation: false` 以兼容离线公式/流程图引擎）。

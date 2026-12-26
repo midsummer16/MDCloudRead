@@ -1,9 +1,11 @@
 import { common } from '@kit.AbilityKit';
+import { taskpool } from '@kit.ArkTS';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocFileFormat, DocItem, RepoIndexMode } from '../models/Models';
+import { copyUriWithLimitConcurrent, validateDirQuotaConcurrent } from './BackgroundTasks';
 import {
   ALL_SUPPORTED_SUFFIX_FILTER,
   detectFileFormat,
@@ -12,14 +14,93 @@ import {
   inferExtensionFromMime,
   isIndexableForRepoMode
 } from './FileFormatUtil';
-import { L } from './I18n';
+import { L, Lf } from './I18n';
 import { buildRemoteDocId } from './SecurityUtil';
 import { StorageService } from './StorageService';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadImport';
 
+export const MAX_IMPORT_ZIP_BYTES: number = 50 * 1024 * 1024;
+export const MAX_EXTRACT_TOTAL_BYTES: number = 200 * 1024 * 1024;
+export const MAX_EXTRACT_FILES: number = 1000;
+export const MAX_EXTRACT_DEPTH: number = 10;
+export const MAX_SINGLE_FILE_BYTES: number = 30 * 1024 * 1024;
+
 const ALLOWED_IMG_EXTS: Array<string> = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp'];
+
+export async function validateExtractedDirQuotaAsync(rootDir: string): Promise<void> {
+  let code: string = '';
+  try {
+    code = await taskpool.execute(
+      validateDirQuotaConcurrent,
+      rootDir,
+      MAX_EXTRACT_FILES,
+      MAX_EXTRACT_DEPTH,
+      MAX_SINGLE_FILE_BYTES,
+      MAX_EXTRACT_TOTAL_BYTES
+    ) as string;
+  } catch {
+    let fileCount: number = 0;
+    let totalBytes: number = 0;
+    const dirs: Array<string> = [rootDir];
+    const depths: Array<number> = [0];
+    while (dirs.length > 0 && code.length === 0) {
+      const cur: string | undefined = dirs.pop();
+      const depth: number = depths.pop() ?? 0;
+      if (!cur) {
+        continue;
+      }
+      if (depth > MAX_EXTRACT_DEPTH) {
+        code = 'depth';
+        break;
+      }
+      const names: Array<string> = fileIo.listFileSync(cur);
+      for (let i = 0; i < names.length; i++) {
+        const full: string = `${cur}/${names[i]}`;
+        const st: fileIo.Stat = fileIo.statSync(full);
+        if (st.isDirectory()) {
+          if (depth + 1 > MAX_EXTRACT_DEPTH) {
+            code = 'depth';
+            break;
+          }
+          dirs.push(full);
+          depths.push(depth + 1);
+        } else {
+          fileCount += 1;
+          if (fileCount > MAX_EXTRACT_FILES) {
+            code = 'files';
+            break;
+          }
+          if (st.size > MAX_SINGLE_FILE_BYTES) {
+            code = 'single';
+            break;
+          }
+          totalBytes += st.size;
+          if (totalBytes > MAX_EXTRACT_TOTAL_BYTES) {
+            code = 'total';
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (code === 'files') {
+    throw new Error(Lf('压缩包内文件数量超过上限（最多 {0} 个）', [String(MAX_EXTRACT_FILES)]));
+  }
+  if (code === 'depth') {
+    throw new Error(Lf('压缩包目录层级过深（最多 {0} 层）', [String(MAX_EXTRACT_DEPTH)]));
+  }
+  if (code === 'single') {
+    throw new Error(L('压缩包内存在超过 30 MB 的单个文件'));
+  }
+  if (code === 'total') {
+    throw new Error(L('压缩包解压总大小超过上限（200 MB）'));
+  }
+  if (code === 'io') {
+    throw new Error(L('压缩包内容校验失败'));
+  }
+}
 
 export interface ImportedFontInfo {
   fileName: string;
@@ -64,70 +145,89 @@ export function scanAndPrunePackageDir(
   indexMode: RepoIndexMode = 'all'
 ): void {
   const storage: StorageService = StorageService.getInstance();
-  let entries: Array<string> = [];
-  try {
-    entries = fileIo.listFileSync(currentDir);
-  } catch {
-    return;
-  }
-  for (let i = 0; i < entries.length; i++) {
-    const name: string = entries[i];
-    if (name === '__MACOSX' || name === '.git' || name.startsWith('._')) {
-      const skipPath: string = `${currentDir}/${name}`;
-      try {
-        const stSkip: fileIo.Stat = fileIo.statSync(skipPath);
-        if (stSkip.isDirectory()) {
-          storage.removeDirRecursive(skipPath);
-        } else {
-          fileIo.unlinkSync(skipPath);
-        }
-      } catch {
-        // ignore
-      }
+  const dirStack: Array<string> = [currentDir];
+  const prefixStack: Array<string> = [relPrefix];
+  const depthStack: Array<number> = [0];
+
+  while (dirStack.length > 0) {
+    const curDir: string | undefined = dirStack.pop();
+    const curPrefix: string = prefixStack.pop() ?? '';
+    const depth: number = depthStack.pop() ?? 0;
+    if (!curDir || depth > MAX_EXTRACT_DEPTH) {
       continue;
     }
-    const fullPath: string = `${currentDir}/${name}`;
-    const relPath: string = relPrefix.length > 0 ? `${relPrefix}/${name}` : name;
+    let entries: Array<string> = [];
     try {
-      const st: fileIo.Stat = fileIo.statSync(fullPath);
-      if (st.isDirectory()) {
-        scanAndPrunePackageDir(fullPath, rootDir, relPath, sourceType, repoId, outDocs, indexMode);
-      } else if (isIndexableForRepoMode(name, indexMode)) {
-        const fmt: DocFileFormat = detectFileFormat(name) ?? 'md';
-        let content: string | undefined = undefined;
-        if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && st.size <= 512 * 1024) {
-          try {
-            content = StorageService.readFileTextSmart(fullPath);
-          } catch {
-            content = undefined;
+      entries = fileIo.listFileSync(curDir);
+    } catch {
+      continue;
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const name: string = entries[i];
+      if (name === '__MACOSX' || name === '.git' || name.startsWith('._')) {
+        const skipPath: string = `${curDir}/${name}`;
+        try {
+          const stSkip: fileIo.Stat = fileIo.statSync(skipPath);
+          if (stSkip.isDirectory()) {
+            storage.removeDirRecursive(skipPath);
+          } else {
+            fileIo.unlinkSync(skipPath);
           }
+        } catch {
+          // ignore
         }
-        const title: string = extractDocTitle(fmt, name, content);
-        const docId: string = sourceType === 'github'
-          ? buildRemoteDocId('gh', repoId, relPath)
-          : `zip_${Date.now()}_${outDocs.length}_${name.replace(/[^a-zA-Z0-9_]/g, '_')}`;
-        outDocs.push({
-          id: docId,
-          title: title,
-          fileName: name,
-          relativePath: relPath,
-          sourceType: sourceType,
-          repoId: repoId,
-          filePath: fullPath,
-          baseDir: rootDir,
-          fileSize: st.size,
-          updatedAt: Date.now(),
-          lastReadAt: 0,
-          scrollProgress: 0,
-          isFavorite: false,
-          fileFormat: fmt,
-          tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : []
-        });
-      } else if (!isAllowedAssetFileName(name)) {
-        fileIo.unlinkSync(fullPath);
+        continue;
       }
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'scan entry error %{public}s: %{public}s', fullPath, JSON.stringify(err));
+      const fullPath: string = `${curDir}/${name}`;
+      const relPath: string = curPrefix.length > 0 ? `${curPrefix}/${name}` : name;
+      try {
+        const st: fileIo.Stat = fileIo.statSync(fullPath);
+        if (st.isDirectory()) {
+          if (depth + 1 <= MAX_EXTRACT_DEPTH) {
+            dirStack.push(fullPath);
+            prefixStack.push(relPath);
+            depthStack.push(depth + 1);
+          }
+        } else if (isIndexableForRepoMode(name, indexMode)) {
+          if (outDocs.length >= MAX_EXTRACT_FILES) {
+            break;
+          }
+          const fmt: DocFileFormat = detectFileFormat(name) ?? 'md';
+          let content: string | undefined = undefined;
+          if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && st.size <= 512 * 1024) {
+            try {
+              content = StorageService.readFileTextSmart(fullPath);
+            } catch {
+              content = undefined;
+            }
+          }
+          const title: string = extractDocTitle(fmt, name, content);
+          const docId: string = sourceType === 'github'
+            ? buildRemoteDocId('gh', repoId, relPath)
+            : `zip_${Date.now()}_${outDocs.length}_${name.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+          outDocs.push({
+            id: docId,
+            title: title,
+            fileName: name,
+            relativePath: relPath,
+            sourceType: sourceType,
+            repoId: repoId,
+            filePath: fullPath,
+            baseDir: rootDir,
+            fileSize: st.size,
+            updatedAt: Date.now(),
+            lastReadAt: 0,
+            scrollProgress: 0,
+            isFavorite: false,
+            fileFormat: fmt,
+            tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : []
+          });
+        } else if (!isAllowedAssetFileName(name)) {
+          fileIo.unlinkSync(fullPath);
+        }
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'scan entry error %{public}s: %{public}s', fullPath, JSON.stringify(err));
+      }
     }
   }
 }
@@ -135,10 +235,11 @@ export function scanAndPrunePackageDir(
 export class ImportService {
   static lastImportFailedCount: number = 0;
 
-  private static copyUriToSandbox(uri: string, destPath: string): number {
+  private static copyUriToSandbox(uri: string, destPath: string, maxBytes: number = MAX_SINGLE_FILE_BYTES): number {
     const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
     const dstFile: fileIo.File = fileIo.openSync(destPath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
     let totalBytes: number = 0;
+    let exceeded: boolean = false;
     try {
       const buf: ArrayBuffer = new ArrayBuffer(65536);
       while (true) {
@@ -146,14 +247,43 @@ export class ImportService {
         if (readLen <= 0) {
           break;
         }
-        fileIo.writeSync(dstFile.fd, buf, { length: readLen });
         totalBytes += readLen;
+        if (maxBytes > 0 && totalBytes > maxBytes) {
+          exceeded = true;
+          break;
+        }
+        fileIo.writeSync(dstFile.fd, buf, { length: readLen });
       }
     } finally {
       fileIo.closeSync(srcFile);
       fileIo.closeSync(dstFile);
     }
+    if (exceeded) {
+      try {
+        if (fileIo.accessSync(destPath)) {
+          fileIo.unlinkSync(destPath);
+        }
+      } catch {
+        // ignore partial cleanup failure
+      }
+      throw new Error(L('文件体积超过导入上限'));
+    }
     return totalBytes;
+  }
+
+  private static async copyUriToSandboxAsync(
+    uri: string,
+    destPath: string,
+    maxBytes: number = MAX_SINGLE_FILE_BYTES
+  ): Promise<number> {
+    try {
+      return await taskpool.execute(copyUriWithLimitConcurrent, uri, destPath, maxBytes) as number;
+    } catch (err) {
+      if (err instanceof Error && err.message === 'SIZE_LIMIT_EXCEEDED') {
+        throw new Error(L('文件体积超过导入上限'));
+      }
+      return ImportService.copyUriToSandbox(uri, destPath, maxBytes);
+    }
   }
 
   static async importSupportedFiles(context: common.UIAbilityContext): Promise<Array<DocItem>> {
@@ -187,7 +317,7 @@ export class ImportService {
       try {
         storage.ensureDir(docDir);
         const destPath: string = `${docDir}/${finalName}`;
-        const size: number = ImportService.copyUriToSandbox(uri, destPath);
+        const size: number = await ImportService.copyUriToSandboxAsync(uri, destPath, MAX_SINGLE_FILE_BYTES);
         let content: string | undefined = undefined;
         if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
           try {
@@ -248,8 +378,9 @@ export class ImportService {
     storage.ensureDir(extractDir);
 
     try {
-      ImportService.copyUriToSandbox(uris[0], tmpZip);
+      await ImportService.copyUriToSandboxAsync(uris[0], tmpZip, MAX_IMPORT_ZIP_BYTES);
       await zlib.decompressFile(tmpZip, extractDir, {});
+      await validateExtractedDirQuotaAsync(extractDir);
       const imported: Array<DocItem> = [];
       scanAndPrunePackageDir(extractDir, extractDir, '', 'local', '', imported, 'all');
       if (imported.length > 0) {
@@ -258,6 +389,12 @@ export class ImportService {
         storage.removeDirRecursive(extractDir);
       }
       return imported;
+    } catch (err) {
+      storage.removeDirRecursive(extractDir);
+      if (err instanceof Error) {
+        throw err;
+      }
+      throw new Error(L('ZIP 导入失败'));
     } finally {
       try {
         if (fileIo.accessSync(tmpZip)) {
@@ -266,6 +403,64 @@ export class ImportService {
       } catch {
         // ignore cleanup failure
       }
+    }
+  }
+
+  static async importExternalUriAsync(uri: string, mimeType?: string): Promise<DocItem | undefined> {
+    if (!uri || uri.trim().length === 0) {
+      return undefined;
+    }
+    const storage: StorageService = StorageService.getInstance();
+    let docDir: string = '';
+    try {
+      const rawName: string = decodeUriFileName(uri, 'external_doc');
+      let detected: DocFileFormat | undefined = detectFileFormat(rawName);
+      let finalName: string = rawName;
+      if (detected === undefined) {
+        const inferredExt: string = inferExtensionFromMime(mimeType ?? '');
+        finalName = `${rawName}${inferredExt}`;
+        detected = detectFileFormat(finalName) ?? 'md';
+      }
+      const fmt: DocFileFormat = detected;
+      const ts: number = Date.now();
+      docDir = `${storage.getLocalDocsDir()}/ext_${ts}`;
+      storage.ensureDir(docDir);
+      const destPath: string = `${docDir}/${finalName}`;
+      const size: number = await ImportService.copyUriToSandboxAsync(uri, destPath, MAX_SINGLE_FILE_BYTES);
+      let content: string | undefined = undefined;
+      if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
+        try {
+          content = StorageService.readFileTextSmart(destPath);
+        } catch {
+          content = undefined;
+        }
+      }
+      const title: string = extractDocTitle(fmt, finalName, content);
+      const doc: DocItem = {
+        id: `ext_${ts}`,
+        title: title,
+        fileName: finalName,
+        relativePath: finalName,
+        sourceType: 'local',
+        repoId: '',
+        filePath: destPath,
+        baseDir: docDir,
+        fileSize: size,
+        updatedAt: ts,
+        lastReadAt: ts,
+        scrollProgress: 0,
+        isFavorite: false,
+        fileFormat: fmt,
+        tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : []
+      };
+      storage.addLocalDocs([doc]);
+      return doc;
+    } catch (err) {
+      if (docDir.length > 0) {
+        storage.removeDirRecursive(docDir);
+      }
+      hilog.warn(DOMAIN, TAG, 'importExternalUriAsync failed %{public}s: %{public}s', uri, JSON.stringify(err));
+      return undefined;
     }
   }
 
@@ -340,7 +535,7 @@ export class ImportService {
     const finalName: string = /\.(ttf|otf|woff2)$/i.test(safeName) ? safeName : `${safeName}.ttf`;
     storage.ensureDir(storage.getFontsDir());
     const destPath: string = `${storage.getFontsDir()}/${finalName}`;
-    ImportService.copyUriToSandbox(uri, destPath);
+    await ImportService.copyUriToSandboxAsync(uri, destPath, MAX_SINGLE_FILE_BYTES);
     const displayName: string = finalName.replace(/\.(ttf|otf|woff2)$/i, '');
     return {
       fileName: finalName,
@@ -363,7 +558,7 @@ export class ImportService {
     storage.ensureDir(imagesDir);
     const imgFileName: string = `img_${Date.now()}.jpg`;
     const destPath: string = `${imagesDir}/${imgFileName}`;
-    ImportService.copyUriToSandbox(res.photoUris[0], destPath);
+    await ImportService.copyUriToSandboxAsync(res.photoUris[0], destPath, MAX_SINGLE_FILE_BYTES);
     return `images/${imgFileName}`;
   }
 }
