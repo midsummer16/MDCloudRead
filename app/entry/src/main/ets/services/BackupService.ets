@@ -3,10 +3,18 @@ import { taskpool } from '@kit.ArkTS';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, hash, picker } from '@kit.CoreFileKit';
 import { DocAnnotation, DocBookmark, DocItem, ReaderSettings, RepoConfig, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
-import { chooseDialogOption } from '../views/ThemeHelper';
+import { chooseDialogOption, confirmActionDialog, formatBytes } from '../views/ThemeHelper';
 import { copyDirConcurrent, copyFileStreamConcurrent, copyUriWithLimitConcurrent } from './BackgroundTasks';
+import {
+  commitFileOpsWithRollback,
+  RestoreFileOp,
+  RestoreFsOps,
+  StagedVerifyFs,
+  VerifyManifestChecksums,
+  verifyStagedRestoreOps
+} from './BackupTransactionUtil';
 import { L, Lf } from './I18n';
-import { MAX_IMPORT_ZIP_BYTES, validateExtractedDirQuotaAsync } from './ImportService';
+import { BACKUP_ZIP_QUOTA, validateExtractedDirQuotaAsync, validateZipBeforeExtractAsync } from './ImportService';
 import { normalizeSafeRelPath } from './SecurityUtil';
 import { StorageService } from './StorageService';
 
@@ -26,6 +34,8 @@ interface BackupManifest {
   settings: ReaderSettings;
   fileChecksums?: Record<string, string>;
   fileSizes?: Record<string, number>;
+  entryChecksums?: Record<string, string>;
+  entrySizes?: Record<string, number>;
 }
 
 function copyDirRecursive(srcDir: string, dstDir: string, storage: StorageService, overwrite: boolean = true): Array<string> {
@@ -83,6 +93,54 @@ async function copyDirCheckedAsync(srcDir: string, dstDir: string, storage: Stor
   }
 }
 
+function collectRelFilesUnder(baseDir: string): Array<string> {
+  const result: Array<string> = [];
+  if (!fileIo.accessSync(baseDir)) {
+    return result;
+  }
+  const stack: Array<Array<string>> = [[baseDir, '']];
+  while (stack.length > 0) {
+    const frame: Array<string> | undefined = stack.pop();
+    if (!frame || frame.length < 2) {
+      continue;
+    }
+    const curDir: string = frame[0];
+    const relPrefix: string = frame[1];
+    const names: Array<string> = fileIo.listFileSync(curDir);
+    for (let i = 0; i < names.length; i++) {
+      const name: string = names[i];
+      const fullPath: string = `${curDir}/${name}`;
+      const childRel: string = relPrefix.length > 0 ? `${relPrefix}/${name}` : name;
+      const st: fileIo.Stat = fileIo.statSync(fullPath);
+      if (st.isDirectory()) {
+        stack.push([fullPath, childRel]);
+      } else {
+        const safeRel: string = normalizeSafeRelPath(childRel);
+        if (safeRel.length > 0) {
+          result.push(safeRel);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+function ensureParentDir(pathStr: string, storage: StorageService): void {
+  const slash: number = pathStr.lastIndexOf('/');
+  if (slash > 0) {
+    storage.ensureDir(pathStr.slice(0, slash));
+  }
+}
+
+function moveFileWithFallback(src: string, dst: string): void {
+  try {
+    fileIo.renameSync(src, dst);
+  } catch {
+    fileIo.copyFileSync(src, dst);
+    fileIo.unlinkSync(src);
+  }
+}
+
 function toRelUnderLocalDocs(absPath: string, localDocsDir: string): string {
   const prefix: string = localDocsDir.endsWith('/') ? localDocsDir : `${localDocsDir}/`;
   if (absPath.startsWith(prefix)) {
@@ -113,8 +171,37 @@ function copyFileStream(src: string, dst: string): void {
 }
 
 export class BackupService {
-  static async exportFullBackup(context: common.UIAbilityContext): Promise<boolean> {
+  static async exportFullBackup(
+    context: common.UIAbilityContext,
+    uiCtx?: UIContext,
+    lang?: ResolvedLanguage
+  ): Promise<number> {
     const storage: StorageService = StorageService.getInstance();
+    const allDocs: Array<DocItem> = storage.getAllDocs();
+    let pendingWebDav: number = 0;
+    for (let i = 0; i < allDocs.length; i++) {
+      if (allDocs[i].sourceType === 'webdav' && allDocs[i].localModified === true) {
+        pendingWebDav += 1;
+      }
+    }
+    if (pendingWebDav > 0 && uiCtx) {
+      const proceed: boolean = await confirmActionDialog(
+        uiCtx,
+        L('存在未同步的 WebDAV 修改', lang),
+        Lf(
+          '检测到 {0} 份 WebDAV 文档有未推送的本地修改。手动整库备份不包含 WebDAV 缓存，建议先前往云同步推送后再导出。是否仍继续导出？',
+          [String(pendingWebDav)],
+          lang
+        ),
+        L('继续导出', lang),
+        L('取消', lang),
+        '#0A59F7'
+      );
+      if (!proceed) {
+        return 0;
+      }
+    }
+
     const ts: number = Date.now();
     const stageDir: string = `${storage.getTmpDir()}/backup_stage_${ts}`;
     const tmpZip: string = `${storage.getTmpDir()}/backup_${ts}.zip`;
@@ -149,33 +236,54 @@ export class BackupService {
 
       const docFailed: Array<string> = await copyDirCheckedAsync(localDocsDir, `${stageDir}/local_docs`, storage, true);
       if (docFailed.length > 0) {
-        throw new Error(Lf('备份中止：有 {0} 个文档文件复制失败', [String(docFailed.length)]));
+        throw new Error(Lf('备份中止：有 {0} 个文档文件复制失败', [String(docFailed.length)], lang));
       }
       const fontFailed: Array<string> = await copyDirCheckedAsync(storage.getFontsDir(), `${stageDir}/fonts`, storage, true);
       if (fontFailed.length > 0) {
-        throw new Error(Lf('备份中止：有 {0} 个字体文件复制失败', [String(fontFailed.length)]));
+        throw new Error(Lf('备份中止：有 {0} 个字体文件复制失败', [String(fontFailed.length)], lang));
       }
 
+      const entryChecksums: Record<string, string> = {};
+      const entrySizes: Record<string, number> = {};
       const checksums: Record<string, string> = {};
       const fileSizes: Record<string, number> = {};
+      const stagedDocRels: Array<string> = collectRelFilesUnder(`${stageDir}/local_docs`);
+      for (let i = 0; i < stagedDocRels.length; i++) {
+        const rel: string = stagedDocRels[i];
+        const stagedPath: string = `${stageDir}/local_docs/${rel}`;
+        const key: string = `local_docs/${rel}`;
+        entrySizes[key] = fileIo.statSync(stagedPath).size;
+        try {
+          entryChecksums[key] = await hash.hash(stagedPath, 'sha256');
+        } catch {
+          throw new Error(Lf('备份摘要计算失败：{0}', [rel], lang));
+        }
+      }
+      const stagedFontRels: Array<string> = collectRelFilesUnder(`${stageDir}/fonts`);
+      for (let i = 0; i < stagedFontRels.length; i++) {
+        const rel: string = stagedFontRels[i];
+        const stagedPath: string = `${stageDir}/fonts/${rel}`;
+        const key: string = `fonts/${rel}`;
+        entrySizes[key] = fileIo.statSync(stagedPath).size;
+        try {
+          entryChecksums[key] = await hash.hash(stagedPath, 'sha256');
+        } catch {
+          throw new Error(Lf('备份摘要计算失败：{0}', [rel], lang));
+        }
+      }
       for (let i = 0; i < localDocs.length; i++) {
         const d: DocItem = localDocs[i];
-        const stagedPath: string = `${stageDir}/local_docs/${d.filePath}`;
-        if (!fileIo.accessSync(stagedPath)) {
-          throw new Error(Lf('备份校验失败：缺少文档文件 {0}', [d.fileName]));
+        const docKey: string = `local_docs/${d.filePath}`;
+        if (entryChecksums[docKey] === undefined || entrySizes[docKey] === undefined) {
+          throw new Error(Lf('备份校验失败：缺少文档文件 {0}', [d.fileName], lang));
         }
-        const st: fileIo.Stat = fileIo.statSync(stagedPath);
-        fileSizes[d.filePath] = st.size;
-        try {
-          checksums[d.filePath] = await hash.hash(stagedPath, 'sha256');
-        } catch {
-          throw new Error(Lf('备份摘要计算失败：{0}', [d.fileName]));
-        }
+        fileSizes[d.filePath] = entrySizes[docKey];
+        checksums[d.filePath] = entryChecksums[docKey];
       }
 
       const manifest: BackupManifest = {
-        schemaVersion: 3,
-        appVersion: '1.12.3',
+        schemaVersion: 4,
+        appVersion: '1.12.4',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),
@@ -185,29 +293,37 @@ export class BackupService {
         folders: storage.getFolders(),
         settings: storage.getSettings(),
         fileChecksums: checksums,
-        fileSizes: fileSizes
+        fileSizes: fileSizes,
+        entryChecksums: entryChecksums,
+        entrySizes: entrySizes
       };
       storage.writeTextFile(`${stageDir}/manifest.json`, JSON.stringify(manifest));
 
+      await validateExtractedDirQuotaAsync(stageDir, BACKUP_ZIP_QUOTA, lang);
       await zlib.compressFile(stageDir, tmpZip, {});
+
+      const zipSize: number = fileIo.statSync(tmpZip).size;
+      if (zipSize > BACKUP_ZIP_QUOTA.maxZipBytes) {
+        throw new Error(Lf('导出的备份包体积（{0}）超过上限（200 MB），请清理部分大文件后再备份', [formatBytes(zipSize)], lang));
+      }
 
       const now: Date = new Date();
       const stamp: string = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
       const savePicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
       const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
       options.newFileNames = [`MDCloudRead_Backup_${stamp}.zip`];
-      options.fileSuffixChoices = [`${L('ZIP 备份包 (.zip)')}|.zip`];
+      options.fileSuffixChoices = [`${L('ZIP 备份包 (.zip)', lang)}|.zip`];
 
       const uris: Array<string> = await savePicker.save(options);
       if (!uris || uris.length === 0) {
-        return false;
+        return 0;
       }
       try {
         await taskpool.execute(copyFileStreamConcurrent, tmpZip, uris[0]);
       } catch {
         copyFileStream(tmpZip, uris[0]);
       }
-      return true;
+      return zipSize;
     } finally {
       storage.removeDirRecursive(stageDir);
       try {
@@ -239,23 +355,25 @@ export class BackupService {
     const ts: number = Date.now();
     const tmpZip: string = `${storage.getTmpDir()}/restore_${ts}.zip`;
     const extractDir: string = `${storage.getTmpDir()}/restore_extract_${ts}`;
+    const rollbackDir: string = `${storage.getTmpDir()}/restore_rollback_${ts}`;
     storage.ensureDir(storage.getTmpDir());
     storage.ensureDir(extractDir);
 
     try {
       try {
-        await taskpool.execute(copyUriWithLimitConcurrent, uris[0], tmpZip, MAX_IMPORT_ZIP_BYTES);
+        await taskpool.execute(copyUriWithLimitConcurrent, uris[0], tmpZip, BACKUP_ZIP_QUOTA.maxZipBytes);
       } catch (copyErr) {
         if (copyErr instanceof Error && copyErr.message === 'SIZE_LIMIT_EXCEEDED') {
-          throw new Error(L('备份包体积超过上限（50 MB）', lang));
+          throw new Error(Lf('备份包体积超过上限（{0} MB）', ['200'], lang));
         }
         copyFileStream(uris[0], tmpZip);
-        if (fileIo.statSync(tmpZip).size > MAX_IMPORT_ZIP_BYTES) {
-          throw new Error(L('备份包体积超过上限（50 MB）', lang));
+        if (fileIo.statSync(tmpZip).size > BACKUP_ZIP_QUOTA.maxZipBytes) {
+          throw new Error(Lf('备份包体积超过上限（{0} MB）', ['200'], lang));
         }
       }
+      await validateZipBeforeExtractAsync(tmpZip, BACKUP_ZIP_QUOTA, lang);
       await zlib.decompressFile(tmpZip, extractDir, {});
-      await validateExtractedDirQuotaAsync(extractDir);
+      await validateExtractedDirQuotaAsync(extractDir, BACKUP_ZIP_QUOTA, lang);
 
       let rootDir: string = extractDir;
       if (!fileIo.accessSync(`${rootDir}/manifest.json`)) {
@@ -291,8 +409,6 @@ export class BackupService {
         anns.length > MAX_MANIFEST_ITEMS || folders.length > MAX_MANIFEST_ITEMS) {
         throw new Error(L('备份清单条目数超出上限，已中止恢复', lang));
       }
-      const checksums: Record<string, string> | undefined = manifest.fileChecksums;
-      const expectedSizes: Record<string, number> | undefined = manifest.fileSizes;
 
       const choice: number = await chooseDialogOption(
         uiCtx,
@@ -314,11 +430,26 @@ export class BackupService {
       const overwriteMode: boolean = choice === 2;
 
       const localDocsDir: string = storage.getLocalDocsDir();
+      const fontsDir: string = storage.getFontsDir();
       const backupLocalDir: string = `${rootDir}/local_docs`;
-      if (fileIo.accessSync(`${rootDir}/fonts`)) {
-        const fontErrs: Array<string> = await copyDirCheckedAsync(`${rootDir}/fonts`, storage.getFontsDir(), storage, overwriteMode);
-        if (fontErrs.length > 0) {
-          throw new Error(Lf('恢复失败：有 {0} 个字体文件写入失败', [String(fontErrs.length)], lang));
+      const backupFontsDir: string = `${rootDir}/fonts`;
+
+      // Phase 1: prepare and verify every staged file inside extractDir before touching live dirs.
+      const ops: Array<RestoreFileOp> = [];
+      const seenDst: Set<string> = new Set<string>();
+      const pushOp = (src: string, dst: string, key: string): void => {
+        if (!seenDst.has(dst)) {
+          seenDst.add(dst);
+          ops.push({ src: src, dst: dst, key: key });
+        }
+      };
+
+      const fontRels: Array<string> = collectRelFilesUnder(backupFontsDir);
+      for (let i = 0; i < fontRels.length; i++) {
+        const rel: string = fontRels[i];
+        const dst: string = `${fontsDir}/${rel}`;
+        if (overwriteMode || !fileIo.accessSync(dst)) {
+          pushOp(`${backupFontsDir}/${rel}`, dst, `fonts/${rel}`);
         }
       }
 
@@ -328,15 +459,15 @@ export class BackupService {
         existingMap.set(curDocs[i].id, curDocs[i]);
       }
 
-      if (overwriteMode && fileIo.accessSync(backupLocalDir)) {
-        const docErrs: Array<string> = await copyDirCheckedAsync(backupLocalDir, localDocsDir, storage, true);
-        if (docErrs.length > 0) {
-          throw new Error(Lf('恢复失败：有 {0} 个文档文件写入失败', [String(docErrs.length)], lang));
+      const restoredDocs: Array<DocItem> = [];
+      if (overwriteMode) {
+        const localRels: Array<string> = collectRelFilesUnder(backupLocalDir);
+        for (let i = 0; i < localRels.length; i++) {
+          const rel: string = localRels[i];
+          pushOp(`${backupLocalDir}/${rel}`, `${localDocsDir}/${rel}`, `local_docs/${rel}`);
         }
       }
 
-      const restoredDocs: Array<DocItem> = [];
-      let checksumFailed: number = 0;
       for (let i = 0; i < manifestDocs.length; i++) {
         const d: DocItem = manifestDocs[i];
         const relFile: string = normalizeSafeRelPath(d.filePath ?? '');
@@ -346,76 +477,94 @@ export class BackupService {
         const safeBase: string = normalizeSafeRelPath(d.baseDir ?? '');
         const absFile: string = `${localDocsDir}/${relFile}`;
         const absBase: string = safeBase.length > 0 ? `${localDocsDir}/${safeBase}` : localDocsDir;
+        const srcFile: string = `${backupLocalDir}/${relFile}`;
         if (!overwriteMode) {
           const existing: DocItem | undefined = existingMap.get(d.id);
           if (existing && existing.updatedAt >= d.updatedAt) {
             continue;
           }
-          const srcFile: string = `${backupLocalDir}/${relFile}`;
           if (!fileIo.accessSync(srcFile)) {
-            continue;
+            throw new Error(L('备份校验失败：存在缺失或损坏的文件，原有数据未改动', lang));
           }
-          const parentSlash: number = absFile.lastIndexOf('/');
-          if (parentSlash > 0) {
-            storage.ensureDir(absFile.slice(0, parentSlash));
-          }
-          fileIo.copyFileSync(srcFile, absFile);
+          pushOp(srcFile, absFile, `local_docs/${relFile}`);
           if (safeBase.length > 0 && fileIo.accessSync(`${backupLocalDir}/${safeBase}`)) {
-            await copyDirCheckedAsync(`${backupLocalDir}/${safeBase}`, absBase, storage, false);
-          }
-        }
-        if (fileIo.accessSync(absFile)) {
-          if (expectedSizes && expectedSizes[relFile] !== undefined) {
-            if (fileIo.statSync(absFile).size !== expectedSizes[relFile]) {
-              checksumFailed += 1;
-              continue;
+            const assetRels: Array<string> = collectRelFilesUnder(`${backupLocalDir}/${safeBase}`);
+            for (let j = 0; j < assetRels.length; j++) {
+              const assetRel: string = `${safeBase}/${assetRels[j]}`;
+              const assetDst: string = `${localDocsDir}/${assetRel}`;
+              if (!seenDst.has(assetDst) && !fileIo.accessSync(assetDst)) {
+                pushOp(`${backupLocalDir}/${assetRel}`, assetDst, `local_docs/${assetRel}`);
+              }
             }
           }
-          if (checksums && checksums[relFile] !== undefined) {
-            const actualSha: string = (await hash.hash(absFile, 'sha256')).toLowerCase();
-            if (actualSha !== checksums[relFile].toLowerCase()) {
-              checksumFailed += 1;
-              continue;
-            }
-          }
-          restoredDocs.push({
-            id: d.id,
-            title: d.title,
-            fileName: d.fileName,
-            relativePath: d.relativePath,
-            sourceType: d.sourceType,
-            repoId: d.repoId,
-            filePath: absFile,
-            baseDir: absBase,
-            fileSize: d.fileSize,
-            updatedAt: d.updatedAt,
-            lastReadAt: d.lastReadAt,
-            scrollProgress: d.scrollProgress,
-            isFavorite: d.isFavorite,
-            fileFormat: d.fileFormat,
-            tags: d.tags,
-            folderId: d.folderId
-          });
+        } else if (!fileIo.accessSync(srcFile)) {
+          throw new Error(L('备份校验失败：存在缺失或损坏的文件，原有数据未改动', lang));
         }
-      }
-      if (checksumFailed > 0) {
-        throw new Error(Lf('恢复校验失败：有 {0} 份文档摘要或大小不匹配', [String(checksumFailed)], lang));
+        restoredDocs.push({
+          id: d.id,
+          title: d.title,
+          fileName: d.fileName,
+          relativePath: d.relativePath,
+          sourceType: d.sourceType,
+          repoId: d.repoId,
+          filePath: absFile,
+          baseDir: absBase,
+          fileSize: d.fileSize,
+          updatedAt: d.updatedAt,
+          lastReadAt: d.lastReadAt,
+          scrollProgress: d.scrollProgress,
+          isFavorite: d.isFavorite,
+          fileFormat: d.fileFormat,
+          tags: d.tags,
+          folderId: d.folderId
+        });
       }
 
-      storage.importBackupSnapshot(
-        restoredDocs,
-        repos,
-        webdavs,
-        manifest.settings,
-        bms.length > 0 ? bms : undefined,
-        anns.length > 0 ? anns : undefined,
-        folders.length > 0 ? folders : undefined,
-        overwriteMode
-      );
+      const verifyMeta: VerifyManifestChecksums = {
+        schemaVersion: manifest.schemaVersion,
+        entrySizes: manifest.entrySizes,
+        entryChecksums: manifest.entryChecksums,
+        fileSizes: manifest.fileSizes,
+        fileChecksums: manifest.fileChecksums
+      };
+      const verifyFs: StagedVerifyFs = {
+        exists: (p: string): boolean => fileIo.accessSync(p),
+        fileSize: (p: string): number => fileIo.statSync(p).size,
+        sha256: async (p: string): Promise<string> => await hash.hash(p, 'sha256')
+      };
+      const verifyErr: string = await verifyStagedRestoreOps(ops, verifyMeta, verifyFs);
+      if (verifyErr.length > 0) {
+        throw new Error(L('备份校验失败：存在缺失或损坏的文件，原有数据未改动', lang));
+      }
+
+      // Phase 2: commit via same-FS move with rollback journal covering files and preferences.
+      const restoreFs: RestoreFsOps = {
+        exists: (p: string): boolean => fileIo.accessSync(p),
+        ensureParentDir: (p: string): void => ensureParentDir(p, storage),
+        moveFile: (src: string, dst: string): void => moveFileWithFallback(src, dst),
+        removeFile: (p: string): void => fileIo.unlinkSync(p)
+      };
+      try {
+        commitFileOpsWithRollback(ops, rollbackDir, restoreFs, () => {
+          storage.importBackupSnapshot(
+            restoredDocs,
+            repos,
+            webdavs,
+            manifest.settings,
+            bms.length > 0 ? bms : undefined,
+            anns.length > 0 ? anns : undefined,
+            folders.length > 0 ? folders : undefined,
+            overwriteMode
+          );
+        });
+      } catch {
+        throw new Error(L('恢复失败，已回滚全部已写入文件，原有数据未受损', lang));
+      }
 
       return Lf('已恢复 {0} 份文档、{1} 个 Git 仓、{2} 个 WebDAV（私有凭据需重填）', [String(restoredDocs.length), String(repos.length), String(webdavs.length)], lang);
     } finally {
       storage.removeDirRecursive(extractDir);
+      storage.removeDirRecursive(rollbackDir);
       try {
         if (fileIo.accessSync(tmpZip)) {
           fileIo.unlinkSync(tmpZip);

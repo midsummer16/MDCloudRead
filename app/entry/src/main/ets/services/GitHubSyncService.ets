@@ -5,7 +5,12 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocItem, GitProviderType, ParsedGitHubRepo, ReaderSettings, RepoConfig, SyncResult } from '../models/Models';
 import { isIndexableForRepoMode } from './FileFormatUtil';
 import { L, Lf } from './I18n';
-import { scanAndPrunePackageDir } from './ImportService';
+import {
+  GITHUB_ZIP_QUOTA,
+  scanAndPrunePackageDir,
+  validateExtractedDirQuotaAsync,
+  validateZipBeforeExtractAsync
+} from './ImportService';
 import {
   isHttpsDowngrade,
   isSafeEntityId,
@@ -659,8 +664,10 @@ export class GitHubSyncService {
     const storage: StorageService = StorageService.getInstance();
     const settings: ReaderSettings = storage.getSettings();
 
-    const tmpZip: string = `${storage.getTmpDir()}/repo_${repo.id}_${Date.now()}.zip`;
-    const tmpExtract: string = `${storage.getTmpDir()}/repo_extract_${repo.id}_${Date.now()}`;
+    const syncTs: number = Date.now();
+    const tmpZip: string = `${storage.getTmpDir()}/repo_${repo.id}_${syncTs}.zip`;
+    const tmpExtract: string = `${storage.getTmpDir()}/repo_extract_${repo.id}_${syncTs}`;
+    const repoBakDir: string = `${storage.getTmpDir()}/repo_bak_${repo.id}_${syncTs}`;
 
     try {
       if (!force && (repo.wifiOnly || settings.globalWifiOnly) && !GitHubSyncService.isWifiConnected()) {
@@ -809,7 +816,9 @@ export class GitHubSyncService {
       storage.ensureDir(storage.getTmpDir());
       storage.ensureDir(tmpExtract);
       GitHubSyncService.writeArrayBufferToFile(tmpZip, dlRes.binaryData);
+      await validateZipBeforeExtractAsync(tmpZip, GITHUB_ZIP_QUOTA);
       await zlib.decompressFile(tmpZip, tmpExtract, {});
+      await validateExtractedDirQuotaAsync(tmpExtract, GITHUB_ZIP_QUOTA);
 
       if (!isSafeEntityId(repo.id)) {
         throw new Error(L('仓库配置 ID 不合法'));
@@ -817,11 +826,27 @@ export class GitHubSyncService {
       const sourceContentDir: string = GitHubSyncService.resolveExtractedContentRoot(tmpExtract, repo.subPath);
       const repoRoot: string = `${storage.getReposDir()}/${repo.id}`;
       storage.ensureDir(storage.getReposDir());
-      storage.removeDirRecursive(repoRoot);
-      fileIo.renameSync(sourceContentDir, repoRoot);
+      let backedUpOld: boolean = false;
+      if (fileIo.accessSync(repoRoot)) {
+        storage.removeDirRecursive(repoBakDir);
+        fileIo.renameSync(repoRoot, repoBakDir);
+        backedUpOld = true;
+      }
+      try {
+        fileIo.renameSync(sourceContentDir, repoRoot);
+      } catch (renameErr) {
+        if (backedUpOld && fileIo.accessSync(repoBakDir) && !fileIo.accessSync(repoRoot)) {
+          try {
+            fileIo.renameSync(repoBakDir, repoRoot);
+          } catch {
+            // best-effort restore of previous repo cache
+          }
+        }
+        throw new Error(GitHubSyncService.formatSyncError(renameErr as Object));
+      }
 
       const newDocs: Array<DocItem> = [];
-      scanAndPrunePackageDir(repoRoot, repoRoot, '', 'github', repo.id, newDocs, repo.indexMode ?? 'docs');
+      scanAndPrunePackageDir(repoRoot, repoRoot, '', 'github', repo.id, newDocs, repo.indexMode ?? 'docs', GITHUB_ZIP_QUOTA.maxDepth);
       storage.replaceRepoDocs(repo.id, newDocs);
 
       repo.lastCommitSha = nextSha;
@@ -855,6 +880,7 @@ export class GitHubSyncService {
         // ignore
       }
       storage.removeDirRecursive(tmpExtract);
+      storage.removeDirRecursive(repoBakDir);
     }
   }
 

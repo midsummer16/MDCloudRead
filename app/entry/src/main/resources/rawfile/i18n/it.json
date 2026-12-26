@@ -680,5 +680,17 @@
   "恢复校验失败：有 {0} 份文档摘要或大小不匹配": "Verifica ripristino fallita: {0} documento/i con checksum o dimensione non corrispondenti",
   "文件超过 10 MB，已截断仅展示前 10 MB 内容以防止卡顿": "Il file supera 10 MB; vengono mostrati solo i primi 10 MB per evitare rallentamenti",
   "版本 {0} · 归档配额、备份校验与大文件防溢出": "Versione {0} · Quote archivio, checksum backup e protezione file grandi",
-  "版本 {0} · HTML 白名单加固与自动化回归测试": "Versione {0} · Allowlist HTML e test automatizzati"
+  "版本 {0} · HTML 白名单加固与自动化回归测试": "Versione {0} · Allowlist HTML e test automatizzati",
+  "压缩包格式无效或已损坏": "Formato archivio non valido o danneggiato",
+  "压缩包内存在超过 {0} MB 的单个文件": "L'archivio contiene un file più grande di {0} MB",
+  "压缩包解压总大小超过上限（{0} MB）": "L'archivio estratto supera il limite di {0} MB",
+  "备份包体积超过上限（{0} MB）": "Il backup supera il limite di {0} MB",
+  "存在未同步的 WebDAV 修改": "Modifiche WebDAV non sincronizzate",
+  "检测到 {0} 份 WebDAV 文档有未推送的本地修改。手动整库备份不包含 WebDAV 缓存，建议先前往云同步推送后再导出。是否仍继续导出？": "Rilevati {0} documenti WebDAV con modifiche locali non caricate. Il backup completo manuale esclude la cache WebDAV; si consiglia di sincronizzare prima. Continuare l'esportazione?",
+  "继续导出": "Continua esportazione",
+  "导出的备份包体积（{0}）超过上限（200 MB），请清理部分大文件后再备份": "Il backup esportato ({0}) supera il limite di 200 MB. Rimuovi i file di grandi dimensioni e riprova.",
+  "整库备份已导出（{0}，不含私有密码）": "Backup esportato ({0}, password private escluse)",
+  "备份校验失败：存在缺失或损坏的文件，原有数据未改动": "Verifica backup fallita: file mancanti o danneggiati. Dati esistenti invariati.",
+  "恢复失败，已回滚全部已写入文件，原有数据未受损": "Ripristino fallito: tutti i file scritti sono stati annullati e i dati originali sono intatti.",
+  "版本 {0} · 事务备份恢复、归档预检与异步拖放": "Versione {0} · Ripristino transazionale, controlli archivio e rilascio asincrono"
 }

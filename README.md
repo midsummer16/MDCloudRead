@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.12.3` (`versionCode: 1000032`)** |
+| 当前版本 | **`v1.12.4` (`versionCode: 1000033`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 调试签名约 **`6.38 MB`**（`6,686,147` B）；正式 Release `.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
+| 安装包体 | 调试签名约 **`6.43 MB`**（`6,737,302` B）；上一正式 Release（`v1.12.3`）`.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
 
 ---
 
@@ -46,6 +46,28 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.4` (`versionCode: 1000033`) — 事务式备份恢复、统一归档预检、WebDAV 导出提醒与异步拖放
+- **P1-1 事务式备份恢复与全量资源校验（`BackupTransactionUtil.ts` / `BackupService.ets`）**：
+  - 新增零依赖纯 TS 模块 `BackupTransactionUtil.ts`（统一归档配额预设、`checkZipPreExtractSize()`、阶段校验 `verifyStagedRestoreOps()` 与带回滚日志的 `commitFileOpsWithRollback()`）；
+  - 备份清单升级至 `schemaVersion: 4`，将 `local_docs/` 全部文件（含内嵌图片）与 `fonts/` 全部纳入 `entrySizes` / `entryChecksums`（SHA-256），并保留 `fileSizes` / `fileChecksums` 向下兼容 v1–v3 旧备份；
+  - 恢复改为两阶段：先在临时 `extractDir` 内完成全部待写入文件的存在性、大小与摘要校验（正式目录零改动），校验通过后通过同分区 `renameSync` 事务日志提交；任一文件移动或 Preferences 提交失败均按逆序全量回滚旧文件并清理新增文件。
+- **P1-2 解压前预检与 GitHub 统一配额（`ImportService.ets` / `GitHubSyncService.ets` / `BackupService.ets`）**：
+  - 在本地文档 ZIP、整库备份 ZIP 与 GitHub 仓库 ZIP 三条解压路径统一接入 `validateZipBeforeExtractAsync()`（调用 API 12+ `zlib.getOriginalSize()` 预检声明解压大小）与解压后 `validateExtractedDirQuotaAsync()` 双重防护；
+  - GitHub 仓库使用专属宽松配额（`50 MB` ZIP / `200 MB` 解压 / `10000` 文件 / `20` 层 / `50 MB` 单文件，剪枝后仍限 `1000` 篇可索引文档），并在切入 `repoRoot` 前备份旧缓存，失败自动还原。
+- **P1-3 & P2-1 WebDAV 导出提醒与对称容量契约（`BackupService.ets` / `SettingsTab.ets`）**：
+  - 导出整库备份前检测 `sourceType === 'webdav' && localModified === true` 文档；若存在未推送修改，弹窗告知数量与风险并要求用户确认后才继续导出；
+  - 整库备份导出与导入对称对齐大容量配额（ZIP `<= 200 MB` / 解压 `<= 400 MB` / 文件数 `<= 2000` / 深度 `<= 10` / 单文件 `<= 30 MB`），导出端压缩前校验目录配额、压缩后校验 ZIP 体积，保存成功 Toast 显示实际包体大小。
+- **P2-2 书架 UDMF 文件拖放异步化（`BookshelfTab.ets`）**：
+  - `handleDropEvent()` 收集 `UniformDataType.FILE` URI 后立即返回 `true` 结束拖拽手势，文件复制改由 `importDroppedUrisAsync()` 逐个调用异步 `ImportService.importExternalUriAsync()`（TaskPool），避免大文件阻塞 UI 线程。
+- **回归测试、多语言与版本同步（`tests/run_tests.mjs` / `i18n/*.json` / `app.json5`）**：
+  - 升级 `loadTsModule()` 支持 `async function`、函数类型参数与导出常量；新增真实临时目录事务校验/I/O 中断回滚/Preferences 异常回滚测试、配额预检测试以及三条归档路径/WebDAV 提醒/异步拖放静态护栏；
+  - 8 份 `rawfile/i18n/*.json` 同步补齐 12 个词条（各 **`694`** 键，占位符校验通过）；版本递增至 `v1.12.4 (1000033)`。
+- **验证**：
+  - `make test`：`ALL TESTS PASSED (i18n=694 keys x 8 locales)`；
+  - `make lint`：零缺陷（`No defects found in your code.`）；
+  - `make build && make sign`：`BUILD SUCCESSFUL in 22 s 84 ms`（总耗时 `0:24.39`，峰值 RSS `749.6 MiB`），签名调试包 **`6,737,302` B (`6.43 MB`)**；
+  - 真机状态：执行时 `hdc list targets` 为 `[Empty]`，未连接设备，待连机后运行 `make run` 原地覆盖验收。
 
 ### `v1.12.3` (`versionCode: 1000032`) — 审查批次 C：HTML 白名单加固、桥接校验、自动化回归测试与 CI
 - **P2-6 HTML 严格白名单与桥接隔离（`reader.js` / `ReaderPage.ets`）**：

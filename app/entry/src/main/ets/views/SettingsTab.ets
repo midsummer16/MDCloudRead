@@ -633,9 +633,9 @@ export struct SettingsTab {
                   .onClick(async () => {
                     try {
                       const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
-                      const ok: boolean = await BackupService.exportFullBackup(ctx);
-                      if (ok) {
-                        showToastMsg(this.getUIContext(), L('整库备份已导出（不含私有密码）', this.appLang));
+                      const exportedBytes: number = await BackupService.exportFullBackup(ctx, this.getUIContext(), this.appLang);
+                      if (exportedBytes > 0) {
+                        showToastMsg(this.getUIContext(), Lf('整库备份已导出（{0}，不含私有密码）', [formatBytes(exportedBytes)], this.appLang));
                       }
                     } catch (err) {
                       const msg: string = err instanceof Error ? err.message : L('备份导出失败', this.appLang);
@@ -753,7 +753,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · HTML 白名单加固与自动化回归测试', ['1.12.3'], this.appLang))
+            Text(Lf('版本 {0} · 事务备份恢复、归档预检与异步拖放', ['1.12.4'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

@@ -175,7 +175,7 @@ export struct BookshelfTab {
       event,
       (records: Array<unifiedDataChannel.UnifiedRecord>): boolean => {
         try {
-          const imported: Array<DocItem> = [];
+          const fileUris: Array<string> = [];
           let handledUrl: string = '';
           let handledText: string = '';
           for (let i = 0; i < records.length; i++) {
@@ -184,10 +184,7 @@ export struct BookshelfTab {
             if (recType === uniformTypeDescriptor.UniformDataType.FILE) {
               const uri: string = (rec as unifiedDataChannel.File).uri ?? '';
               if (uri.length > 0) {
-                const doc: DocItem | undefined = ImportService.importExternalUri(uri);
-                if (doc) {
-                  imported.push(doc);
-                }
+                fileUris.push(uri);
               }
             } else if (recType === uniformTypeDescriptor.UniformDataType.HYPERLINK && handledUrl.length === 0) {
               handledUrl = ((rec as unifiedDataChannel.Hyperlink).url ?? '').trim();
@@ -195,11 +192,8 @@ export struct BookshelfTab {
               handledText = ((rec as unifiedDataChannel.PlainText).textContent ?? '').trim();
             }
           }
-          if (imported.length > 0) {
-            showToastMsg(uiCtx, Lf('已拖入 {0} 份文档', [String(imported.length)], this.appLang));
-            if (imported.length === 1) {
-              this.openReader(imported[0]);
-            }
+          if (fileUris.length > 0) {
+            void this.importDroppedUrisAsync(fileUris);
             return true;
           }
           const candidate: string = handledUrl.length > 0 ? handledUrl : handledText;
@@ -236,6 +230,29 @@ export struct BookshelfTab {
         showToastMsg(uiCtx, L('拖拽内容暂不支持', this.appLang));
       }
     );
+  }
+
+  private async importDroppedUrisAsync(uris: Array<string>): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const imported: Array<DocItem> = [];
+    for (let i = 0; i < uris.length; i++) {
+      try {
+        const doc: DocItem | undefined = await ImportService.importExternalUriAsync(uris[i]);
+        if (doc) {
+          imported.push(doc);
+        }
+      } catch {
+        // continue importing remaining dropped files
+      }
+    }
+    if (imported.length > 0) {
+      showToastMsg(uiCtx, Lf('已拖入 {0} 份文档', [String(imported.length)], this.appLang));
+      if (imported.length === 1) {
+        this.openReader(imported[0]);
+      }
+    } else {
+      showToastMsg(uiCtx, L('拖拽内容暂不支持', this.appLang));
+    }
   }
 
   private async confirmWebClip(): Promise<void> {

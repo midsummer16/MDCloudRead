@@ -4,8 +4,15 @@ import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DocFileFormat, DocItem, RepoIndexMode } from '../models/Models';
+import { DocFileFormat, DocItem, RepoIndexMode, ResolvedLanguage } from '../models/Models';
 import { copyUriWithLimitConcurrent, validateDirQuotaConcurrent } from './BackgroundTasks';
+import {
+  ArchiveQuota,
+  BACKUP_ZIP_QUOTA,
+  checkZipPreExtractSize,
+  GITHUB_ZIP_QUOTA,
+  LOCAL_ZIP_QUOTA
+} from './BackupTransactionUtil';
 import {
   ALL_SUPPORTED_SUFFIX_FILTER,
   detectFileFormat,
@@ -21,24 +28,51 @@ import { StorageService } from './StorageService';
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadImport';
 
-export const MAX_IMPORT_ZIP_BYTES: number = 50 * 1024 * 1024;
-export const MAX_EXTRACT_TOTAL_BYTES: number = 200 * 1024 * 1024;
-export const MAX_EXTRACT_FILES: number = 1000;
-export const MAX_EXTRACT_DEPTH: number = 10;
-export const MAX_SINGLE_FILE_BYTES: number = 30 * 1024 * 1024;
+export { ArchiveQuota, BACKUP_ZIP_QUOTA, GITHUB_ZIP_QUOTA, LOCAL_ZIP_QUOTA };
+
+export const MAX_IMPORT_ZIP_BYTES: number = LOCAL_ZIP_QUOTA.maxZipBytes;
+export const MAX_EXTRACT_TOTAL_BYTES: number = LOCAL_ZIP_QUOTA.maxTotalBytes;
+export const MAX_EXTRACT_FILES: number = LOCAL_ZIP_QUOTA.maxFiles;
+export const MAX_EXTRACT_DEPTH: number = LOCAL_ZIP_QUOTA.maxDepth;
+export const MAX_SINGLE_FILE_BYTES: number = LOCAL_ZIP_QUOTA.maxSingleBytes;
 
 const ALLOWED_IMG_EXTS: Array<string> = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp'];
 
-export async function validateExtractedDirQuotaAsync(rootDir: string): Promise<void> {
+export async function validateZipBeforeExtractAsync(
+  zipPath: string,
+  quota: ArchiveQuota = LOCAL_ZIP_QUOTA,
+  lang?: ResolvedLanguage
+): Promise<void> {
+  let origSize: number = -1;
+  try {
+    origSize = await zlib.getOriginalSize(zipPath);
+  } catch {
+    throw new Error(L('压缩包格式无效或已损坏', lang));
+  }
+  const verdict: string = checkZipPreExtractSize(origSize, quota);
+  if (verdict === 'total') {
+    const totalMb: string = String(Math.round(quota.maxTotalBytes / (1024 * 1024)));
+    throw new Error(Lf('压缩包解压总大小超过上限（{0} MB）', [totalMb], lang));
+  }
+  if (verdict === 'invalid') {
+    throw new Error(L('压缩包格式无效或已损坏', lang));
+  }
+}
+
+export async function validateExtractedDirQuotaAsync(
+  rootDir: string,
+  quota: ArchiveQuota = LOCAL_ZIP_QUOTA,
+  lang?: ResolvedLanguage
+): Promise<void> {
   let code: string = '';
   try {
     code = await taskpool.execute(
       validateDirQuotaConcurrent,
       rootDir,
-      MAX_EXTRACT_FILES,
-      MAX_EXTRACT_DEPTH,
-      MAX_SINGLE_FILE_BYTES,
-      MAX_EXTRACT_TOTAL_BYTES
+      quota.maxFiles,
+      quota.maxDepth,
+      quota.maxSingleBytes,
+      quota.maxTotalBytes
     ) as string;
   } catch {
     let fileCount: number = 0;
@@ -51,7 +85,7 @@ export async function validateExtractedDirQuotaAsync(rootDir: string): Promise<v
       if (!cur) {
         continue;
       }
-      if (depth > MAX_EXTRACT_DEPTH) {
+      if (depth > quota.maxDepth) {
         code = 'depth';
         break;
       }
@@ -60,7 +94,7 @@ export async function validateExtractedDirQuotaAsync(rootDir: string): Promise<v
         const full: string = `${cur}/${names[i]}`;
         const st: fileIo.Stat = fileIo.statSync(full);
         if (st.isDirectory()) {
-          if (depth + 1 > MAX_EXTRACT_DEPTH) {
+          if (depth + 1 > quota.maxDepth) {
             code = 'depth';
             break;
           }
@@ -68,16 +102,16 @@ export async function validateExtractedDirQuotaAsync(rootDir: string): Promise<v
           depths.push(depth + 1);
         } else {
           fileCount += 1;
-          if (fileCount > MAX_EXTRACT_FILES) {
+          if (fileCount > quota.maxFiles) {
             code = 'files';
             break;
           }
-          if (st.size > MAX_SINGLE_FILE_BYTES) {
+          if (st.size > quota.maxSingleBytes) {
             code = 'single';
             break;
           }
           totalBytes += st.size;
-          if (totalBytes > MAX_EXTRACT_TOTAL_BYTES) {
+          if (totalBytes > quota.maxTotalBytes) {
             code = 'total';
             break;
           }
@@ -86,19 +120,21 @@ export async function validateExtractedDirQuotaAsync(rootDir: string): Promise<v
     }
   }
   if (code === 'files') {
-    throw new Error(Lf('压缩包内文件数量超过上限（最多 {0} 个）', [String(MAX_EXTRACT_FILES)]));
+    throw new Error(Lf('压缩包内文件数量超过上限（最多 {0} 个）', [String(quota.maxFiles)], lang));
   }
   if (code === 'depth') {
-    throw new Error(Lf('压缩包目录层级过深（最多 {0} 层）', [String(MAX_EXTRACT_DEPTH)]));
+    throw new Error(Lf('压缩包目录层级过深（最多 {0} 层）', [String(quota.maxDepth)], lang));
   }
   if (code === 'single') {
-    throw new Error(L('压缩包内存在超过 30 MB 的单个文件'));
+    const singleMb: string = String(Math.round(quota.maxSingleBytes / (1024 * 1024)));
+    throw new Error(Lf('压缩包内存在超过 {0} MB 的单个文件', [singleMb], lang));
   }
   if (code === 'total') {
-    throw new Error(L('压缩包解压总大小超过上限（200 MB）'));
+    const totalMb: string = String(Math.round(quota.maxTotalBytes / (1024 * 1024)));
+    throw new Error(Lf('压缩包解压总大小超过上限（{0} MB）', [totalMb], lang));
   }
   if (code === 'io') {
-    throw new Error(L('压缩包内容校验失败'));
+    throw new Error(L('压缩包内容校验失败', lang));
   }
 }
 
@@ -142,7 +178,8 @@ export function scanAndPrunePackageDir(
   sourceType: 'local' | 'github',
   repoId: string,
   outDocs: Array<DocItem>,
-  indexMode: RepoIndexMode = 'all'
+  indexMode: RepoIndexMode = 'all',
+  maxDepth: number = MAX_EXTRACT_DEPTH
 ): void {
   const storage: StorageService = StorageService.getInstance();
   const dirStack: Array<string> = [currentDir];
@@ -153,7 +190,7 @@ export function scanAndPrunePackageDir(
     const curDir: string | undefined = dirStack.pop();
     const curPrefix: string = prefixStack.pop() ?? '';
     const depth: number = depthStack.pop() ?? 0;
-    if (!curDir || depth > MAX_EXTRACT_DEPTH) {
+    if (!curDir || depth > maxDepth) {
       continue;
     }
     let entries: Array<string> = [];
@@ -183,7 +220,7 @@ export function scanAndPrunePackageDir(
       try {
         const st: fileIo.Stat = fileIo.statSync(fullPath);
         if (st.isDirectory()) {
-          if (depth + 1 <= MAX_EXTRACT_DEPTH) {
+          if (depth + 1 <= maxDepth) {
             dirStack.push(fullPath);
             prefixStack.push(relPath);
             depthStack.push(depth + 1);
@@ -378,9 +415,10 @@ export class ImportService {
     storage.ensureDir(extractDir);
 
     try {
-      await ImportService.copyUriToSandboxAsync(uris[0], tmpZip, MAX_IMPORT_ZIP_BYTES);
+      await ImportService.copyUriToSandboxAsync(uris[0], tmpZip, LOCAL_ZIP_QUOTA.maxZipBytes);
+      await validateZipBeforeExtractAsync(tmpZip, LOCAL_ZIP_QUOTA);
       await zlib.decompressFile(tmpZip, extractDir, {});
-      await validateExtractedDirQuotaAsync(extractDir);
+      await validateExtractedDirQuotaAsync(extractDir, LOCAL_ZIP_QUOTA);
       const imported: Array<DocItem> = [];
       scanAndPrunePackageDir(extractDir, extractDir, '', 'local', '', imported, 'all');
       if (imported.length > 0) {
