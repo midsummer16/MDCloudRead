@@ -188,26 +188,88 @@
     if (style.bottomPad !== undefined) root.style.setProperty('--cr-bottom-pad', style.bottomPad + 'px');
   }
 
-  function protectCodeSegments(src) {
-    var codeTokens = [];
-    var text = src.replace(/(^|\n)(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n\2[ \t]*(?=\n|$)/g, function (m) {
-      var idx = codeTokens.length;
-      codeTokens.push(m);
-      return '\u0000CRCODE_' + idx + '\u0000';
-    });
-    text = text.replace(/(`+)([\s\S]*?)\1/g, function (m) {
-      var idx = codeTokens.length;
-      codeTokens.push(m);
-      return '\u0000CRCODE_' + idx + '\u0000';
-    });
-    return { text: text, codeTokens: codeTokens };
+  function protectInlineCode(segment, codeTokens, sentinel) {
+    var out = '';
+    var i = 0;
+    var len = segment.length;
+    while (i < len) {
+      if (segment.charAt(i) !== '`') {
+        var next = segment.indexOf('`', i);
+        if (next < 0) {
+          out += segment.slice(i);
+          break;
+        }
+        out += segment.slice(i, next);
+        i = next;
+      }
+      var openEnd = i;
+      while (openEnd < len && segment.charAt(openEnd) === '`') openEnd++;
+      var tickCount = openEnd - i;
+      var closePos = -1;
+      var j = openEnd;
+      while (j < len) {
+        if (segment.charAt(j) !== '`') {
+          var nt = segment.indexOf('`', j);
+          if (nt < 0) break;
+          j = nt;
+        }
+        var runEnd = j;
+        while (runEnd < len && segment.charAt(runEnd) === '`') runEnd++;
+        if (runEnd - j === tickCount) {
+          closePos = runEnd;
+          break;
+        }
+        j = runEnd;
+      }
+      if (closePos > 0) {
+        var idx = codeTokens.length;
+        codeTokens.push(segment.slice(i, closePos));
+        out += sentinel + idx + '@@';
+        i = closePos;
+      } else {
+        out += segment.slice(i, openEnd);
+        i = openEnd;
+      }
+    }
+    return out;
   }
 
-  function restoreCodeSegments(text, codeTokens) {
-    if (!codeTokens || codeTokens.length === 0) return text;
-    return text.replace(/\u0000CRCODE_(\d+)\u0000/g, function (_, n) {
-      return codeTokens[Number(n)] || '';
+  function protectCodeSegments(src) {
+    var sentinel = '@@CRCODE_';
+    while (src.indexOf(sentinel) >= 0) sentinel += 'X';
+    var codeTokens = [];
+    var fenceRe = /(^|\n)( {0,3}(`{3,})[^`\r\n]*\r?\n(?:[\s\S]*?\r?\n)? {0,3}\3`*[ \t]*\r?(?=\n|$)| {0,3}(~{3,})[^\r\n]*\r?\n(?:[\s\S]*?\r?\n)? {0,3}\4~*[ \t]*\r?(?=\n|$))/g;
+    var text = src.replace(fenceRe, function (_, lead, fence) {
+      var idx = codeTokens.length;
+      codeTokens.push(fence);
+      return lead + sentinel + idx + '@@';
     });
+    // Keep inline code scanning isolated from fenced placeholders and paragraph breaks.
+    var splitRe = new RegExp('(' + sentinel + '\\d+@@|\\r?\\n[ \\t]*\\r?\\n)', 'g');
+    var parts = text.split(splitRe);
+    for (var p = 0; p < parts.length; p++) {
+      if (p % 2 === 0 && parts[p].indexOf('`') >= 0) {
+        parts[p] = protectInlineCode(parts[p], codeTokens, sentinel);
+      }
+    }
+    return { text: parts.join(''), codeTokens: codeTokens, sentinel: sentinel };
+  }
+
+  function restoreCodeSegments(text, codeCtx) {
+    if (!codeCtx) return text;
+    var codeTokens = Array.isArray(codeCtx) ? codeCtx : codeCtx.codeTokens;
+    if (!codeTokens || codeTokens.length === 0) return text;
+    var sentinel = (!Array.isArray(codeCtx) && codeCtx.sentinel) ? codeCtx.sentinel : '@@CRCODE_';
+    var re = new RegExp(sentinel + '(\\d+)@@', 'g');
+    var out = text;
+    for (var pass = 0; pass < 4 && out.indexOf(sentinel) >= 0; pass++) {
+      var next = out.replace(re, function (_, n) {
+        return codeTokens[Number(n)] || '';
+      });
+      if (next === out) break;
+      out = next;
+    }
+    return out;
   }
 
   function extractFrontmatter(src) {
@@ -286,12 +348,12 @@
     return '<section class="frontmatter-card" aria-label="' + escapeHtml(rL('文档元数据')) + '">' + rows + '</section>\n';
   }
 
-  function preprocessDetails(protectedText, codeTokens) {
+  function preprocessDetails(protectedText, codeCtx) {
     var detailTokens = [];
     var text = protectedText.replace(/<details\b([^>]*)>(?:\s*<summary\b[^>]*>([\s\S]*?)<\/summary>)?/gi, function (_, attrs, summary) {
       var idx = detailTokens.length;
       var isOpen = /\bopen\b/i.test(attrs || '');
-      var restoredSummary = summary ? restoreCodeSegments(summary, codeTokens) : '';
+      var restoredSummary = summary ? restoreCodeSegments(summary, codeCtx) : '';
       var cleanSummary = restoredSummary ? restoredSummary.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() : rL('点击展开详情');
       detailTokens.push({ open: isOpen, summary: cleanSummary || rL('点击展开详情') });
       return '\n\n@@CRDETAILS_OPEN_' + idx + '@@\n\n';
@@ -312,7 +374,7 @@
     return out;
   }
 
-  function preprocessFootnotes(protectedText, codeTokens) {
+  function preprocessFootnotes(protectedText, codeCtx) {
     var defs = {};
     var lines = protectedText.split(/\r?\n/);
     var keptLines = [];
@@ -335,7 +397,7 @@
           bodyParts.push(lines[i].replace(/^(?:[ ]{2,}|\t)/, ''));
           i++;
         }
-        defs[defId] = restoreCodeSegments(bodyParts.join(' ').trim(), codeTokens);
+        defs[defId] = restoreCodeSegments(bodyParts.join(' ').trim(), codeCtx);
         continue;
       }
       keptLines.push(lines[i]);
@@ -423,7 +485,7 @@
       return prefix + '@@CRMATH_' + idx + '@@';
     });
 
-    text = restoreCodeSegments(text, codeCtx.codeTokens);
+    text = restoreCodeSegments(text, codeCtx);
     return { text: text, tokens: mathTokens };
   }
 
@@ -2676,9 +2738,9 @@
     var fm = extractFrontmatter(mdText);
     var codeCtx = protectCodeSegments(fm.body);
     var wikiCtx = preprocessWikilinks(codeCtx.text);
-    var detailsCtx = preprocessDetails(wikiCtx.text, codeCtx.codeTokens);
-    var fnCtx = preprocessFootnotes(detailsCtx.text, codeCtx.codeTokens);
-    var restoredText = restoreCodeSegments(fnCtx.text, codeCtx.codeTokens);
+    var detailsCtx = preprocessDetails(wikiCtx.text, codeCtx);
+    var fnCtx = preprocessFootnotes(detailsCtx.text, codeCtx);
+    var restoredText = restoreCodeSegments(fnCtx.text, codeCtx);
 
     var mathResult = renderMathInMarkdown(restoredText);
     var md = createMarkdownEngine();

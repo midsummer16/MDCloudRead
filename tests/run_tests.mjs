@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 const ROOT = path.resolve(__dirname, '..');
 
 function stripFunctionSignatures(code) {
@@ -630,6 +632,43 @@ try {
   vm.runInContext(toHeadingSlugCode, slugCtx);
   assert.equal(slugCtx.toHeadingSlug('1. Quick Start'), '1-quick-start', 'toHeadingSlug matches TOC regex');
   assert.ok(readerJs.includes('if ((wikiTarget || wikiAnchor) &&'), 'same-doc [[#Heading]] clicks must fire');
+
+  // Code placeholder isolation & roundtrip regression tests (CRCODE leak fix)
+  assert.ok(!readerJs.includes('\\u0000CRCODE_'), 'reader.js must not use NUL-delimited CRCODE placeholders');
+  const codeCtxVm = {};
+  vm.createContext(codeCtxVm);
+  for (const fnName of ['protectInlineCode', 'protectCodeSegments', 'restoreCodeSegments']) {
+    vm.runInContext(extractFn(fnName), codeCtxVm);
+  }
+  const mdit = require(path.join(ROOT, 'app/entry/src/main/resources/rawfile/reader/vendor/markdown-it.min.js'));
+  const mdEngine = mdit({ html: false });
+  const codeRoundtripCases = [
+    '> 本文既是 **MD云阅读** 全功能指南，`\n```\n\n```\n`也是一份完整的 **渲染与编辑测试文档**。',
+    'a `\n```\ncode\n```\n` b',
+    'a `` b\n```\ncode\n```\nc `` d',
+    'a ` b\n```js\n$x=1$\n```\n`c`',
+    'normal `code` and ``a ` b`` and ```\n$not math$\n``` and $x^2$',
+    'empty fence\n```\n```\nnext',
+    'crlf\r\n```ts\r\nconst x = 1;\r\n```\r\nafter `ok`',
+    'literal @@CRCODE_0@@ and `code` and ```\nfence\n```',
+    '```inline triple``` and `single`',
+    'unclosed `backtick\n\n[[WikiLink]] and $x^2$ and `real code`',
+    'blockquote fence:\n> ```\n> code\n> ```\n> `ok`'
+  ];
+  for (const sample of codeRoundtripCases) {
+    const protectedRes = codeCtxVm.protectCodeSegments(sample);
+    assert.equal(protectedRes.text.includes('\u0000'), false, 'protected text must not contain NUL byte');
+    const restoredRes = codeCtxVm.restoreCodeSegments(protectedRes.text, protectedRes);
+    assert.equal(restoredRes, sample, `code segment roundtrip mismatch for: ${sample}`);
+    const renderedHtml = mdEngine.render(restoredRes);
+    if (!sample.includes('CRCODE_')) {
+      assert.equal(renderedHtml.includes('CRCODE_'), false, `CRCODE placeholder leaked in HTML for: ${sample}`);
+    }
+  }
+  const unclosedProse = codeCtxVm.protectCodeSegments('unclosed `backtick\n\n[[WikiLink]] and $x^2$ and `real code`');
+  assert.ok(unclosedProse.text.includes('[[WikiLink]]') && unclosedProse.text.includes('$x^2$'), 'unclosed backtick must not swallow later paragraphs');
+  const codeShield = codeCtxVm.protectCodeSegments('`[[NotWiki]] $notMath$`\n```js\n[[NotWiki2]] $notMath2$\n```\n[[RealWiki]] $x^2$');
+  assert.ok(!codeShield.text.includes('NotWiki') && !codeShield.text.includes('notMath') && codeShield.text.includes('[[RealWiki]]'), 'inline and fenced code must be protected');
 
   // Static guardrails for archive pre-check, GitHub/Gitee quota & cache swap, backup contract, prefs atomicity, lock bypass, WebDAV, and async UDMF drop
   const importSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/ImportService.ets'), 'utf8');

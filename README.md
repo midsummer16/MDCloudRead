@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.12.7` (`versionCode: 1000036`)** |
+| 当前版本 | **`v1.12.8` (`versionCode: 1000037`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 调试签名约 **`6.39 MB`**（`6,699,052` B）；上一正式 Release（`v1.12.3`）`.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
+| 安装包体 | 调试签名约 **`6.39 MB`**（`6,699,049` B）；正式 Release（`v1.12.8`）`.hap` **`5.01 MB`**（`5,258,382` B）、`.app` **`2.35 MB`**（`2,468,147` B） |
 
 ---
 
@@ -46,6 +46,21 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.8` (`versionCode: 1000037`) — 修复 Markdown `CRCODE_0` 占位符泄漏并发布正式签名包
+- **代码段占位符隔离与还原修复（`app/entry/src/main/resources/rawfile/reader/reader.js`）**：
+  - 根因为 `protectCodeSegments()` 两遍扫描中，第二遍行内反引号正则会跨越第一遍围栏代码占位符（`\u0000CRCODE_0\u0000`）并嵌套吞入，而 `restoreCodeSegments()` 仅执行单次替换，残留 `\u0000CRCODE_0\u0000` 经 `markdown-it` 变为 `CRCODE_0` 显示在正文中；
+  - 新增按 CommonMark 精确反引号长度匹配的线性扫描器 `protectInlineCode()`，围栏正则支持 CRLF 与 0–3 空格缩进且保留前导换行；行内扫描按占位符与空行切分隔离，杜绝吞入围栏块或跨段落匹配；占位符改为无 NUL 字符且防文档碰撞的 `@@CRCODE_...@@`，`restoreCodeSegments()` 兼容旧数组签名并最多 4 轮还原。
+  - 同步更新 `preprocessDetails`、`preprocessFootnotes`、`renderMathInMarkdown` 与 `renderMarkdownBody` 4 处调用。
+- **回归测试与版本同步（`tests/run_tests.mjs` / `app.json5` / `BackupService.ets` / `SettingsTab.ets`）**：
+  - 新增 `protectInlineCode / protectCodeSegments / restoreCodeSegments` 联合 `markdown-it` 回归用例（覆盖真机复现文本、围栏前后单/双反引号、未闭合反引号跨空行不吞正文、CRLF、空围栏、字面量 `@@CRCODE_0@@` 碰撞及代码保护），并新增禁 `\u0000CRCODE_` 静态断言；版本递增至 `v1.12.8 (1000037)`。
+- **验证与正式发版产物（`release/v1.12.8/`）**：
+  - `node --check reader.js` 通过；`make test`：`ALL TESTS PASSED (i18n=675 keys x 8 locales)`；`make lint`：零缺陷（`No defects found in your code.`）；
+  - `make build-app && make sign-release`：双项 AGC `verify-app` 校验通过：
+    - `MDCloudRead-1.12.8-release-signed.hap`：**`5,258,382` B (`5.01 MB`)**，SHA-256 `52372720ac87cb2d625648438045740015c2c0568cf9cfa47ae1845d3c29ee14`
+    - `MDCloudRead-1.12.8-release-signed.app`：**`2,468,147` B (`2.35 MB`)**，SHA-256 `ee6bb53e7f3d7ba091a2540fb2cd4fa54e947d5942a33074775813b70a08c2b2`
+  - `make build && make sign`：`BUILD SUCCESSFUL in 11 s 183 ms`（总耗时 `0:13.59`，峰值 RSS `710.2 MiB`），调试签名包 **`6,699,049` B (`6.39 MB`)**；
+  - **真机实测（`8AZUT26815010264`，`1320×2232`，`make run` 原地覆盖）**：`bm dump` 确认 `1000037 / 1.12.8`；实拍《欢迎使用 MD云阅读》确认用户编辑过的 `[!NOTE]` 围栏代码块正常渲染为 `TEXT · 6 行`（零 `CRCODE_0`、零乱码占位符），`hilog` 零 `FATAL/CPP_CRASH/JSERROR`。
 
 ### `v1.12.7` (`versionCode: 1000036`) — 修复语言弹层闪退、排版弹层遮挡与收藏菜单文案
 - **设置页语言选择弹层闪退修复（`SettingsTab.ets`）**：根因为外层 `Column` 链式挂载了两个 `.bindSheet()`（`showLangSheet` 被 `showPrivacySheet` 覆盖）；将 `showLangSheet` 迁移至内层 `List` 节点（每节点仅保留一个 `bindSheet`），并在两侧点击时互斥关闭另一弹层。

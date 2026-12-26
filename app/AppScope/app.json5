@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.ztt.CloudRead",
     "vendor": "ztt",
-    "versionCode": 1000036,
-    "versionName": "1.12.7",
+    "versionCode": 1000037,
+    "versionName": "1.12.8",
     "icon": "$media:layered_image",
     "label": "$string:app_name",
     "configuration": "$profile:configuration"
