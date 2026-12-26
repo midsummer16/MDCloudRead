@@ -378,58 +378,80 @@ struct Index {
     })
   }
 
+  @Builder
+  private renderTabContents() {
+    TabContent() {
+      BookshelfTab({ navPathStack: this.navPathStack, scroller: this.bookshelfScroller })
+    }
+    .tabBar(this.tabItemBuilder(0, '书架', $r('sys.symbol.book_pages'), $r('sys.symbol.book_pages_fill'), false))
+
+    TabContent() {
+      GitHubTab({ navPathStack: this.navPathStack, scroller: this.githubScroller })
+    }
+    .tabBar(this.tabItemBuilder(1, '云同步', $r('sys.symbol.cloud'), $r('sys.symbol.cloud_fill'), true))
+
+    TabContent() {
+      SettingsTab({ scroller: this.settingsScroller })
+    }
+    .tabBar(this.tabItemBuilder(2, '设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill'), false))
+  }
+
   build() {
     WithTheme({ theme: this.appCustomTheme }) {
     Stack() {
     HdsNavigation(this.navPathStack) {
       Stack() {
-      HdsTabs({ barPosition: this.widthBp === 'lg' ? BarPosition.Start : BarPosition.End, controller: this.tabsController }) {
-        TabContent() {
-          BookshelfTab({ navPathStack: this.navPathStack, scroller: this.bookshelfScroller })
+        Stack() {
+          if (this.widthBp === 'lg') {
+            HdsTabs({ barPosition: BarPosition.Start, index: this.currentTab, controller: this.tabsController }) {
+              this.renderTabContents()
+            }
+            .vertical(true)
+            .barWidth(76)
+            .barBackgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+            .onChange((index: number) => {
+              this.currentTab = index;
+            })
+            .width('100%')
+            .height('100%')
+          } else {
+            // Omit barWidth on phone/md so it does not conflict with barFloatingStyle alignment.
+            HdsTabs({ barPosition: BarPosition.End, index: this.currentTab, controller: this.tabsController }) {
+              this.renderTabContents()
+            }
+            .barOverlap(true)
+            .barBackgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+            .barFloatingStyle({
+              barWidth: {
+                smallWidth: '82%',
+                mediumWidth: 320,
+                largeWidth: 360
+              },
+              barBottomMargin: this.isLandscape ? Math.max(8, this.bottomAvoidVp + 4) : Math.max(12, this.bottomAvoidVp + 6),
+              systemMaterialEffect: {
+                materialType: hdsMaterial.MaterialType.IMMERSIVE,
+                materialLevel: hdsMaterial.MaterialLevel.EXQUISITE
+              }
+            })
+            .onChange((index: number) => {
+              this.currentTab = index;
+            })
+            .width('100%')
+            .height('100%')
+          }
         }
-        .tabBar(this.tabItemBuilder(0, '书架', $r('sys.symbol.book_pages'), $r('sys.symbol.book_pages_fill'), false))
-
-        TabContent() {
-          GitHubTab({ navPathStack: this.navPathStack, scroller: this.githubScroller })
-        }
-        .tabBar(this.tabItemBuilder(1, '云同步', $r('sys.symbol.cloud'), $r('sys.symbol.cloud_fill'), true))
-
-        TabContent() {
-          SettingsTab({ scroller: this.settingsScroller })
-        }
-        .tabBar(this.tabItemBuilder(2, '设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill'), false))
-      }
-      .vertical(this.widthBp === 'lg')
-      .barWidth(this.widthBp === 'lg' ? 76 : '100%')
-      .barOverlap(this.widthBp !== 'lg')
-      .barBackgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-      .barFloatingStyle(this.widthBp === 'lg' ? undefined : {
-        barWidth: {
-          smallWidth: '82%',
-          mediumWidth: 320,
-          largeWidth: 360
-        },
-        barBottomMargin: this.isLandscape ? Math.max(8, this.bottomAvoidVp + 4) : Math.max(12, this.bottomAvoidVp + 6),
-        systemMaterialEffect: {
-          materialType: hdsMaterial.MaterialType.IMMERSIVE,
-          materialLevel: hdsMaterial.MaterialLevel.EXQUISITE
-        }
-      })
-      .onChange((index: number) => {
-        this.currentTab = index;
-      })
-      .width('100%')
-      .height('100%')
-      .bindSheet($$this.showAddRepoSheet, this.addRepoSheetBuilder(), {
-        height: SheetSize.LARGE,
-        dragBar: true,
-        showClose: false,
-        backgroundColor: $r('sys.color.background_secondary'),
-        onDisappear: () => {
-          this.showAddRepoSheet = false;
-          this.prefillRepoUrl = '';
-        }
-      })
+        .width('100%')
+        .height('100%')
+        .bindSheet($$this.showAddRepoSheet, this.addRepoSheetBuilder(), {
+          height: SheetSize.LARGE,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: $r('sys.color.background_secondary'),
+          onDisappear: () => {
+            this.showAddRepoSheet = false;
+            this.prefillRepoUrl = '';
+          }
+        })
       }
       .width('100%')
       .height('100%')

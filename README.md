@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.12.5` (`versionCode: 1000034`)** |
+| 当前版本 | **`v1.12.6` (`versionCode: 1000035`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 调试签名约 **`6.38 MB`**（`6,693,291` B）；上一正式 Release（`v1.12.3`）`.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
+| 安装包体 | 调试签名约 **`6.39 MB`**（`6,699,371` B）；上一正式 Release（`v1.12.3`）`.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
 
 ---
 
@@ -46,6 +46,15 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.6` (`versionCode: 1000035`) — 修复底部悬浮毛玻璃胶囊右偏
+- **HDS 悬浮底栏居中修复（`Index.ets`）**：根因为 `v1.11.0` 新增的 `.barWidth('100%')` 与手机/中屏 `.barFloatingStyle({ barWidth: ... })` 冲突导致胶囊向右偏移并裁切；拆出 `@Builder renderTabContents()`，仅在 `lg` 竖排分栏下应用 `.vertical(true).barWidth(76)`，手机/`md` 分支省略 `.barWidth()` 与 `.vertical()` 并保留 `index: this.currentTab` 保持切屏页签一致。
+- **版本同步（`app.json5` / `BackupService.ets` / `SettingsTab.ets`）**：递增至 `v1.12.6 (1000035)`。
+- **验证与真机实测（`8AZUT26815010264`，`1320×2232`，`make run` 原地覆盖）**：
+  - `make test`：`ALL TESTS PASSED (i18n=675 keys x 8 locales)`；
+  - `make lint`：零缺陷（`No defects found in your code.`）；
+  - `make build && make sign`：`BUILD SUCCESSFUL in 14 s 164 ms`（总耗时 `0:16.56`，峰值 RSS `722.8 MiB`），签名调试包 **`6,699,371` B (`6.39 MB`)**；
+  - 真机验证：`bm dump` 确认 `1000035 / 1.12.6`；`uitest dumpLayout` 确认 `TabBar` 恢复严格居中（`[180,1962][1140,2130]`，左右对称 `180 px`），三页截图均呈现完整毛玻璃悬浮胶囊；同时 `midsummer16/MDCloudRead` 完成真实 GitHub zipball 自动同步（`66 → 106 份文档 / 7 个子目录`），实测打通 `inspectZipCentralDirectory()` → `zlib.getOriginalSize()` → `decompressFile()` → `validateExtractedDirQuotaAsync()` → `commitRepoDirSwap()` 端到端链路。
 
 ### `v1.12.5` (`versionCode: 1000034`) — 审查闭环、完整事务、Bug 修复与全仓 Ponytail 精简
 - **P1 备份与配置完整事务闭环（`BackupTransactionUtil.ts` / `BackupService.ets` / `StorageService.ets`）**：
