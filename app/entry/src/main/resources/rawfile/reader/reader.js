@@ -1992,62 +1992,143 @@
     notifyMetaReady();
   }
 
-  function sanitizeHtmlDocument(rawHtml, keepStyles) {
-    var parser = new DOMParser();
-    var doc = parser.parseFromString(rawHtml || '', 'text/html');
-    var removeTags = ['script', 'iframe', 'object', 'embed', 'base', 'form', 'input', 'button', 'noscript'];
-    for (var t = 0; t < removeTags.length; t++) {
-      var list = doc.querySelectorAll(removeTags[t]);
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].parentNode) list[i].parentNode.removeChild(list[i]);
+  var ALLOWED_HTML_TAGS = {
+    a: 1, abbr: 1, address: 1, article: 1, aside: 1, b: 1, bdi: 1, bdo: 1,
+    blockquote: 1, br: 1, caption: 1, cite: 1, code: 1, col: 1, colgroup: 1,
+    data: 1, dd: 1, del: 1, details: 1, dfn: 1, div: 1, dl: 1, dt: 1, em: 1,
+    figcaption: 1, figure: 1, footer: 1, h1: 1, h2: 1, h3: 1, h4: 1, h5: 1,
+    h6: 1, header: 1, hr: 1, i: 1, img: 1, ins: 1, kbd: 1, li: 1, main: 1,
+    mark: 1, nav: 1, ol: 1, p: 1, pre: 1, q: 1, rp: 1, rt: 1, ruby: 1, s: 1,
+    samp: 1, section: 1, small: 1, span: 1, strong: 1, sub: 1, summary: 1,
+    sup: 1, table: 1, tbody: 1, td: 1, tfoot: 1, th: 1, thead: 1, time: 1,
+    tr: 1, u: 1, ul: 1, var: 1, wbr: 1
+  };
+  var DROP_HTML_SUBTREE_TAGS = {
+    script: 1, style: 1, iframe: 1, object: 1, embed: 1, form: 1, input: 1,
+    button: 1, textarea: 1, select: 1, option: 1, base: 1, link: 1, meta: 1,
+    noscript: 1, template: 1, math: 1, portal: 1, frame: 1, frameset: 1,
+    audio: 1, video: 1, source: 1, track: 1
+  };
+  var ALLOWED_HTML_ATTRS = {
+    href: 1, src: 1, alt: 1, title: 1, colspan: 1, rowspan: 1, scope: 1,
+    start: 1, reversed: 1, type: 1, align: 1, valign: 1, width: 1, height: 1,
+    lang: 1, dir: 1, open: 1, datetime: 1, cite: 1, class: 1, id: 1, style: 1
+  };
+  var RESERVED_DOM_IDS = {
+    window: 1, document: 1, location: 1, top: 1, self: 1, parent: 1,
+    frames: 1, history: 1, navigator: 1, cloudReadBridge: 1, body: 1, head: 1
+  };
+
+  function scopeHtmlCss(css) {
+    var cleaned = sanitizeCssText(css || '').replace(/@font-face\s*\{[^}]*\}/gi, '');
+    return cleaned.replace(/([^{}]+)\{([^{}]*)\}/g, function (full, selGroup, body) {
+      var trimmedSel = String(selGroup || '').trim();
+      if (!trimmedSel || trimmedSel.charAt(0) === '@') {
+        return '';
       }
-    }
-    var metas = doc.querySelectorAll('meta[http-equiv]');
-    for (var m = 0; m < metas.length; m++) {
-      if (metas[m].parentNode) metas[m].parentNode.removeChild(metas[m]);
-    }
-    var links = doc.querySelectorAll('link');
-    for (var l = 0; l < links.length; l++) {
-      if (links[l].parentNode) links[l].parentNode.removeChild(links[l]);
-    }
-    var extractedStyles = '';
-    var styles = doc.querySelectorAll('style');
-    for (var s = 0; s < styles.length; s++) {
-      if (keepStyles) {
-        extractedStyles += sanitizeCssText(styles[s].textContent || '') + '\n';
+      var scoped = trimmedSel.split(',').map(function (s) {
+        var part = s.trim();
+        if (!part) return '';
+        if (/^(html|body|:root)$/i.test(part)) return '.html-sandbox-body';
+        return '.html-sandbox-body ' + part;
+      }).filter(Boolean).join(', ');
+      return scoped ? (scoped + ' {' + body + '}') : '';
+    });
+  }
+
+  function sanitizeHtmlNodeTree(parent, keepStyles) {
+    if (!parent || !parent.childNodes) return;
+    var nodes = Array.prototype.slice.call(parent.childNodes);
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (!node) continue;
+      if (node.nodeType === 8) {
+        if (node.parentNode) node.parentNode.removeChild(node);
+        continue;
       }
-      if (styles[s].parentNode) styles[s].parentNode.removeChild(styles[s]);
-    }
-    var allEls = doc.body ? doc.body.querySelectorAll('*') : [];
-    for (var e = 0; e < allEls.length; e++) {
-      var el = allEls[e];
-      var attrs = Array.prototype.slice.call(el.attributes);
+      if (node.nodeType !== 1) continue;
+      var tag = (node.localName || node.tagName || '').toLowerCase();
+      if (DROP_HTML_SUBTREE_TAGS[tag]) {
+        if (node.parentNode) node.parentNode.removeChild(node);
+        continue;
+      }
+      if (tag === 'svg') {
+        sanitizeSvgElementTree(node);
+        continue;
+      }
+      sanitizeHtmlNodeTree(node, keepStyles);
+      if (!ALLOWED_HTML_TAGS[tag]) {
+        while (node.firstChild) {
+          parent.insertBefore(node.firstChild, node);
+        }
+        if (node.parentNode) node.parentNode.removeChild(node);
+        continue;
+      }
+      var attrs = node.attributes ? Array.prototype.slice.call(node.attributes) : [];
       for (var a = 0; a < attrs.length; a++) {
-        var attrName = attrs[a].name.toLowerCase();
+        var rawName = attrs[a].name;
+        var attrName = rawName.toLowerCase();
         var attrVal = attrs[a].value || '';
-        if (attrName.indexOf('on') === 0) {
-          el.removeAttribute(attrs[a].name);
-        } else if (attrName === 'src' || attrName === 'href' || attrName === 'action' || attrName === 'formaction') {
-          var safe = sanitizeUrlAttr(attrVal);
-          if (!safe) {
-            el.removeAttribute(attrs[a].name);
-          } else if (attrName === 'src' && !/^(https?:|data:|blob:)/i.test(safe)) {
-            var resolved = resolveRelativeUrl(safe);
-            if (resolved) el.setAttribute('src', resolved);
+        if (!ALLOWED_HTML_ATTRS[attrName]) {
+          node.removeAttribute(rawName);
+        } else if (attrName === 'id') {
+          if (!/^[A-Za-z][A-Za-z0-9_:-]{0,63}$/.test(attrVal) || RESERVED_DOM_IDS[attrVal]) {
+            node.removeAttribute(rawName);
+          }
+        } else if (attrName === 'href') {
+          var safeHref = sanitizeUrlAttr(attrVal);
+          if (!safeHref || (!/^(https?:|mailto:|#)/i.test(safeHref) && /^[a-z][a-z0-9+.-]*:/i.test(safeHref))) {
+            node.removeAttribute(rawName);
+          } else {
+            node.setAttribute('href', safeHref);
+          }
+        } else if (attrName === 'src') {
+          var safeSrc = sanitizeUrlAttr(attrVal);
+          if (!safeSrc || /^https?:\/\//i.test(safeSrc) || /^\/\//.test(safeSrc)) {
+            node.removeAttribute(rawName);
+          } else if (/^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(safeSrc)) {
+            node.setAttribute('src', safeSrc);
+          } else if (/^https:\/\/cloudread\.local\/pkg\//i.test(safeSrc)) {
+            node.setAttribute('src', safeSrc);
+          } else if (!/^[a-z][a-z0-9+.-]*:/i.test(safeSrc)) {
+            var resolved = resolveRelativeUrl(safeSrc);
+            if (resolved) {
+              node.setAttribute('src', resolved);
+            } else {
+              node.removeAttribute(rawName);
+            }
+          } else {
+            node.removeAttribute(rawName);
           }
         } else if (attrName === 'style') {
           if (!keepStyles) {
-            el.removeAttribute('style');
+            node.removeAttribute(rawName);
           } else {
             var cleanedInline = sanitizeCssText(attrVal).trim();
             if (!cleanedInline) {
-              el.removeAttribute('style');
+              node.removeAttribute(rawName);
             } else {
-              el.setAttribute('style', cleanedInline);
+              node.setAttribute(rawName, cleanedInline);
             }
           }
         }
       }
+    }
+  }
+
+  function sanitizeHtmlDocument(rawHtml, keepStyles) {
+    var parser = new DOMParser();
+    var doc = parser.parseFromString(rawHtml || '', 'text/html');
+    var extractedStyles = '';
+    var styles = doc.querySelectorAll('style');
+    for (var s = 0; s < styles.length; s++) {
+      if (keepStyles) {
+        extractedStyles += scopeHtmlCss(styles[s].textContent || '') + '\n';
+      }
+      if (styles[s].parentNode) styles[s].parentNode.removeChild(styles[s]);
+    }
+    if (doc.body) {
+      sanitizeHtmlNodeTree(doc.body, keepStyles);
     }
     return {
       bodyHtml: doc.body ? doc.body.innerHTML : '',

@@ -341,6 +341,9 @@ export struct ReaderPage {
       }
     },
     (code: string) => {
+      if (typeof code !== 'string' || code.length > 512 * 1024) {
+        return;
+      }
       try {
         const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
         const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, code);
@@ -351,36 +354,50 @@ export struct ReaderPage {
       }
     },
     (src: string, alt: string) => {
+      if (typeof src !== 'string' || src.length === 0) {
+        return;
+      }
+      const pkgPrefix: string = 'https://cloudread.local/pkg/';
+      const isSafeDataImg: boolean = /^data:image\/(png|jpe?g|gif|webp|bmp);/i.test(src);
+      if (!src.startsWith(pkgPrefix) && !isSafeDataImg) {
+        return;
+      }
       this.imgScale = 1;
       this.imgOffsetX = 0;
       this.imgOffsetY = 0;
       let resolvedSrc: string = src;
-      const pkgPrefix: string = 'https://cloudread.local/pkg/';
       if (src.startsWith(pkgPrefix) && this.doc) {
         try {
           const rel: string = decodeURIComponent(src.slice(pkgPrefix.length).split('?')[0].split('#')[0]);
           if (rel.length > 0 && !rel.includes('..')) {
             resolvedSrc = fileUri.getUriFromPath(`${this.doc.baseDir}/${rel}`);
+          } else {
+            return;
           }
         } catch {
-          resolvedSrc = src;
+          return;
         }
       }
       this.previewImageSrc = resolvedSrc;
-      this.previewImageAlt = alt;
+      this.previewImageAlt = typeof alt === 'string' ? alt.slice(0, 200) : '';
     },
     (url: string) => {
+      if (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\//i.test(url.trim())) {
+        return;
+      }
+      const cleanUrl: string = url.trim();
       try {
         const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
-        const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url);
+        const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, cleanUrl);
         pb.setDataSync(data);
-        showToastMsg(this.getUIContext(), Lf('已复制外链: {0}', [url], this.appLang));
+        showToastMsg(this.getUIContext(), Lf('已复制外链: {0}', [cleanUrl], this.appLang));
       } catch {
-        showToastMsg(this.getUIContext(), url);
+        showToastMsg(this.getUIContext(), cleanUrl);
       }
     },
     (relPath: string) => {
-      if (!this.doc) {
+      if (!this.doc || typeof relPath !== 'string' || relPath.length === 0 || relPath.length > 512 ||
+        relPath.startsWith('/') || relPath.includes('..')) {
         return;
       }
       if (this.isEditing) {
@@ -1357,6 +1374,17 @@ export struct ReaderPage {
       }
     }
     const prefix: string = 'https://cloudread.local/pkg/';
+    if (this.doc && resolveDocFormat(this.doc) === 'html' &&
+      /^https?:\/\//i.test(url) && !url.startsWith('https://cloudread.local/')) {
+      const blocked: WebResourceResponse = new WebResourceResponse();
+      blocked.setResponseData('');
+      blocked.setResponseEncoding('utf-8');
+      blocked.setResponseMimeType('text/plain');
+      blocked.setResponseCode(403);
+      blocked.setReasonMessage('Blocked in offline HTML mode');
+      blocked.setResponseIsReady(true);
+      return blocked;
+    }
     if (!this.doc || !url.startsWith(prefix)) {
       return null;
     }

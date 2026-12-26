@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.12.2` (`versionCode: 1000031`)** |
+| 当前版本 | **`v1.12.3` (`versionCode: 1000032`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 调试签名约 **`6.37 MB`**（`6,679,672` B）；上一正式 Release `v1.12.0` `.hap` `4.97 MB` / `.app` `2.33 MB` |
+| 安装包体 | 调试签名约 **`6.38 MB`**（`6,686,147` B）；正式 Release `.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
 
 ---
 
@@ -46,6 +46,22 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.3` (`versionCode: 1000032`) — 审查批次 C：HTML 白名单加固、桥接校验、自动化回归测试与 CI
+- **P2-6 HTML 严格白名单与桥接隔离（`reader.js` / `ReaderPage.ets`）**：
+  - 将 `sanitizeHtmlDocument()` 重构为标签与属性严格白名单（`ALLOWED_HTML_TAGS` / `ALLOWED_HTML_ATTRS` / `DROP_HTML_SUBTREE_TAGS`），自动剥离 `srcset` / `xlink:href` / `poster` / `background` / `ping` / `srcdoc` 与危险 DOM-clobbering `id`；
+  - HTML 内嵌 `<svg>` 直接复用 `sanitizeSvgElementTree()`；离线 HTML 默认剥离远程 `http(s)://` / `//` `src`（仅保留本地 `cloudread.local/pkg/` 与安全位图 `data:image/`），并用 `scopeHtmlCss()` 将保留样式限定至 `.html-sandbox-body`；
+  - 加固 `CloudReadBridge` 回调参数校验（`copyCode <= 512 KB`、`openImage` 仅限 `cloudread.local/pkg/` 或安全位图 `data:`、`openExternalUrl` 仅限 `http(s) <= 2048`、`openRelativeDoc` 拒 `..`/绝对路径），并在 `handleInterceptAsset()` 中对离线 HTML 的外链请求返回 `403`。
+- **P3-3 仓库自动化回归测试与 CI（`tests/run_tests.mjs` / `Makefile` / `.github/workflows/test.yml`）**：沉淀零 SDK 依赖的 Node 回归测试套件（覆盖 `SecurityUtil`、WebDAV 重定向/降级拦截、`ClipboardUtil`、`reader.js` HTML 白名单/SVG/CSS 清洗、ArkWeb 初始化顺序与 manifest 护栏、以及 8 份 `i18n/*.json` 全量键与占位符一致性）；新增 `make test` 与 GitHub Actions CI。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 同步至 **`682`** 键；版本递增至 `v1.12.3 (1000032)`。
+- **验证与正式发版产物（`release/v1.12.3/`）**：
+  - `make test`：`ALL TESTS PASSED (i18n=682 keys x 8 locales)`；
+  - `make lint`：零缺陷（`No defects found in your code.`）；
+  - `make build-app && make sign-release`：双项 AGC `verify-app` 校验通过：
+    - `MDCloudRead-1.12.3-release-signed.hap`：**`5,263,277` B (`5.02 MB`)**，SHA-256 `3b985599d0fa003ab234fce4294bb7cc1b70ec793feed04e3139f3d335ddd710`
+    - `MDCloudRead-1.12.3-release-signed.app`：**`2,465,115` B (`2.35 MB`)**，SHA-256 `753e9f560b754b7f21875c891d89524661cbbdff51cae0b97b27339431eafac2`
+  - `make build && make sign`：调试包 **`6,686,147` B (`6.38 MB`)**（`15.5s`，总耗时 `0:17.89`，峰值 RSS `668.5 MiB`）；
+  - 真机状态：执行时 `hdc list targets` 为 `[Empty]`，未连接设备，待连机后运行 `make run` 原地覆盖验收。
 
 ### `v1.12.2` (`versionCode: 1000031`) — 审查批次 B：归档配额、备份 SHA-256 校验、完整覆盖语义与大文件防溢出
 - **P2-1 统一归档配额与迭代遍历（`BackgroundTasks.ets` / `ImportService.ets` / `BackupService.ets`）**：限制压缩包 `<= 50 MB`、解压总字节 `<= 200 MB`、文件数 `<= 1000`、目录深度 `<= 10`、单文件 `<= 30 MB`、`manifest.json <= 5 MB`、`schemaVersion`（`1..10` 整数）与条目数组 `<= 5000`；`scanAndPrunePackageDir()` 改为迭代栈遍历，超限自动清理临时目录并明确报错。

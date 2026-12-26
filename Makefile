@@ -1,13 +1,14 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-.PHONY: help check setup udev lint build build-release build-app gen-csr gen-release-csr udid sign sign-release run run-wifi log clean
+.PHONY: help check setup udev test lint build build-release build-app gen-csr gen-release-csr udid sign sign-release run run-wifi log clean
 
 help:
 	@echo "HarmonyOS 5/6 (4GB RAM Linux CLI) 开发快捷命令:"
 	@echo "  make check                    系统内存/zram/工具链/真机/签名全项体检"
 	@echo "  make setup [ZIP=path]         解压官方 Command Line Tools 并同步 SDK 版本"
 	@echo "  make udev                     配置 USB 真机 udev 规则（需要 sudo；Wi-Fi 调试可跳过）"
+	@echo "  make test                     运行仓库 Node 逻辑/安全/i18n 回归测试"
 	@echo "  make lint                     运行 ArkTS 静态检查 (codelinter)"
 	@echo "  make build                    4GB 低内存模式编译 debug HAP (--no-daemon --no-parallel)"
 	@echo "  make build-release            4GB 低内存模式编译 release HAP"
@@ -30,6 +31,9 @@ setup:
 
 udev:
 	@./scripts/setup-udev.sh
+
+test:
+	@node tests/run_tests.mjs
 
 lint:
 	@source ./scripts/env.sh && \
