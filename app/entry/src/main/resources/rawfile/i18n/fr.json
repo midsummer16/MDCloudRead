@@ -644,5 +644,6 @@
   "开发者联系方式": "Contact développeur",
   "联系邮箱：{0}": "E-mail de contact : {0}",
   "版本 {0} · 隐私声明、分层图标与无障碍适配": "Version {0} · Confidentialité, icône en couches et accessibilité",
-  "版本 {0} · API 26 渐进增强（编码/朗读/安全）": "Version {0} · Améliorations progressives API 26 (encodage/TTS/sécurité)"
+  "版本 {0} · API 26 渐进增强（编码/朗读/安全）": "Version {0} · Améliorations progressives API 26 (encodage/TTS/sécurité)",
+  "版本 {0} · 并发卸载、懒加载列表与平板自适应": "Version {0} · TaskPool, LazyForEach et mise en page tablette"
 }

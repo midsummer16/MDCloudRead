@@ -44,7 +44,7 @@ export struct SettingsTab {
   @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
 
   @State settings: ReaderSettings = StorageService.getInstance().getSettings();
-  @State stats: StorageStats = StorageService.getInstance().getStorageStats();
+  @State stats: StorageStats = { docCount: 0, repoCount: 0, totalBytes: 0, tmpBytes: 0 };
   @State mirrorDraft: string = '';
   @State togglingLock: boolean = false;
   @State showLangSheet: boolean = false;
@@ -58,7 +58,11 @@ export struct SettingsTab {
   reload(): void {
     const storage: StorageService = StorageService.getInstance();
     this.settings = storage.getSettings();
-    this.stats = storage.getStorageStats();
+    storage.getStorageStatsAsync().then((res: StorageStats) => {
+      this.stats = res;
+    }).catch(() => {
+      // ignore stats refresh error
+    });
   }
 
   private updateSettings(next: ReaderSettings): void {
@@ -749,7 +753,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · API 26 渐进增强（编码/朗读/安全）', ['1.10.1'], this.appLang))
+            Text(Lf('版本 {0} · 并发卸载、懒加载列表与平板自适应', ['1.11.0'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

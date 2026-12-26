@@ -190,10 +190,13 @@ export default class EntryAbility extends UIAbility {
         w = rect.width;
         h = rect.height;
       }
-      if (w > 0 && h > 0) {
-        AppStorage.setOrCreate('isLandscape', w > h);
-        AppStorage.setOrCreate('windowWidthVp', uiCtx.px2vp(w));
-      }
+        if (w > 0 && h > 0) {
+          const widthVp: number = uiCtx.px2vp(w);
+          const widthBp: string = widthVp >= 840 ? 'lg' : (widthVp >= 600 ? 'md' : 'sm');
+          AppStorage.setOrCreate('isLandscape', w > h);
+          AppStorage.setOrCreate('windowWidthVp', widthVp);
+          AppStorage.setOrCreate('widthBp', widthBp);
+        }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'updateWindowMetrics failed: %{public}s', JSON.stringify(err));
     }
@@ -223,6 +226,15 @@ export default class EntryAbility extends UIAbility {
           this.updateWindowMetrics(win, size.width, size.height);
           this.updateAvoidAreas(win);
         });
+        try {
+          win.on('windowStatusChange', (status: window.WindowStatusType) => {
+            AppStorage.setOrCreate('windowStatus', status);
+            this.updateWindowMetrics(win);
+            this.updateAvoidAreas(win);
+          });
+        } catch {
+          // ignore windowStatusChange unsupported on older runtime
+        }
       }
     });
 
@@ -278,6 +290,11 @@ export default class EntryAbility extends UIAbility {
       } catch {
         // ignore unsubscribe failure
       }
+      try {
+        this.mainWindow.off('windowStatusChange');
+      } catch {
+        // ignore unsubscribe failure
+      }
     }
     this.mainWindow = undefined;
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onWindowStageDestroy');
@@ -304,6 +321,7 @@ export default class EntryAbility extends UIAbility {
 
   onBackground(): void {
     this.lastBackgroundAt = Date.now();
+    StorageService.getInstance().flushSyncNow();
     WidgetRefreshService.refreshAllForms().catch(() => {
       // ignore widget refresh failure
     });

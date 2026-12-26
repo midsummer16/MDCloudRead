@@ -40,6 +40,7 @@ struct Index {
   @StorageProp('dataRevision') @Watch('syncBadges') dataRevision: number = 0;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
   @StorageProp('isLandscape') isLandscape: boolean = false;
+  @StorageProp('widthBp') widthBp: string = 'sm';
   @StorageProp('pendingOpenDocSeq') @Watch('consumePendingOpenDoc') pendingOpenDocSeq: number = 0;
   @StorageProp('openAddRepoSeq') @Watch('onExternalAddRepoTrigger') openAddRepoSeq: number = 0;
   @StorageProp('isAppLocked') @Watch('onLockChanged') isAppLocked: boolean = false;
@@ -374,7 +375,7 @@ struct Index {
     Stack() {
     HdsNavigation(this.navPathStack) {
       Stack() {
-      HdsTabs({ barPosition: BarPosition.End, controller: this.tabsController }) {
+      HdsTabs({ barPosition: this.widthBp === 'lg' ? BarPosition.Start : BarPosition.End, controller: this.tabsController }) {
         TabContent() {
           BookshelfTab({ navPathStack: this.navPathStack, scroller: this.bookshelfScroller })
         }
@@ -390,9 +391,11 @@ struct Index {
         }
         .tabBar(this.tabItemBuilder(2, '设置', $r('sys.symbol.gearshape'), $r('sys.symbol.gearshape_fill'), false))
       }
-      .barOverlap(true)
+      .vertical(this.widthBp === 'lg')
+      .barWidth(this.widthBp === 'lg' ? 76 : '100%')
+      .barOverlap(this.widthBp !== 'lg')
       .barBackgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-      .barFloatingStyle({
+      .barFloatingStyle(this.widthBp === 'lg' ? undefined : {
         barWidth: {
           smallWidth: '82%',
           mediumWidth: 320,
@@ -432,7 +435,8 @@ struct Index {
         }
       })
     }
-    .mode(NavigationMode.Stack)
+    .mode(this.widthBp === 'lg' ? NavigationMode.Auto : NavigationMode.Stack)
+    .navBarWidth(this.widthBp === 'lg' ? 380 : '100%')
     .titleMode(HdsNavigationTitleMode.MINI)
     .hideBackButton(true)
     .navDestination(this.pageMap)

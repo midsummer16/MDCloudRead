@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
-import { util } from '@kit.ArkTS';
+import { taskpool, util } from '@kit.ArkTS';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { i18n } from '@kit.LocalizationKit';
@@ -19,6 +19,7 @@ import {
   WebDavConfig,
   WidgetCardPayload
 } from '../models/Models';
+import { computeDirsSizeConcurrent, scanFullTextConcurrent } from './BackgroundTasks';
 import { detectFileFormat, extractDocTitle, extractMarkdownTags, getFormatBadgeLabel, resolveDocFormat } from './FileFormatUtil';
 import { isRtlLang, L, Lf } from './I18n';
 import { isSafeEntityId, sanitizeEntityId } from './SecurityUtil';
@@ -979,7 +980,7 @@ export class StorageService {
     docs[idx].lastReadAt = Date.now();
     // Skip disk snapshot during high-frequency scroll writes; caller flushes on exit.
     this.prefs.putSync(KEY_DOCS, JSON.stringify(docs));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     if (notifyUi) {
       this.bumpDataRevision();
     }
@@ -1036,7 +1037,7 @@ export class StorageService {
       changed = true;
     }
     if (changed) {
-      this.prefs.flushSync();
+      this.flushPrefsAsync();
       this.writeBackupSnapshot();
     }
   }
@@ -1070,7 +1071,7 @@ export class StorageService {
       this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(curAnns));
     }
     if (bmChanged || annChanged) {
-      this.prefs.flushSync();
+      this.flushPrefsAsync();
       this.writeBackupSnapshot();
     }
   }
@@ -1320,7 +1321,7 @@ export class StorageService {
         }
       }
       this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(curBms));
-      this.prefs.flushSync();
+      this.flushPrefsAsync();
     }
     if (restoredAnnotations && restoredAnnotations.length > 0 && this.prefs) {
       const curAnns: Array<DocAnnotation> = this.getAnnotations();
@@ -1332,7 +1333,7 @@ export class StorageService {
         }
       }
       this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(curAnns));
-      this.prefs.flushSync();
+      this.flushPrefsAsync();
     }
     if (restoredFolders && restoredFolders.length > 0 && this.prefs) {
       const curFolders: Array<ShelfFolder> = this.getFolders();
@@ -1344,7 +1345,7 @@ export class StorageService {
         }
       }
       this.prefs.putSync(KEY_FOLDERS, JSON.stringify(curFolders));
-      this.prefs.flushSync();
+      this.flushPrefsAsync();
     }
 
     if (overwriteExisting && restoredSettings && this.prefs) {
@@ -1352,7 +1353,7 @@ export class StorageService {
       // Avoid locking out a target device that may not have biometrics enrolled.
       normalized.appLockEnabled = false;
       this.prefs.putSync(KEY_SETTINGS, JSON.stringify(normalized));
-      this.prefs.flushSync();
+      this.flushPrefsAsync();
       this.writeBackupSnapshot();
     }
     this.bumpDataRevision();
@@ -1383,7 +1384,7 @@ export class StorageService {
     const list: Array<DocBookmark> = this.getBookmarks();
     list.unshift(bm);
     this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(list));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
   }
@@ -1394,7 +1395,7 @@ export class StorageService {
     }
     const list: Array<DocBookmark> = this.getBookmarks().filter((b: DocBookmark) => b.id !== id);
     this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(list));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
   }
@@ -1423,7 +1424,7 @@ export class StorageService {
     const list: Array<DocAnnotation> = this.getAnnotations();
     list.unshift(ann);
     this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(list));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
   }
@@ -1442,7 +1443,7 @@ export class StorageService {
       list[idx].color = color;
     }
     this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(list));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
   }
@@ -1453,7 +1454,7 @@ export class StorageService {
     }
     const list: Array<DocAnnotation> = this.getAnnotations().filter((a: DocAnnotation) => a.id !== id);
     this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(list));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
   }
@@ -1484,7 +1485,7 @@ export class StorageService {
     const list: Array<ShelfFolder> = this.getFolders();
     list.push(folder);
     this.prefs.putSync(KEY_FOLDERS, JSON.stringify(list));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
     return folder;
@@ -1505,7 +1506,7 @@ export class StorageService {
     }
     list[idx].name = clean;
     this.prefs.putSync(KEY_FOLDERS, JSON.stringify(list));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
     return true;
@@ -1524,7 +1525,7 @@ export class StorageService {
       }
     }
     this.prefs.putSync(KEY_DOCS, JSON.stringify(docs));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
   }
@@ -1685,7 +1686,7 @@ export class StorageService {
       return;
     }
     this.prefs.putSync(KEY_SETTINGS, JSON.stringify(settings));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
     this.bumpDataRevision();
   }
@@ -1713,7 +1714,7 @@ export class StorageService {
     }
     ids.push(formId);
     this.prefs.putSync(KEY_FORM_IDS, JSON.stringify(ids));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
   }
 
   removeFormId(formId: string): void {
@@ -1734,7 +1735,7 @@ export class StorageService {
       }
       this.prefs.putSync(KEY_FORM_DIMS, JSON.stringify(nextDims));
     }
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
   }
 
   private getFormDimensionsMap(): Record<string, number> {
@@ -1757,7 +1758,7 @@ export class StorageService {
     const dims: Record<string, number> = this.getFormDimensionsMap();
     dims[formId] = dim;
     this.prefs.putSync(KEY_FORM_DIMS, JSON.stringify(dims));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
   }
 
   getFormDimension(formId: string): number {
@@ -1838,6 +1839,105 @@ export class StorageService {
     };
   }
 
+  private flushPrefsAsync(): void {
+    if (!this.prefs) {
+      return;
+    }
+    try {
+      this.prefs.flush().catch(() => {
+        // ignore async flush error; onBackground calls flushSyncNow
+      });
+    } catch {
+      // ignore flush error
+    }
+  }
+
+  flushSyncNow(): void {
+    if (!this.prefs) {
+      return;
+    }
+    try {
+      this.prefs.flushSync();
+    } catch {
+      // ignore sync flush error on background exit
+    }
+  }
+
+  async searchFullTextAsync(keyword: string, maxResults: number = 60): Promise<Array<FullTextSearchHit>> {
+    const kw: string = keyword.trim().toLowerCase();
+    if (kw.length === 0) {
+      return [];
+    }
+    const docs: Array<DocItem> = this.getAllDocs();
+    const docMap: Map<string, DocItem> = new Map<string, DocItem>();
+    const entries: Array<Array<string>> = [];
+    for (let i = 0; i < docs.length; i++) {
+      const doc: DocItem = docs[i];
+      docMap.set(doc.id, doc);
+      const fmt = resolveDocFormat(doc);
+      const maxScanBytes: number = fmt === 'svg' ? 1024 * 1024 : 2 * 1024 * 1024;
+      const shouldScan: boolean = fmt !== 'pdf' && doc.fileSize <= maxScanBytes;
+      entries.push([doc.id, doc.title, doc.relativePath, doc.filePath, shouldScan ? '1' : '0']);
+    }
+    try {
+      const raw: Array<Array<string>> = await taskpool.execute(
+        scanFullTextConcurrent,
+        entries,
+        kw,
+        maxResults
+      ) as Array<Array<string>>;
+      const hits: Array<FullTextSearchHit> = [];
+      for (let i = 0; i < raw.length; i++) {
+        const row: Array<string> = raw[i];
+        if (row.length < 3) {
+          continue;
+        }
+        const doc: DocItem | undefined = docMap.get(row[0]);
+        if (!doc) {
+          continue;
+        }
+        hits.push({
+          doc: doc,
+          snippet: row[1],
+          matchCount: Number(row[2])
+        });
+      }
+      return hits;
+    } catch {
+      return this.searchFullText(keyword, maxResults);
+    }
+  }
+
+  async getStorageStatsAsync(): Promise<StorageStats> {
+    const docs: Array<DocItem> = this.getAllDocs();
+    const repos: Array<RepoConfig> = this.getRepos();
+    const webdavs: Array<WebDavConfig> = this.getWebDavConfigs();
+    try {
+      const sizes: Array<number> = await taskpool.execute(
+        computeDirsSizeConcurrent,
+        [
+          this.getLocalDocsDir(),
+          this.getReposDir(),
+          this.getWebDavDir(),
+          this.getFontsDir(),
+          this.getTmpDir()
+        ]
+      ) as Array<number>;
+      let total: number = 0;
+      for (let i = 0; i < sizes.length; i++) {
+        total += sizes[i];
+      }
+      return {
+        docCount: docs.length,
+        repoCount: repos.length + webdavs.length,
+        totalBytes: total,
+        tmpBytes: sizes.length >= 5 ? sizes[4] : 0
+      };
+    } catch {
+      return this.getStorageStats();
+    }
+  }
+
   getStorageStats(): StorageStats {
     const docs: Array<DocItem> = this.getAllDocs();
     const repos: Array<RepoConfig> = this.getRepos();
@@ -1888,7 +1988,7 @@ export class StorageService {
       return;
     }
     this.prefs.putSync(KEY_DOCS, JSON.stringify(docs));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
   }
 
@@ -1897,7 +1997,7 @@ export class StorageService {
       return;
     }
     this.prefs.putSync(KEY_REPOS, JSON.stringify(repos));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
   }
 
@@ -1906,7 +2006,7 @@ export class StorageService {
       return;
     }
     this.prefs.putSync(KEY_WEBDAV, JSON.stringify(list));
-    this.prefs.flushSync();
+    this.flushPrefsAsync();
     this.writeBackupSnapshot();
   }
 

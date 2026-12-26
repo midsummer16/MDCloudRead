@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, RepoNavParam, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
+import { ListDataSource } from '../models/ListDataSource';
 import { classifyClipboardText, ClipboardIntent } from '../services/ClipboardUtil';
 import { ExportService } from '../services/ExportService';
 import { getFormatBadgeLabel, getFormatSymbol, isEditableFormat, resolveDocFormat } from '../services/FileFormatUtil';
@@ -77,6 +78,8 @@ export struct BookshelfTab {
   private lastHandledClipSeq: number = 0;
   private pendingAssignDocId: string = '';
   private searchDebounceTimer: number = -1;
+  private searchReqSeq: number = 0;
+  private docsDataSource: ListDataSource<DocItem> = new ListDataSource<DocItem>();
 
   @StorageProp('dataRevision') @Watch('reloadDocs') dataRevision: number = 0;
   @StorageProp('topAvoidVp') topAvoidVp: number = 36;
@@ -388,9 +391,16 @@ export struct BookshelfTab {
     const fid: string = this.selectedFolderId;
     const tagLower: string = this.selectedTag.toLowerCase();
     const trimmedKw: string = this.searchKeyword.trim();
+    const myReqSeq: number = ++this.searchReqSeq;
     if (trimmedKw.length > 0 && this.searchScope === 'fulltext') {
-      this.fullTextHits = storage.searchFullText(trimmedKw)
-        .filter((h: FullTextSearchHit) => matchesShelfFilters(h.doc, fk, ff, fid, tagLower));
+      storage.searchFullTextAsync(trimmedKw).then((rawHits: Array<FullTextSearchHit>) => {
+        if (myReqSeq !== this.searchReqSeq) {
+          return;
+        }
+        this.fullTextHits = rawHits.filter((h: FullTextSearchHit) => matchesShelfFilters(h.doc, fk, ff, fid, tagLower));
+      }).catch(() => {
+        // ignore async search failure
+      });
     } else {
       this.fullTextHits = [];
     }
@@ -427,10 +437,18 @@ export struct BookshelfTab {
       );
     }
     if (trimmedKw.length > 0 && this.searchScope === 'title' && list.length === 0) {
-      const hits: Array<FullTextSearchHit> = storage.searchFullText(trimmedKw)
-        .filter((h: FullTextSearchHit) => matchesShelfFilters(h.doc, fk, activeFormatFilter, fid, tagLower));
-      this.fullTextHits = hits;
-      this.autoFullTextFallback = hits.length > 0;
+      this.autoFullTextFallback = false;
+      storage.searchFullTextAsync(trimmedKw).then((rawHits: Array<FullTextSearchHit>) => {
+        if (myReqSeq !== this.searchReqSeq) {
+          return;
+        }
+        const hits: Array<FullTextSearchHit> = rawHits
+          .filter((h: FullTextSearchHit) => matchesShelfFilters(h.doc, fk, activeFormatFilter, fid, tagLower));
+        this.fullTextHits = hits;
+        this.autoFullTextFallback = hits.length > 0;
+      }).catch(() => {
+        // ignore async fallback search failure
+      });
     } else {
       this.autoFullTextFallback = false;
     }
@@ -449,6 +467,7 @@ export struct BookshelfTab {
       this.cloudFolders = [];
       this.docs = list;
     }
+    this.docsDataSource.setData(this.docs);
   }
 
   private activeSecondaryFilterCount(): number {
@@ -1535,98 +1554,20 @@ export struct BookshelfTab {
           }
         }, (folder: CloudFolderCardItem) => `${folder.kind}_${folder.id}_${folder.name}_${folder.docCount}_${folder.subDirCount}_${folder.hasUnreadUpdate}_${folder.lastSyncAt}`)
 
-        ForEach(this.docs, (doc: DocItem) => {
+        LazyForEach(this.docsDataSource, (doc: DocItem) => {
           ListItem() {
-            Row({ space: 12 }) {
-              Stack() {
-                SymbolGlyph(getFormatSymbol(resolveDocFormat(doc)))
-                  .fontSize(22)
-                  .fontColor([this.appAccentText])
+            BookshelfDocRow({
+              doc: doc,
+              appLang: this.appLang,
+              appAccentText: this.appAccentText,
+              onOpen: (target: DocItem) => {
+                this.openReader(target);
+              },
+              onMenu: (target: DocItem) => {
+                this.openDocActionMenu(target);
               }
-              .width(42)
-              .height(42)
-              .backgroundColor($r('sys.color.comp_background_tertiary'))
-              .borderRadius(12)
-
-              Column({ space: 4 }) {
-                Text(doc.title)
-                  .fontSize(16)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('sys.color.font_primary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                Row({ space: 6 }) {
-                  Text(getFormatBadgeLabel(resolveDocFormat(doc), doc.fileName))
-                    .fontSize(10)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.appAccentText)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-                    .borderRadius(5)
-
-                  Text(this.sourceLabel(doc))
-                    .fontSize(11)
-                    .fontColor(this.appAccentText)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                    .borderRadius(6)
-
-                  if (doc.tags && doc.tags.length > 0) {
-                    Text(`#${doc.tags[0]}`)
-                      .fontSize(10)
-                      .fontColor(this.appAccentText)
-                  }
-
-                  Text(formatBytes(doc.fileSize))
-                    .fontSize(12)
-                    .fontColor($r('sys.color.font_tertiary'))
-
-                  if (doc.scrollProgress > 0.01) {
-                    Text(Lf('已读 {0}%', [String(Math.round(doc.scrollProgress * 100))], this.appLang))
-                      .fontSize(12)
-                      .fontColor($r('sys.color.font_secondary'))
-                  } else if (doc.lastReadAt > 0) {
-                    Text(formatRelativeTime(doc.lastReadAt, this.appLang))
-                      .fontSize(12)
-                      .fontColor($r('sys.color.font_tertiary'))
-                  }
-                }
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              Button({ type: ButtonType.Circle }) {
-                SymbolGlyph(doc.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
-                  .fontSize(18)
-                  .fontColor([doc.isFavorite ? $r('sys.color.warning') : $r('sys.color.icon_secondary')])
-              }
-              .width(34)
-              .height(34)
-              .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
-              .accessibilityText(L(doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang))
-              .backgroundColor(Color.Transparent)
-              .onClick(() => {
-                StorageService.getInstance().toggleFavorite(doc.id);
-              })
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: 760 })
-            .padding(14)
-            .backgroundColor($r('sys.color.comp_background_list_card'))
-            .borderRadius(20)
-            .gesture(
-              GestureGroup(GestureMode.Exclusive,
-                LongPressGesture({ repeat: false, duration: 400 })
-                  .onAction(() => {
-                    this.openDocActionMenu(doc);
-                  }),
-                TapGesture({ count: 1 })
-                  .onAction(() => {
-                    this.openReader(doc);
-                  })
-              )
-            )
+            })
+              .reuseId(doc.tags && doc.tags.length > 0 ? 'doc_tagged' : 'doc_plain')
           }
           .swipeAction({
             start: { builder: () => { this.swipeFolderAction(doc); } },
@@ -1641,6 +1582,7 @@ export struct BookshelfTab {
     }
     .layoutWeight(1)
     .width('100%')
+    .cachedCount(6)
     .alignListItem(ListItemAlign.Center)
     .padding({
       left: Math.max(16, this.leftAvoidVp + 12),
@@ -1675,5 +1617,139 @@ export struct BookshelfTab {
         this.showClipSheet = false;
       }
     })
+  }
+}
+
+@Reusable
+@Component
+struct BookshelfDocRow {
+  @Prop doc: DocItem;
+  @Prop appLang: ResolvedLanguage = 'zh-Hans';
+  @Prop appAccentText: string = '#0A59F7';
+  onOpen: (target: DocItem) => void = () => {};
+  onMenu: (target: DocItem) => void = () => {};
+
+  aboutToReuse(params: Record<string, Object>): void {
+    if (params['doc']) {
+      this.doc = params['doc'] as DocItem;
+    }
+    if (typeof params['appLang'] === 'string') {
+      this.appLang = params['appLang'] as ResolvedLanguage;
+    }
+    if (typeof params['appAccentText'] === 'string') {
+      this.appAccentText = params['appAccentText'] as string;
+    }
+  }
+
+  private resolveSourceText(): string {
+    if (this.doc.sourceType === 'builtin') {
+      return L('内置示例', this.appLang);
+    }
+    if (this.doc.sourceType === 'github') {
+      const repo: RepoConfig | undefined = StorageService.getInstance().getRepoById(this.doc.repoId);
+      if (repo) {
+        return repo.name.length > 12 ? GitHubSyncService.getProviderLabel(repo.provider) : repo.name;
+      }
+      return L('Git 仓库', this.appLang);
+    }
+    if (this.doc.sourceType === 'webdav') {
+      const dav: WebDavConfig | undefined = this.doc.webdavId ? StorageService.getInstance().getWebDavById(this.doc.webdavId) : undefined;
+      const base: string = dav ? (dav.name.length > 12 ? 'WebDAV' : dav.name) : 'WebDAV';
+      return this.doc.localModified ? `${base} · ${L('待同步', this.appLang)}` : base;
+    }
+    return L('本地', this.appLang);
+  }
+
+  build() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph(getFormatSymbol(resolveDocFormat(this.doc)))
+          .fontSize(22)
+          .fontColor([this.appAccentText])
+      }
+      .width(42)
+      .height(42)
+      .backgroundColor($r('sys.color.comp_background_tertiary'))
+      .borderRadius(12)
+
+      Column({ space: 4 }) {
+        Text(this.doc.title)
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        Row({ space: 6 }) {
+          Text(getFormatBadgeLabel(resolveDocFormat(this.doc), this.doc.fileName))
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.appAccentText)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+            .borderRadius(5)
+
+          Text(this.resolveSourceText())
+            .fontSize(11)
+            .fontColor(this.appAccentText)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(6)
+
+          if (this.doc.tags && this.doc.tags.length > 0) {
+            Text(`#${this.doc.tags[0]}`)
+              .fontSize(10)
+              .fontColor(this.appAccentText)
+          }
+
+          Text(formatBytes(this.doc.fileSize))
+            .fontSize(12)
+            .fontColor($r('sys.color.font_tertiary'))
+
+          if (this.doc.scrollProgress > 0.01) {
+            Text(Lf('已读 {0}%', [String(Math.round(this.doc.scrollProgress * 100))], this.appLang))
+              .fontSize(12)
+              .fontColor($r('sys.color.font_secondary'))
+          } else if (this.doc.lastReadAt > 0) {
+            Text(formatRelativeTime(this.doc.lastReadAt, this.appLang))
+              .fontSize(12)
+              .fontColor($r('sys.color.font_tertiary'))
+          }
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph(this.doc.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
+          .fontSize(18)
+          .fontColor([this.doc.isFavorite ? $r('sys.color.warning') : $r('sys.color.icon_secondary')])
+      }
+      .width(34)
+      .height(34)
+      .responseRegion({ x: -7, y: -7, width: 48, height: 48 })
+      .accessibilityText(L(this.doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang))
+      .backgroundColor(Color.Transparent)
+      .onClick(() => {
+        StorageService.getInstance().toggleFavorite(this.doc.id);
+      })
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 760 })
+    .padding(14)
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .borderRadius(20)
+    .gesture(
+      GestureGroup(GestureMode.Exclusive,
+        LongPressGesture({ repeat: false, duration: 400 })
+          .onAction(() => {
+            this.onMenu(this.doc);
+          }),
+        TapGesture({ count: 1 })
+          .onAction(() => {
+            this.onOpen(this.doc);
+          })
+      )
+    )
   }
 }

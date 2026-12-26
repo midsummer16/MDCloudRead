@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.10.1` (`versionCode: 1000027`)** |
-| 适用设备 | HarmonyOS 手机（浅/深色自适应，横竖屏与陀螺仪旋转） |
-| 安装包体 | 约 **`6.17 MB`**（`6,473,299` 字节，全离线渲染引擎） |
+| 当前版本 | **`v1.11.0` (`versionCode: 1000028`)** |
+| 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
+| 安装包体 | 约 **`6.24 MB`**（`6,546,951` 字节，全离线渲染引擎） |
 
 ---
 
@@ -46,6 +46,14 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.11.0` (`versionCode: 1000028`) — TaskPool 并发卸载、异步首选项、LazyForEach 复用与平板自适应
+- **重 I/O 并发卸载（`BackgroundTasks.ets` / `StorageService.ets` / `BackupService.ets` / `SettingsTab.ets` / `BookshelfTab.ets`）**：新增 `@Concurrent` 任务 `computeDirsSizeConcurrent()`（迭代栈统计目录占用）、`scanFullTextConcurrent()`（全文检索与 UTF-8/GB18030 解码）与 `copyFileStreamConcurrent()`（64KB 分块拷贝）；书架全文搜索与自动回退改为异步（带 `searchReqSeq` 防竞态），设置页容量异步统计，备份导出/恢复优先走 TaskPool。
+- **高频首选项异步落盘（`StorageService.ets` / `EntryAbility.ets`）**：将 20 处非启动阶段 `prefs.flushSync()` 切换为异步 `flush()`，仅在初始化/回补/欢迎文档种子及 `onBackground()` 调用 `flushSyncNow()` 同步落盘。
+- **懒加载与组件复用（`ListDataSource.ets` / `BookshelfTab.ets` / `RepoDetailPage.ets`）**：新增泛型 `ListDataSource<T>`（API 26.0.1+ 传 `onDataReloaded(false)`）；迁移书架文档列表与仓库详情平铺/目录列表至 `LazyForEach` + `.cachedCount(6)`，并拆出 `@Reusable` 复用卡片（`BookshelfDocRow` / `RepoDocRow` / `RepoDirRow` + 静态 `reuseId`）。
+- **平板 / 折叠屏自适应布局（`EntryAbility.ets` / `Index.ets` / `module.json5`）**：监听 `windowStatusChange` 并维护 `widthBp`（`sm / md / lg`）；`lg` 大屏自动切换 `HdsNavigation` 为 `NavigationMode.Auto`（`navBarWidth: 380`）与左侧竖排 `HdsTabs` 导航栏；`deviceTypes` 扩展至 `["phone", "tablet"]`。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 同步至 **`647`** 键；版本递增至 `v1.11.0 (1000028)`。
+- **验证**：`make lint` 零缺陷（`No defects found in your code.`）；`make build` 成功（`12.5s`，总耗时 `0:14.83`，峰值 RSS `714.1 MiB`）；`make sign` 成功，签名包 **`6,546,951` B (`6.24 MB`)**。
 
 ### `v1.10.1` (`versionCode: 1000027`) — HarmonyOS 7 / API 26.0.0–26.0.1 渐进增强
 - **智能非 UTF-8 编码探测（`StorageService.ets` / `ImportService.ets`）**：新增 `readFileTextSmart()`，先严格 UTF-8 解码，失败时在 API 26.0.0+ 调用 `i18n.Unicode.detectEncoding()`（置信度 >= 50）自动识别编码，依次回退 `gb18030` 与容错 UTF-8，接入正文读取、全文搜索、反向链接与导入标题提取。

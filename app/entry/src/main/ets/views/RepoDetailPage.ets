@@ -3,6 +3,7 @@ import { promptAction } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
 import { BlurStrategy, HdsNavDestination, HdsNavDestinationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
 import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, ResolvedLanguage, ShelfFolder, SyncResult, WebDavConfig } from '../models/Models';
+import { ListDataSource } from '../models/ListDataSource';
 import { ExportService } from '../services/ExportService';
 import { getFormatBadgeLabel, getFormatSymbol, isEditableFormat, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
@@ -35,12 +36,20 @@ export struct RepoDetailPage {
   @State viewMode: 'tree' | 'flat' = 'tree';
   @State searchKeyword: string = '';
   @State syncing: boolean = false;
+  private flatDocsDataSource: ListDataSource<DocItem> = new ListDataSource<DocItem>();
+  private treeNodesDataSource: ListDataSource<RepoTreeNode> = new ListDataSource<RepoTreeNode>();
+
+  private syncDataSources(): void {
+    this.flatDocsDataSource.setData(this.getFilteredDocs());
+    this.treeNodesDataSource.setData(this.getTreeNodes());
+  }
 
   refreshData(): void {
     const storage: StorageService = StorageService.getInstance();
     if (this.webdavId.length > 0) {
       this.webdav = storage.getWebDavById(this.webdavId);
       this.allDocs = storage.getWebDavDocs(this.webdavId);
+      this.syncDataSources();
       return;
     }
     if (!this.repoId) {
@@ -48,6 +57,7 @@ export struct RepoDetailPage {
     }
     this.repo = storage.getRepoById(this.repoId);
     this.allDocs = storage.getRepoDocs(this.repoId);
+    this.syncDataSources();
   }
 
   private async triggerSync(): Promise<void> {
@@ -131,6 +141,7 @@ export struct RepoDetailPage {
   private goUpDirectory(): void {
     const idx: number = this.currentDirPath.lastIndexOf('/');
     this.currentDirPath = idx >= 0 ? this.currentDirPath.slice(0, idx) : '';
+    this.syncDataSources();
   }
 
   private openDoc(doc: DocItem, openInEditMode: boolean = false): void {
@@ -283,6 +294,7 @@ export struct RepoDetailPage {
     if (action === 'flat') {
       this.viewMode = 'flat';
       this.searchKeyword = prefix;
+      this.syncDataSources();
     } else if (action === 'fav_all') {
       const count: number = storage.setDocsFavorite(ids, !allFav);
       showToastMsg(uiCtx, Lf(allFav ? '已取消收藏 {0} 份文档' : '已收藏 {0} 份文档', [String(count > 0 ? count : ids.length)], this.appLang));
@@ -310,6 +322,7 @@ export struct RepoDetailPage {
       .borderRadius(14)
       .onClick(() => {
         this.viewMode = mode;
+        this.syncDataSources();
       })
   }
 
@@ -357,6 +370,7 @@ export struct RepoDetailPage {
               .backgroundColor($r('sys.color.comp_background_tertiary'))
               .onChange((val: string) => {
                 this.searchKeyword = val;
+                this.syncDataSources();
               })
 
             if (this.searchKeyword.trim().length === 0) {
@@ -408,166 +422,52 @@ export struct RepoDetailPage {
             .alignItems(HorizontalAlign.Center)
           }
         } else if (this.searchKeyword.trim().length > 0 || this.viewMode === 'flat') {
-          ForEach(this.getFilteredDocs(), (doc: DocItem) => {
+          LazyForEach(this.flatDocsDataSource, (doc: DocItem) => {
             ListItem() {
-              Row({ space: 12 }) {
-                SymbolGlyph(getFormatSymbol(resolveDocFormat(doc)))
-                  .fontSize(20)
-                  .fontColor([this.appAccentText])
-                Column({ space: 3 }) {
-                  Row({ space: 6 }) {
-                    Text(doc.title)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('sys.color.font_primary'))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .layoutWeight(1)
-                    Text(getFormatBadgeLabel(resolveDocFormat(doc), doc.fileName))
-                      .fontSize(10)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.appAccentText)
-                      .backgroundColor($r('sys.color.comp_background_tertiary'))
-                      .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-                      .borderRadius(5)
-                  }
-                  .width('100%')
-                  Text(doc.scrollProgress > 0.01
-                    ? `${doc.relativePath} · ${formatBytes(doc.fileSize)} · ${Lf('已读 {0}%', [String(Math.round(doc.scrollProgress * 100))], this.appLang)}`
-                    : `${doc.relativePath} · ${formatBytes(doc.fileSize)}`)
-                    .fontSize(12)
-                    .fontColor($r('sys.color.font_tertiary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+              RepoDocRow({
+                doc: doc,
+                appLang: this.appLang,
+                appAccentText: this.appAccentText,
+                onOpen: (target: DocItem) => {
+                  this.openDoc(target);
+                },
+                onMenu: (target: DocItem) => {
+                  this.openDocActionMenu(target);
                 }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-
-                Button({ type: ButtonType.Circle }) {
-                  SymbolGlyph(doc.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
-                    .fontSize(18)
-                    .fontColor([doc.isFavorite ? $r('sys.color.warning') : $r('sys.color.icon_secondary')])
-                }
-                .width(32)
-                .height(32)
-                .responseRegion({ x: -8, y: -8, width: 48, height: 48 })
-                .accessibilityText(L(doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang))
-                .backgroundColor(Color.Transparent)
-                .onClick(() => {
-                  StorageService.getInstance().toggleFavorite(doc.id);
-                })
-
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(16)
-                  .fontColor([$r('sys.color.icon_secondary')])
-              }
-              .width('100%')
-              .constraintSize({ maxWidth: 760 })
-              .padding(14)
-              .backgroundColor($r('sys.color.comp_background_list_card'))
-              .borderRadius(18)
-              .gesture(
-                GestureGroup(GestureMode.Exclusive,
-                  LongPressGesture({ repeat: false, duration: 400 })
-                    .onAction(() => {
-                      this.openDocActionMenu(doc);
-                    }),
-                  TapGesture({ count: 1 })
-                    .onAction(() => {
-                      this.openDoc(doc);
-                    })
-                )
-              )
+              })
             }
           }, (doc: DocItem) => `${doc.id}_${doc.title}_${doc.updatedAt}_${doc.isFavorite}_${Math.round(doc.scrollProgress * 100)}`)
         } else {
-          ForEach(this.getTreeNodes(), (node: RepoTreeNode) => {
+          LazyForEach(this.treeNodesDataSource, (node: RepoTreeNode) => {
             ListItem() {
-              Row({ space: 12 }) {
-                SymbolGlyph(node.isDir ? $r('sys.symbol.folder_fill') : (node.doc ? getFormatSymbol(resolveDocFormat(node.doc)) : $r('sys.symbol.doc_text')))
-                  .fontSize(22)
-                  .fontColor([this.appAccentText])
-
-                Column({ space: 3 }) {
-                  Row({ space: 6 }) {
-                    Text(node.isDir ? node.name : (node.doc ? node.doc.title : node.name))
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('sys.color.font_primary'))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .layoutWeight(1)
-                    if (!node.isDir && node.doc) {
-                      Text(getFormatBadgeLabel(resolveDocFormat(node.doc), node.doc.fileName))
-                        .fontSize(10)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(this.appAccentText)
-                        .backgroundColor($r('sys.color.comp_background_tertiary'))
-                        .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-                        .borderRadius(5)
-                    }
+              if (node.isDir) {
+                RepoDirRow({
+                  node: node,
+                  appLang: this.appLang,
+                  appAccentText: this.appAccentText,
+                  onOpenDir: (target: RepoTreeNode) => {
+                    this.currentDirPath = target.path;
+                    this.syncDataSources();
+                  },
+                  onMenuDir: (target: RepoTreeNode) => {
+                    this.openSubDirActionMenu(target);
                   }
-                  .width('100%')
-                  Text(node.isDir
-                    ? Lf('{0} 份文档', [String(node.childCount)], this.appLang)
-                    : (node.doc && node.doc.scrollProgress > 0.01
-                      ? `${node.name} · ${formatBytes(node.doc.fileSize)} · ${Lf('已读 {0}%', [String(Math.round(node.doc.scrollProgress * 100))], this.appLang)}`
-                      : `${node.name} · ${formatBytes(node.doc ? node.doc.fileSize : 0)}`))
-                    .fontSize(12)
-                    .fontColor($r('sys.color.font_tertiary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-
-                if (!node.isDir && node.doc) {
-                  Button({ type: ButtonType.Circle }) {
-                    SymbolGlyph(node.doc.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
-                      .fontSize(18)
-                      .fontColor([node.doc.isFavorite ? $r('sys.color.warning') : $r('sys.color.icon_secondary')])
+                })
+                  .reuseId('repo_dir')
+              } else if (node.doc) {
+                RepoDocRow({
+                  doc: node.doc,
+                  appLang: this.appLang,
+                  appAccentText: this.appAccentText,
+                  onOpen: (target: DocItem) => {
+                    this.openDoc(target);
+                  },
+                  onMenu: (target: DocItem) => {
+                    this.openDocActionMenu(target);
                   }
-                  .width(32)
-                  .height(32)
-                  .responseRegion({ x: -8, y: -8, width: 48, height: 48 })
-                  .accessibilityText(L(node.doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang))
-                  .backgroundColor(Color.Transparent)
-                  .onClick(() => {
-                    if (node.doc) {
-                      StorageService.getInstance().toggleFavorite(node.doc.id);
-                    }
-                  })
-                }
-
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(16)
-                  .fontColor([$r('sys.color.icon_secondary')])
+                })
+                  .reuseId('repo_file')
               }
-              .width('100%')
-              .constraintSize({ maxWidth: 760 })
-              .padding(14)
-              .backgroundColor($r('sys.color.comp_background_list_card'))
-              .borderRadius(18)
-              .gesture(
-                GestureGroup(GestureMode.Exclusive,
-                  LongPressGesture({ repeat: false, duration: 400 })
-                    .onAction(() => {
-                      if (node.isDir) {
-                        this.openSubDirActionMenu(node);
-                      } else if (node.doc) {
-                        this.openDocActionMenu(node.doc);
-                      }
-                    }),
-                  TapGesture({ count: 1 })
-                    .onAction(() => {
-                      if (node.isDir) {
-                        this.currentDirPath = node.path;
-                      } else if (node.doc) {
-                        this.openDoc(node.doc);
-                      }
-                    })
-                )
-              )
             }
           }, (node: RepoTreeNode) => `${node.path}_${node.isDir}_${node.childCount}_${node.doc ? node.doc.title : ''}_${node.doc ? node.doc.isFavorite : false}_${node.doc ? Math.round(node.doc.scrollProgress * 100) : 0}`)
         }
@@ -578,6 +478,7 @@ export struct RepoDetailPage {
       }
       .width('100%')
       .height('100%')
+      .cachedCount(6)
       .alignListItem(ListItemAlign.Center)
       .padding({
         left: Math.max(16, this.leftAvoidVp + 12),
@@ -659,5 +560,166 @@ export struct RepoDetailPage {
         this.refreshData();
       }
     })
+  }
+}
+
+@Reusable
+@Component
+struct RepoDocRow {
+  @Prop doc: DocItem;
+  @Prop appLang: ResolvedLanguage = 'zh-Hans';
+  @Prop appAccentText: string = '#0A59F7';
+  onOpen: (target: DocItem) => void = () => {};
+  onMenu: (target: DocItem) => void = () => {};
+
+  aboutToReuse(params: Record<string, Object>): void {
+    if (params['doc']) {
+      this.doc = params['doc'] as DocItem;
+    }
+    if (typeof params['appLang'] === 'string') {
+      this.appLang = params['appLang'] as ResolvedLanguage;
+    }
+    if (typeof params['appAccentText'] === 'string') {
+      this.appAccentText = params['appAccentText'] as string;
+    }
+  }
+
+  build() {
+    Row({ space: 12 }) {
+      SymbolGlyph(getFormatSymbol(resolveDocFormat(this.doc)))
+        .fontSize(20)
+        .fontColor([this.appAccentText])
+      Column({ space: 3 }) {
+        Row({ space: 6 }) {
+          Text(this.doc.title)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text(getFormatBadgeLabel(resolveDocFormat(this.doc), this.doc.fileName))
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.appAccentText)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+            .borderRadius(5)
+        }
+        .width('100%')
+        Text(this.doc.scrollProgress > 0.01
+          ? `${this.doc.relativePath} · ${formatBytes(this.doc.fileSize)} · ${Lf('已读 {0}%', [String(Math.round(this.doc.scrollProgress * 100))], this.appLang)}`
+          : `${this.doc.relativePath} · ${formatBytes(this.doc.fileSize)}`)
+          .fontSize(12)
+          .fontColor($r('sys.color.font_tertiary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph(this.doc.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
+          .fontSize(18)
+          .fontColor([this.doc.isFavorite ? $r('sys.color.warning') : $r('sys.color.icon_secondary')])
+      }
+      .width(32)
+      .height(32)
+      .responseRegion({ x: -8, y: -8, width: 48, height: 48 })
+      .accessibilityText(L(this.doc.isFavorite ? '取消收藏' : '加入收藏', this.appLang))
+      .backgroundColor(Color.Transparent)
+      .onClick(() => {
+        StorageService.getInstance().toggleFavorite(this.doc.id);
+      })
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(16)
+        .fontColor([$r('sys.color.icon_secondary')])
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 760 })
+    .padding(14)
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .borderRadius(18)
+    .gesture(
+      GestureGroup(GestureMode.Exclusive,
+        LongPressGesture({ repeat: false, duration: 400 })
+          .onAction(() => {
+            this.onMenu(this.doc);
+          }),
+        TapGesture({ count: 1 })
+          .onAction(() => {
+            this.onOpen(this.doc);
+          })
+      )
+    )
+  }
+}
+
+@Reusable
+@Component
+struct RepoDirRow {
+  @Prop node: RepoTreeNode;
+  @Prop appLang: ResolvedLanguage = 'zh-Hans';
+  @Prop appAccentText: string = '#0A59F7';
+  onOpenDir: (target: RepoTreeNode) => void = () => {};
+  onMenuDir: (target: RepoTreeNode) => void = () => {};
+
+  aboutToReuse(params: Record<string, Object>): void {
+    if (params['node']) {
+      this.node = params['node'] as RepoTreeNode;
+    }
+    if (typeof params['appLang'] === 'string') {
+      this.appLang = params['appLang'] as ResolvedLanguage;
+    }
+    if (typeof params['appAccentText'] === 'string') {
+      this.appAccentText = params['appAccentText'] as string;
+    }
+  }
+
+  build() {
+    Row({ space: 12 }) {
+      SymbolGlyph($r('sys.symbol.folder_fill'))
+        .fontSize(22)
+        .fontColor([this.appAccentText])
+
+      Column({ space: 3 }) {
+        Text(this.node.name)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        Text(Lf('{0} 份文档', [String(this.node.childCount)], this.appLang))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_tertiary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(16)
+        .fontColor([$r('sys.color.icon_secondary')])
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 760 })
+    .padding(14)
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .borderRadius(18)
+    .gesture(
+      GestureGroup(GestureMode.Exclusive,
+        LongPressGesture({ repeat: false, duration: 400 })
+          .onAction(() => {
+            this.onMenuDir(this.node);
+          }),
+        TapGesture({ count: 1 })
+          .onAction(() => {
+            this.onOpenDir(this.node);
+          })
+      )
+    )
   }
 }

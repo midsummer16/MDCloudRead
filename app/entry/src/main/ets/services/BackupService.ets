@@ -1,8 +1,10 @@
 import { common } from '@kit.AbilityKit';
+import { taskpool } from '@kit.ArkTS';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { DocAnnotation, DocBookmark, DocItem, ReaderSettings, RepoConfig, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
 import { chooseDialogOption } from '../views/ThemeHelper';
+import { copyFileStreamConcurrent } from './BackgroundTasks';
 import { L, Lf } from './I18n';
 import { normalizeSafeRelPath } from './SecurityUtil';
 import { StorageService } from './StorageService';
@@ -114,7 +116,7 @@ export class BackupService {
 
       const manifest: BackupManifest = {
         schemaVersion: 3,
-        appVersion: '1.10.1',
+        appVersion: '1.11.0',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),
@@ -141,7 +143,11 @@ export class BackupService {
       if (!uris || uris.length === 0) {
         return false;
       }
-      copyFileStream(tmpZip, uris[0]);
+      try {
+        await taskpool.execute(copyFileStreamConcurrent, tmpZip, uris[0]);
+      } catch {
+        copyFileStream(tmpZip, uris[0]);
+      }
       return true;
     } finally {
       storage.removeDirRecursive(stageDir);
@@ -178,7 +184,11 @@ export class BackupService {
     storage.ensureDir(extractDir);
 
     try {
-      copyFileStream(uris[0], tmpZip);
+      try {
+        await taskpool.execute(copyFileStreamConcurrent, uris[0], tmpZip);
+      } catch {
+        copyFileStream(uris[0], tmpZip);
+      }
       await zlib.decompressFile(tmpZip, extractDir, {});
 
       let rootDir: string = extractDir;
