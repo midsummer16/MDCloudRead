@@ -1,3 +1,4 @@
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
@@ -12,6 +13,13 @@ export class AppLockService {
       userAuth.UserAuthType.FINGERPRINT,
       userAuth.UserAuthType.PIN
     ];
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      try {
+        candidates.push(userAuth.UserAuthType.COMPANION_DEVICE);
+      } catch {
+        // ignore on older runtimes
+      }
+    }
     const supported: Array<userAuth.UserAuthType> = [];
     for (let i = 0; i < candidates.length; i++) {
       const authType: userAuth.UserAuthType = candidates[i];

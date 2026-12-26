@@ -1,6 +1,9 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { util } from '@kit.ArkTS';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
+import { i18n } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   AnnotationColor,
@@ -650,9 +653,52 @@ export class StorageService {
     }
   }
 
+  static readFileTextSmart(filePath: string): string {
+    const stat: fileIo.Stat = fileIo.statSync(filePath);
+    if (stat.size <= 0) {
+      return '';
+    }
+    const file: fileIo.File = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY);
+    let bytes: Uint8Array;
+    try {
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+      const readLen: number = fileIo.readSync(file.fd, buf);
+      bytes = readLen < stat.size ? new Uint8Array(buf, 0, Math.max(0, readLen)) : new Uint8Array(buf);
+    } finally {
+      fileIo.closeSync(file);
+    }
+    if (bytes.length === 0) {
+      return '';
+    }
+    try {
+      const strictUtf8: util.TextDecoder = util.TextDecoder.create('utf-8', { fatal: true, ignoreBOM: false });
+      return strictUtf8.decodeToString(bytes, { stream: false });
+    } catch {
+      // Non-UTF-8 bytes; detect encoding on API 26+ before GB18030 fallback.
+    }
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      try {
+        const info: i18n.EncodingInfo = i18n.Unicode.detectEncoding(bytes);
+        if (info.confidence >= 50 && info.encodingName.length > 0) {
+          const detected: util.TextDecoder = util.TextDecoder.create(info.encodingName.toLowerCase(), { fatal: false, ignoreBOM: false });
+          return detected.decodeToString(bytes, { stream: false });
+        }
+      } catch {
+        // ignore encoding detection failure and continue fallback
+      }
+    }
+    try {
+      const gbDecoder: util.TextDecoder = util.TextDecoder.create('gb18030', { fatal: false, ignoreBOM: false });
+      return gbDecoder.decodeToString(bytes, { stream: false });
+    } catch {
+      const looseUtf8: util.TextDecoder = util.TextDecoder.create('utf-8', { fatal: false, ignoreBOM: false });
+      return looseUtf8.decodeToString(bytes, { stream: false });
+    }
+  }
+
   readDocText(doc: DocItem): string {
     try {
-      return fileIo.readTextSync(doc.filePath);
+      return StorageService.readFileTextSmart(doc.filePath);
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'readDocText failed %{public}s: %{public}s', doc.filePath, JSON.stringify(err));
       return '# 读取文档失败\n\n文件可能已被移除或损坏。';
@@ -768,7 +814,7 @@ export class StorageService {
       const maxScanBytes: number = fmt === 'svg' ? 1024 * 1024 : 2 * 1024 * 1024;
       if (fmt !== 'pdf' && doc.fileSize <= maxScanBytes) {
         try {
-          content = fileIo.readTextSync(doc.filePath);
+          content = StorageService.readFileTextSmart(doc.filePath);
           const lowerContent: string = content.toLowerCase();
           let searchFrom: number = 0;
           while (matchCount < 999) {
@@ -1599,7 +1645,7 @@ export class StorageService {
         continue;
       }
       try {
-        const text: string = fileIo.readTextSync(d.filePath);
+        const text: string = StorageService.readFileTextSmart(d.filePath);
         const re: RegExp = /\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g;
         let m: RegExpExecArray | null = re.exec(text);
         while (m !== null) {

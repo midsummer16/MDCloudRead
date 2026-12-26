@@ -643,5 +643,6 @@
   "仅使用网络访问、网络状态检测（仅 Wi-Fi 同步）、后台音频播控（离线朗读锁屏控制）与生物识别/锁屏验证（应用隐私锁）；文件导入、相册插图与剪贴板识别均通过零权限系统控件完成。": "The app uses only network access, network info (Wi-Fi-only sync), background audio (TTS lock-screen controls), and biometric/lock-screen auth (app privacy lock). File import, album images, and smart paste use zero-permission system pickers and controls.",
   "开发者联系方式": "Developer contact",
   "联系邮箱：{0}": "Contact email: {0}",
-  "版本 {0} · 隐私声明、分层图标与无障碍适配": "Version {0} · Privacy statement, layered icon, and accessibility"
+  "版本 {0} · 隐私声明、分层图标与无障碍适配": "Version {0} · Privacy statement, layered icon, and accessibility",
+  "版本 {0} · API 26 渐进增强（编码/朗读/安全）": "Version {0} · API 26 progressive enhancements (encoding/TTS/security)"
 }

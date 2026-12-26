@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.10.0` (`versionCode: 1000026`)** |
+| 当前版本 | **`v1.10.1` (`versionCode: 1000027`)** |
 | 适用设备 | HarmonyOS 手机（浅/深色自适应，横竖屏与陀螺仪旋转） |
-| 安装包体 | 约 **`6.15 MB`**（`6,451,322` 字节，全离线渲染引擎） |
+| 安装包体 | 约 **`6.17 MB`**（`6,473,299` 字节，全离线渲染引擎） |
 
 ---
 
@@ -46,6 +46,14 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.10.1` (`versionCode: 1000027`) — HarmonyOS 7 / API 26.0.0–26.0.1 渐进增强
+- **智能非 UTF-8 编码探测（`StorageService.ets` / `ImportService.ets`）**：新增 `readFileTextSmart()`，先严格 UTF-8 解码，失败时在 API 26.0.0+ 调用 `i18n.Unicode.detectEncoding()`（置信度 >= 50）自动识别编码，依次回退 `gb18030` 与容错 UTF-8，接入正文读取、全文搜索、反向链接与导入标题提取。
+- **原生朗读暂停/续播与倍速播控（`TtsService.ets` / `TtsSessionManager.ets`）**：API 26.0.1+ 启用 `engine.pause()` / `engine.resume()` 无缝续读（旧系统自动回退停播重播）；API 26.0.0+ 调用 `AVSession.setSupportedPlaySpeeds([0.75, 1.0, 1.25, 1.5, 2.0])` 并监听 `setSpeed` 系统播控回调。
+- **ArkWeb 高级安全模式（`EntryAbility.ets`）**：API 26.0.0+ 启动时调用 `enableAdvancedSecurityMode()`，禁用 WebAssembly / WebGL / PDFViewer / ServiceWorker / 非代理 UDP（保留 JIT 以确保 KaTeX/Mermaid 流畅渲染）。
+- **协同设备解锁（`AppLockService.ets`）**：API 26.0.0+ 将 `userAuth.UserAuthType.COMPANION_DEVICE` 纳入可用认证候选。
+- **兼容护栏与多语言**：全部 API 26 调用均置于独立字面量 `if (deviceInfo.apiAvailable('26.0.x'))` + `try/catch` 中；8 份 `rawfile/i18n/*.json` 同步至 **`646`** 键。
+- **验证**：`make lint` 零缺陷（`No defects found in your code.`）；`make build` 成功（`21.7s`，总耗时 `0:24.10`，峰值 RSS `741.9 MiB`）；`make sign` 成功，签名包 **`6,473,299` B (`6.17 MB`)**。
 
 ### `v1.10.0` (`versionCode: 1000026`) — HarmonyOS 5/6/7 合规收口、分层图标、欢迎文档 v3 与无障碍适配
 - **应用市场合规与隐私声明（`EntryAbility.ets` / `SettingsTab.ets` / `docs/PRIVACY_POLICY.md`）**：按已上架 AGC 托管规范，**不添加**自定义首启隐私弹窗；移除未使用的 `refreshClipboardFlag()`；在「设置 → 隐私与安全」新增只读 **「隐私声明」** 弹层（含联系邮箱 `ztt@njust.edu.cn`），新增根目录 `docs/PRIVACY_POLICY.md` 并替换历史版本占位邮箱。

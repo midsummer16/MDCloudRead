@@ -2,6 +2,7 @@ import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want 
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { KeyboardAvoidMode, ThemeControl, window } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocItem, ReaderSettings } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
@@ -38,6 +39,20 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('isAppLockPrompting', false);
     try {
       webview.WebviewController.initializeWebEngine();
+      if (deviceInfo.apiAvailable('26.0.0')) {
+        try {
+          webview.WebviewController.enableAdvancedSecurityMode({
+            disableJITCompilation: false,
+            disableWebAssembly: true,
+            disableWebGL: true,
+            disablePDFViewer: true,
+            disableServiceWorker: true,
+            disableNonProxyUDP: true
+          });
+        } catch (secErr) {
+          hilog.warn(DOMAIN, TAG, 'enableAdvancedSecurityMode failed: %{public}s', JSON.stringify(secErr));
+        }
+      }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'initializeWebEngine failed: %{public}s', JSON.stringify(err));
     }

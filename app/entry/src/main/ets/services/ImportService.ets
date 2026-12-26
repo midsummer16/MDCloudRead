@@ -97,7 +97,7 @@ export function scanAndPrunePackageDir(
         let content: string | undefined = undefined;
         if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && st.size <= 512 * 1024) {
           try {
-            content = fileIo.readTextSync(fullPath);
+            content = StorageService.readFileTextSmart(fullPath);
           } catch {
             content = undefined;
           }
@@ -191,7 +191,7 @@ export class ImportService {
         let content: string | undefined = undefined;
         if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
           try {
-            content = fileIo.readTextSync(destPath);
+            content = StorageService.readFileTextSmart(destPath);
           } catch {
             content = undefined;
           }
@@ -292,7 +292,7 @@ export class ImportService {
       let content: string | undefined = undefined;
       if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
         try {
-          content = fileIo.readTextSync(destPath);
+          content = StorageService.readFileTextSmart(destPath);
         } catch {
           content = undefined;
         }

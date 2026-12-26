@@ -749,7 +749,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 隐私声明、分层图标与无障碍适配', ['1.10.0'], this.appLang))
+            Text(Lf('版本 {0} · API 26 渐进增强（编码/朗读/安全）', ['1.10.1'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

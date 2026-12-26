@@ -1,6 +1,7 @@
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { L } from './I18n';
 
@@ -13,6 +14,7 @@ export interface TtsSessionCallbacks {
   onStop: () => void;
   onNext: () => void;
   onPrev: () => void;
+  onSetSpeed?: (speed: number) => void;
 }
 
 export class TtsSessionManager {
@@ -58,10 +60,24 @@ export class TtsSessionManager {
       sess.on('playPrevious', () => {
         callbacks.onPrev();
       });
+      if (callbacks.onSetSpeed) {
+        sess.on('setSpeed', (speed: number) => {
+          callbacks.onSetSpeed?.(speed);
+        });
+      }
       await sess.activate();
       if (this.opGen !== myGen) {
         await this.teardownSession();
         return;
+      }
+      if (deviceInfo.apiAvailable('26.0.0')) {
+        try {
+          sess.setSupportedPlaySpeeds([0.75, 1.0, 1.25, 1.5, 2.0]).catch(() => {
+            // ignore unsupported play speeds error
+          });
+        } catch {
+          // ignore
+        }
       }
       await sess.setAVPlaybackState({
         state: avSession.PlaybackState.PLAYBACK_STATE_PLAY,
@@ -149,6 +165,7 @@ export class TtsSessionManager {
       sess.off('stop');
       sess.off('playNext');
       sess.off('playPrevious');
+      sess.off('setSpeed');
     } catch {
       // ignore
     }

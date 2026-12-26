@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { textToSpeech } from '@kit.CoreSpeechKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { L, Lf } from './I18n';
@@ -22,6 +23,7 @@ export class TtsService {
   private currentIndex: number = 0;
   private isPlaying: boolean = false;
   private isPaused: boolean = false;
+  private nativePaused: boolean = false;
   private speed: number = 1.0;
   private speakToken: number = 0;
   private activeRequestId: string = '';
@@ -169,6 +171,7 @@ export class TtsService {
         } else {
           this.isPlaying = false;
           this.isPaused = false;
+          this.nativePaused = false;
           this.currentIndex = 0;
           this.sessionMgr.stopSession().catch(() => {
             // ignore session cleanup error
@@ -185,6 +188,7 @@ export class TtsService {
         if (requestId === this.activeRequestId) {
           this.isPlaying = false;
           this.isPaused = false;
+          this.nativePaused = false;
           this.lastError = `${errorCode}: ${errorMessage}`;
           this.notifyStatus();
           if (this.errorListener) {
@@ -262,6 +266,7 @@ export class TtsService {
       this.currentIndex = 0;
       this.isPlaying = true;
       this.isPaused = false;
+      this.nativePaused = false;
       this.notifyStatus();
       this.speakCurrentChunk();
       if (ctx) {
@@ -289,6 +294,9 @@ export class TtsService {
             this.jumpDelta(-1).catch(() => {
               // ignore jump error
             });
+          },
+          onSetSpeed: (speed: number) => {
+            this.setSpeed(speed);
           }
         }).catch(() => {
           // ignore session start error
@@ -310,17 +318,29 @@ export class TtsService {
     if (!this.isPlaying) {
       return;
     }
-    this.speakToken += 1;
-    this.activeRequestId = '';
     this.isPlaying = false;
     this.isPaused = true;
-    try {
-      if (this.engine) {
-        this.engine.stop();
+    let pausedNatively: boolean = false;
+    if (this.engine) {
+      if (deviceInfo.apiAvailable('26.0.1')) {
+        try {
+          this.engine.pause();
+          pausedNatively = true;
+        } catch {
+          pausedNatively = false;
+        }
       }
-    } catch {
-      // ignore stop failure
+      if (!pausedNatively) {
+        this.speakToken += 1;
+        this.activeRequestId = '';
+        try {
+          this.engine.stop();
+        } catch {
+          // ignore stop failure
+        }
+      }
     }
+    this.nativePaused = pausedNatively;
     this.notifyStatus();
   }
 
@@ -328,6 +348,25 @@ export class TtsService {
     if (this.chunks.length === 0 || this.isPlaying) {
       return;
     }
+    if (this.nativePaused && this.engine) {
+      let resumedNatively: boolean = false;
+      if (deviceInfo.apiAvailable('26.0.1')) {
+        try {
+          this.engine.resume();
+          resumedNatively = true;
+        } catch {
+          resumedNatively = false;
+        }
+      }
+      this.nativePaused = false;
+      if (resumedNatively) {
+        this.isPlaying = true;
+        this.isPaused = false;
+        this.notifyStatus();
+        return;
+      }
+    }
+    this.nativePaused = false;
     const myToken: number = ++this.speakToken;
     this.activeRequestId = '';
     try {
@@ -360,6 +399,7 @@ export class TtsService {
     }
     const target: number = Math.max(0, Math.min(this.chunks.length - 1, this.currentIndex + delta));
     const wasPlaying: boolean = this.isPlaying;
+    this.nativePaused = false;
     this.speakToken += 1;
     this.activeRequestId = '';
     try {
@@ -378,9 +418,18 @@ export class TtsService {
     }
   }
 
-  async cycleSpeed(): Promise<number> {
-    const idx: number = SPEED_OPTIONS.indexOf(this.speed);
-    this.speed = SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length];
+  setSpeed(targetSpeed: number): void {
+    let best: number = SPEED_OPTIONS[0];
+    let bestDiff: number = Math.abs(targetSpeed - best);
+    for (let i = 1; i < SPEED_OPTIONS.length; i++) {
+      const diff: number = Math.abs(targetSpeed - SPEED_OPTIONS[i]);
+      if (diff < bestDiff) {
+        best = SPEED_OPTIONS[i];
+        bestDiff = diff;
+      }
+    }
+    this.speed = best;
+    this.nativePaused = false;
     if (this.isPlaying && this.engine) {
       this.speakToken += 1;
       this.activeRequestId = '';
@@ -394,6 +443,11 @@ export class TtsService {
     } else {
       this.notifyStatus();
     }
+  }
+
+  async cycleSpeed(): Promise<number> {
+    const idx: number = SPEED_OPTIONS.indexOf(this.speed);
+    this.setSpeed(SPEED_OPTIONS[(idx + 1) % SPEED_OPTIONS.length]);
     return this.speed;
   }
 
@@ -402,6 +456,7 @@ export class TtsService {
     this.activeRequestId = '';
     this.isPlaying = false;
     this.isPaused = false;
+    this.nativePaused = false;
     this.chunks = [];
     this.currentIndex = 0;
     if (this.engine) {
