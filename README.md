@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.11.0` (`versionCode: 1000028`)** |
+| 当前版本 | **`v1.12.0` (`versionCode: 1000029`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 约 **`6.24 MB`**（`6,546,951` 字节，全离线渲染引擎） |
+| 安装包体 | 调试签名约 **`6.28 MB`**（`6,586,880` B）；正式 Release `.hap` **`4.97 MB`**（`5,211,896` B）、`.app` **`2.33 MB`**（`2,443,888` B） |
 
 ---
 
@@ -22,7 +22,7 @@
 | **知识库与批注** | 阅读顶栏 **一键添加/取消书签**（Markdown / TXT / HTML / PDF 全覆盖，自动按当前章节命名）、4 色划线高亮（置于系统选区菜单下方避让）与上下文锚定批注、一键汇总导出读书笔记 `.md`、YAML Frontmatter / `#标签` 聚合、Obsidian `[[双链]]` 与反向链接面板 |
 | **离线语音与后台播控** | 支持 Markdown / TXT / HTML 分段离线朗读、上下句 / 暂停 / 续播、`0.75x~2.0x` 倍速，跟随手机媒体音量键调节，接入锁屏 / 通知栏播控与后台持续播放 |
 | **个性化与隐私安全** | **6 套高对比度应用主题色**（鸿蒙蓝 / 翡翠绿 / 湖光青 / 琥珀橙 / 丁香紫 / 绯红玫，浅/深色自动适配）、浅/深色、暖纸感、豆沙护眼绿与 OLED 纯黑主题、**多语言国际化（跟随系统 + 简中 / 繁中 / English / 日本語 / 한국어 / العربية RTL / Deutsch / Italiano / Français）**、自定义本地字体（`.ttf/.otf/.woff2`）、Mermaid / 宽表全屏双指缩放、沉浸式阅读模式、三档陀螺仪自动旋转、全页面边界弹性回弹动效、**指纹/人脸/密码应用隐私锁**、合规智能剪贴板识别（Git 仓库 / 网页剪藏 / 笔记）与 **桌面服务卡片** |
-| **导出、剪藏与备份** | 离线导出 A4 PDF / SVG 高清 PNG / 原文件与系统分享、网页 URL 剪藏为离线 `.md`、整库 `.zip` 一键备份/恢复（自动剔除私有凭据与重置隐私锁）、系统文件管理多格式直开 |
+| **导出、剪藏与备份** | 离线导出 A4 PDF / SVG 高清 PNG / 原文件与系统分享、网页 URL 剪藏为离线 `.md`、整库 `.zip` 一键备份/恢复（自动剔除私有凭据与重置隐私锁）、系统云/本地备份扩展（`BackupExtensionAbility`）、跨应用 UDMF 拖拽导入、碰一碰分享（Knock Share）、跨设备接续阅读（`continuable`）、文件管理多格式直开 |
 
 ---
 
@@ -46,6 +46,21 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.0` (`versionCode: 1000029`) — 跨应用拖拽、碰一碰分享、跨设备接续、系统备份扩展与正式发版
+- **跨应用 UDMF 拖拽（`BookshelfTab.ets` / `ReaderPage.ets`）**：书架支持跨应用拖入文件（`FILE` 导入并直开）、超链接（`HYPERLINK` 自动识别 Git 仓或网页剪藏）与纯文本（`PLAIN_TEXT` 自动识别链接或新建本地 `.md` 笔记）；阅读器编辑区支持直接拖入纯文本并按当前光标位置插入。
+- **碰一碰分享（`ReaderPage.ets` / `PdfReaderPage.ets`）**：接入 `harmonyShare.on('knockShare')` 与 `systemShare.SharedData`（按扩展名解析 UTD，PDF 使用 `com.adobe.pdf`）；无文档或文件不可读时调用 `reject(NO_CONTENT_ERROR)`，退出页面自动注销监听。
+- **跨设备接续阅读（`module.json5` / `EntryAbility.ets` / `ReaderPage.ets` / `PdfReaderPage.ets`）**：开启 `continuable: true`，实时镜像当前文档元数据与阅读进度至 `AppStorage`；`onContinue()` 回传 `continueDocId / continueTitle / continueRatio` 并为 `<= 512 KB` 非 PDF 文档附带 `continueInlineText`；对端通过 `onWindowStageRestore()` + `handleContinuationParams()` 恢复打开并精确跳转至 `pendingOpenRatio`。
+- **系统云/本地备份扩展（`CloudReadBackupExtension.ets` / `backup_config.json` / `module.json5` / 10 份 `string.json`）**：新增 `BackupExtensionAbility`，包含 `files/` 与 `preferences/`（排除 `files/tmp/`）；`onBackup()` 同步刷写索引快照（`AssetStoreKit` 凭据天然隔离），`onRestore()` 自动回补索引并重置 `appLockEnabled = false` 防止换机锁死；全部 10 份 `element/string.json` 补齐 `BackupExtension_desc`。
+- **欢迎文档与多语言同步**：同步《欢迎使用 MD云阅读》示例代码版本至 `1.12.0`（保留 `WELCOME_DOC_VERSION = 3`）；8 份 `rawfile/i18n/*.json` 补齐 5 个词条（各 **`652`** 键，占位符校验通过）；版本递增至 `v1.12.0 (1000029)`。
+- **验证与正式发版产物（`release/v1.12.0/`）**：
+  - `test_tier_b.mjs` (`ALL TESTS PASSED`) + `test_v197.mjs` (`V197 TESTS PASSED`)；
+  - `make lint` 零缺陷（`No defects found in your code.`）；
+  - `make build && make sign`：调试包 **`6,586,880` B (`6.28 MB`)**（最终复编译 `10.4s`，总耗时 `0:12.71`，峰值 RSS `697.4 MiB`）；
+  - `make build-app && make sign-release`：通过双项 AGC `verify-app` 签名校验：
+    - `MDCloudRead-1.12.0-release-signed.hap`：**`5,211,896` B (`4.97 MB`)**，SHA-256 `78b66b63163f73ef2f2e799397614d93b787da361fc48251efd03a3b8668b177`
+    - `MDCloudRead-1.12.0-release-signed.app`：**`2,443,888` B (`2.33 MB`)**，SHA-256 `1fe78b2e1e323865e00377246c9815a8d31120d2ad9d97d2c339193bbb0758a7`
+  - **真机实测（`8AZUT26815010264`，`make run` 原地覆盖）**：`bm dump` 确认 `1000029 / 1.12.0`、`continuable: true` 与 `CloudReadBackupExtension` 注册生效；原有 `midsummer16/MDCloudRead`（66 份文档 / 4 个子目录）完整保留；《欢迎使用 MD云阅读》自动升级至 v3（`7.7 KB`，保留 `已读 77%`）；设置页异步 TaskPool 实测显示 **`67 篇 / 1 仓`、`6.19 MB`** 与 **「隐私声明」** 入口；无首启隐私弹窗，`hilog` 零 `FATAL/CPP_CRASH/JSERROR`。
 
 ### `v1.11.0` (`versionCode: 1000028`) — TaskPool 并发卸载、异步首选项、LazyForEach 复用与平板自适应
 - **重 I/O 并发卸载（`BackgroundTasks.ets` / `StorageService.ets` / `BackupService.ets` / `SettingsTab.ets` / `BookshelfTab.ets`）**：新增 `@Concurrent` 任务 `computeDirsSizeConcurrent()`（迭代栈统计目录占用）、`scanFullTextConcurrent()`（全文检索与 UTF-8/GB18030 解码）与 `copyFileStreamConcurrent()`（64KB 分块拷贝）；书架全文搜索与自动回退改为异步（带 `searchReqSeq` 防竞态），设置页容量异步统计，备份导出/恢复优先走 TaskPool。

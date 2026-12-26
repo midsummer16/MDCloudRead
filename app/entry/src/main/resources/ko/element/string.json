@@ -27,6 +27,10 @@
     {
       "name": "widget_recent_desc",
       "value": "최근 문서를 빠르게 이어 읽거나 새 Markdown 작성"
+    },
+    {
+      "name": "BackupExtension_desc",
+      "value": "MD 클라우드 리더 시스템 백업 및 복원 서비스"
     }
   ]
 }

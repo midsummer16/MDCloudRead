@@ -1,6 +1,9 @@
 import { common } from '@kit.AbilityKit';
+import { uniformTypeDescriptor } from '@kit.ArkData';
 import { promptAction } from '@kit.ArkUI';
+import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { pdfService, PdfView, pdfViewManager } from '@kit.PDFKit';
+import { harmonyShare, systemShare } from '@kit.ShareKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
 import { DocBookmark, DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings, ResolvedLanguage } from '../models/Models';
 import { ExportService } from '../services/ExportService';
@@ -120,8 +123,63 @@ export struct PdfReaderPage {
   @State loadErrorMsg: string = '';
   @State loadingDoc: boolean = false;
   private disposed: boolean = false;
+  private knockShareHandler: (target: harmonyShare.SharableTarget) => void = (target: harmonyShare.SharableTarget) => {
+    if (!this.doc) {
+      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+        // ignore reject error
+      });
+      return;
+    }
+    try {
+      if (!fileIo.accessSync(this.doc.filePath)) {
+        target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+          // ignore reject error
+        });
+        return;
+      }
+      const data: systemShare.SharedData = new systemShare.SharedData({
+        utd: uniformTypeDescriptor.UniformDataType.PDF,
+        uri: fileUri.getUriFromPath(this.doc.filePath),
+        title: this.doc.title
+      });
+      target.share(data).catch(() => {
+        // ignore share failure
+      });
+    } catch {
+      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+        // ignore reject error
+      });
+    }
+  };
+
+  private syncActiveDocState(): void {
+    if (!this.doc) {
+      return;
+    }
+    const ratio: number = this.totalPages <= 1 ? 0 : Math.max(0, Math.min(1, this.currentPageIndex / (this.totalPages - 1)));
+    AppStorage.setOrCreate('activeDocId', this.doc.id);
+    AppStorage.setOrCreate('activeDocTitle', this.doc.title);
+    AppStorage.setOrCreate('activeDocFileName', this.doc.fileName);
+    AppStorage.setOrCreate('activeDocFilePath', this.doc.filePath);
+    AppStorage.setOrCreate('activeDocRatio', ratio);
+    AppStorage.setOrCreate('activeDocFormat', 'pdf');
+  }
+
+  aboutToAppear(): void {
+    try {
+      harmonyShare.on('knockShare', this.knockShareHandler);
+    } catch {
+      // knockShare unsupported on this device
+    }
+  }
 
   aboutToDisappear(): void {
+    try {
+      harmonyShare.off('knockShare', this.knockShareHandler);
+    } catch {
+      // ignore unsubscribe error
+    }
+    AppStorage.setOrCreate('activeDocId', '');
     this.disposed = true;
     this.persistProgressNow(true);
     this.releaseSafe();
@@ -169,6 +227,7 @@ export struct PdfReaderPage {
         }
         this.currentPageIndex = Math.max(0, pageIndex);
         this.jumpPageInput = String(this.currentPageIndex + 1);
+        this.syncActiveDocState();
         const now: number = Date.now();
         if (now - this.lastSavedAt > 800) {
           this.lastSavedAt = now;
@@ -196,8 +255,13 @@ export struct PdfReaderPage {
         this.totalPages = meta.pageCount;
       }
       this.bookmarks = meta.bookmarks;
+      const pendingRatio: number = AppStorage.get<number>('pendingOpenRatio') ?? -1;
+      const startRatio: number = (pendingRatio >= 0 && pendingRatio <= 1) ? pendingRatio : this.doc.scrollProgress;
+      if (pendingRatio >= 0 && pendingRatio <= 1) {
+        AppStorage.setOrCreate('pendingOpenRatio', -1);
+      }
       const initPage: number = meta.pageCount > 1
-        ? Math.min(meta.pageCount - 1, Math.max(0, Math.round(this.doc.scrollProgress * (meta.pageCount - 1))))
+        ? Math.min(meta.pageCount - 1, Math.max(0, Math.round(startRatio * (meta.pageCount - 1))))
         : 0;
 
       const parseRes: pdfService.ParseResult = await this.pdfController.loadDocument(
@@ -224,6 +288,7 @@ export struct PdfReaderPage {
         }
         this.currentPageIndex = Math.max(0, this.pdfController.getPageIndex());
         this.jumpPageInput = String(this.currentPageIndex + 1);
+        this.syncActiveDocState();
         this.applyPdfDisplayOptions();
       } else if (parseRes === pdfService.ParseResult.PARSE_ERROR_PASSWORD) {
         this.needPassword = true;
@@ -264,6 +329,7 @@ export struct PdfReaderPage {
     const clamped: number = Math.max(1, Math.min(this.totalPages, Math.round(oneBased)));
     this.currentPageIndex = clamped - 1;
     this.jumpPageInput = String(clamped);
+    this.syncActiveDocState();
     try {
       this.pdfController.goToPage(clamped - 1);
     } catch {
@@ -1208,6 +1274,7 @@ export struct PdfReaderPage {
       const param: ReaderNavParam | undefined = ctx.pathInfo.param as ReaderNavParam | undefined;
       if (param && param.docId) {
         this.doc = StorageService.getInstance().getDocById(param.docId);
+        this.syncActiveDocState();
         this.loadPdfIfReady('');
       }
     })

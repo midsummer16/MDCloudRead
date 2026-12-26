@@ -63,7 +63,7 @@ interface RankedSearchHit {
 
 const WELCOME_MARKDOWN: string = `---
 title: 欢迎使用 MD云阅读
-version: "1.10.0"
+version: "1.12.0"
 tags: [指南, 示例, 测试]
 ---
 
@@ -130,7 +130,7 @@ export struct CloudReadSample {
 
   build() {
     Column({ space: 12 }) {
-      Text(\`MD云阅读 v1.10.0 已就绪: \${this.count}\`)
+      Text(\`MD云阅读 v1.12.0 已就绪: \${this.count}\`)
         .fontColor($r('sys.color.font_primary'))
     }
   }
@@ -143,7 +143,7 @@ export struct CloudReadSample {
 {
   "app": "MD云阅读",
   "bundleName": "com.ztt.CloudRead",
-  "version": "1.10.0",
+  "version": "1.12.0",
   "features": ["markdown", "svg", "pdf", "git-sync", "webdav", "tts", "app-lock"],
   "contact": "ztt@njust.edu.cn"
 }

@@ -27,6 +27,10 @@
     {
       "name": "widget_recent_desc",
       "value": "متابعة قراءة المستندات الأخيرة أو إنشاء ملف Markdown جديد بسرعة"
+    },
+    {
+      "name": "BackupExtension_desc",
+      "value": "خدمة النسخ الاحتياطي والاستعادة لنظام MD Cloud Read"
     }
   ]
 }

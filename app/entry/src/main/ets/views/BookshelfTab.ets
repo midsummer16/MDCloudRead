@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { unifiedDataChannel, uniformTypeDescriptor } from '@kit.ArkData';
 import { promptAction } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { DocFileFormat, DocItem, FullTextSearchHit, ReaderNavParam, RepoConfig, RepoNavParam, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
@@ -8,6 +9,7 @@ import { ExportService } from '../services/ExportService';
 import { getFormatBadgeLabel, getFormatSymbol, isEditableFormat, resolveDocFormat } from '../services/FileFormatUtil';
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
+import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { WebClipperService } from '../services/WebClipperService';
@@ -162,6 +164,72 @@ export struct BookshelfTab {
     this.showNewDocSheet = false;
     this.clipUrlInput = '';
     this.showClipSheet = true;
+  }
+
+  private handleDropEvent(event?: DragEvent): void {
+    if (!event) {
+      return;
+    }
+    const uiCtx: UIContext = this.getUIContext();
+    try {
+      const data: unifiedDataChannel.UnifiedData = event.getData();
+      const records: Array<unifiedDataChannel.UnifiedRecord> = data ? data.getRecords() : [];
+      if (records.length === 0) {
+        return;
+      }
+      const imported: Array<DocItem> = [];
+      let handledUrl: string = '';
+      let handledText: string = '';
+      for (let i = 0; i < records.length; i++) {
+        const rec: unifiedDataChannel.UnifiedRecord = records[i];
+        const recType: string = rec.getType();
+        if (recType === uniformTypeDescriptor.UniformDataType.FILE) {
+          const uri: string = (rec as unifiedDataChannel.File).uri ?? '';
+          if (uri.length > 0) {
+            const doc: DocItem | undefined = ImportService.importExternalUri(uri);
+            if (doc) {
+              imported.push(doc);
+            }
+          }
+        } else if (recType === uniformTypeDescriptor.UniformDataType.HYPERLINK && handledUrl.length === 0) {
+          handledUrl = ((rec as unifiedDataChannel.Hyperlink).url ?? '').trim();
+        } else if (recType === uniformTypeDescriptor.UniformDataType.PLAIN_TEXT && handledText.length === 0) {
+          handledText = ((rec as unifiedDataChannel.PlainText).textContent ?? '').trim();
+        }
+      }
+      if (imported.length > 0) {
+        showToastMsg(uiCtx, Lf('已拖入 {0} 份文档', [String(imported.length)], this.appLang));
+        if (imported.length === 1) {
+          this.openReader(imported[0]);
+        }
+        return;
+      }
+      const candidate: string = handledUrl.length > 0 ? handledUrl : handledText;
+      if (candidate.length === 0) {
+        return;
+      }
+      const intent: ClipboardIntent | null = classifyClipboardText(candidate);
+      if (!intent) {
+        return;
+      }
+      if (intent.kind === 'git_repo') {
+        AppStorage.setOrCreate('pendingPrefillRepoUrl', intent.text);
+        const prevSeq: number = AppStorage.get<number>('openAddRepoSeq') ?? 0;
+        AppStorage.setOrCreate('openAddRepoSeq', prevSeq + 1);
+      } else if (intent.kind === 'web_url') {
+        this.openClipSheet();
+        this.clipUrlInput = intent.text;
+      } else {
+        const created: DocItem = StorageService.getInstance().createLocalDoc(
+          intent.title.length > 0 ? intent.title : L('拖入笔记', this.appLang),
+          intent.text
+        );
+        showToastMsg(uiCtx, L('已创建本地 Markdown 笔记', this.appLang));
+        this.openReader(created);
+      }
+    } catch {
+      showToastMsg(uiCtx, L('拖拽内容暂不支持', this.appLang));
+    }
   }
 
   private async confirmWebClip(): Promise<void> {
@@ -1608,6 +1676,14 @@ export struct BookshelfTab {
     .width('100%')
     .height('100%')
     .backgroundColor($r('sys.color.background_secondary'))
+    .allowDrop([
+      uniformTypeDescriptor.UniformDataType.FILE,
+      uniformTypeDescriptor.UniformDataType.PLAIN_TEXT,
+      uniformTypeDescriptor.UniformDataType.HYPERLINK
+    ])
+    .onDrop((event?: DragEvent) => {
+      this.handleDropEvent(event);
+    })
     .bindSheet($$this.showClipSheet, this.clipSheetBuilder(), {
       height: this.isLandscape ? SheetSize.LARGE : SheetSize.FIT_CONTENT,
       dragBar: true,

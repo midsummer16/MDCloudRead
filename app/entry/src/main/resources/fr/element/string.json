@@ -27,6 +27,10 @@
     {
       "name": "widget_recent_desc",
       "value": "Reprendre rapidement les documents récents ou créer un Markdown"
+    },
+    {
+      "name": "BackupExtension_desc",
+      "value": "Service de sauvegarde et restauration système de MD Cloud Read"
     }
   ]
 }

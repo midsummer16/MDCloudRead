@@ -35,6 +35,7 @@
         "startWindowIcon": "$media:start_window_icon",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
+        "continuable": true,
         "orientation": "auto_rotation",
         "backgroundModes": [
           "audioPlayback"
@@ -292,6 +293,19 @@
           {
             "name": "ohos.extension.form",
             "resource": "$profile:form_config"
+          }
+        ]
+      },
+      {
+        "name": "CloudReadBackupExtension",
+        "srcEntry": "./ets/backup/CloudReadBackupExtension.ets",
+        "description": "$string:BackupExtension_desc",
+        "type": "backup",
+        "exported": false,
+        "metadata": [
+          {
+            "name": "ohos.extension.backup",
+            "resource": "$profile:backup_config"
           }
         ]
       }

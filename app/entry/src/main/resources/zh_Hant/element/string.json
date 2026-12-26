@@ -27,6 +27,10 @@
     {
       "name": "widget_recent_desc",
       "value": "快速繼續閱讀最近文件或一鍵新建 Markdown"
+    },
+    {
+      "name": "BackupExtension_desc",
+      "value": "MD雲閱讀系統備份與還原服務"
     }
   ]
 }

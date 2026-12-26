@@ -27,6 +27,10 @@
     {
       "name": "widget_recent_desc",
       "value": "快速继续阅读最近文档或一键新建 Markdown"
+    },
+    {
+      "name": "BackupExtension_desc",
+      "value": "MD云阅读系统备份与恢复服务"
     }
   ]
 }

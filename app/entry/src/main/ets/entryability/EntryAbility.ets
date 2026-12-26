@@ -3,6 +3,7 @@ import { uniformTypeDescriptor } from '@kit.ArkData';
 import { KeyboardAvoidMode, ThemeControl, window } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
 import { deviceInfo } from '@kit.BasicServicesKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocItem, ReaderSettings } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
@@ -136,8 +137,43 @@ export default class EntryAbility extends UIAbility {
     return false;
   }
 
+  private handleContinuationParams(want: Want): boolean {
+    const params: Record<string, Object> | undefined = want.parameters;
+    if (!params) {
+      return false;
+    }
+    const rawDocId: Object | undefined = params['continueDocId'];
+    if (typeof rawDocId !== 'string' || rawDocId.length === 0) {
+      return false;
+    }
+    const storage: StorageService = StorageService.getInstance();
+    let targetDoc: DocItem | undefined = storage.getDocById(rawDocId);
+    if (!targetDoc) {
+      const rawInline: Object | undefined = params['continueInlineText'];
+      if (typeof rawInline === 'string' && rawInline.length > 0) {
+        const rawTitle: Object | undefined = params['continueTitle'];
+        const title: string = typeof rawTitle === 'string' && rawTitle.length > 0 ? rawTitle : '接续文档';
+        targetDoc = storage.createLocalDoc(title, rawInline);
+      }
+    }
+    if (!targetDoc) {
+      return false;
+    }
+    const rawRatio: Object | undefined = params['continueRatio'];
+    if (typeof rawRatio === 'number' && !isNaN(rawRatio) && rawRatio >= 0 && rawRatio <= 1) {
+      AppStorage.setOrCreate('pendingOpenRatio', rawRatio);
+    }
+    AppStorage.setOrCreate('pendingOpenDocId', targetDoc.id);
+    const prevSeq: number = AppStorage.get<number>('pendingOpenDocSeq') ?? 0;
+    AppStorage.setOrCreate('pendingOpenDocSeq', prevSeq + 1);
+    return true;
+  }
+
   private handleIncomingWant(want: Want): void {
     if (!want) {
+      return;
+    }
+    if (this.handleContinuationParams(want)) {
       return;
     }
     if (this.handleWidgetParams(want)) {
@@ -155,6 +191,38 @@ export default class EntryAbility extends UIAbility {
       const prevSeq: number = AppStorage.get<number>('pendingOpenDocSeq') ?? 0;
       AppStorage.setOrCreate('pendingOpenDocSeq', prevSeq + 1);
     }
+  }
+
+  onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {
+    const activeDocId: string = AppStorage.get<string>('activeDocId') ?? '';
+    if (activeDocId.length === 0) {
+      return AbilityConstant.OnContinueResult.MISMATCH;
+    }
+    const title: string = AppStorage.get<string>('activeDocTitle') ?? '';
+    const fileName: string = AppStorage.get<string>('activeDocFileName') ?? '';
+    const filePath: string = AppStorage.get<string>('activeDocFilePath') ?? '';
+    const ratio: number = AppStorage.get<number>('activeDocRatio') ?? 0;
+    const fmt: string = AppStorage.get<string>('activeDocFormat') ?? 'md';
+    wantParam['continueDocId'] = activeDocId;
+    wantParam['continueTitle'] = title;
+    wantParam['continueFileName'] = fileName;
+    wantParam['continueRatio'] = ratio;
+    wantParam['continueFormat'] = fmt;
+    if (fmt !== 'pdf' && filePath.length > 0) {
+      try {
+        if (fileIo.accessSync(filePath) && fileIo.statSync(filePath).size <= 512 * 1024) {
+          wantParam['continueInlineText'] = StorageService.readFileTextSmart(filePath);
+        }
+      } catch {
+        // skip inline text if unreadable
+      }
+    }
+    return AbilityConstant.OnContinueResult.AGREE;
+  }
+
+  onWindowStageRestore(windowStage: window.WindowStage): void {
+    hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onWindowStageRestore');
+    this.onWindowStageCreate(windowStage);
   }
 
   onDestroy(): void {

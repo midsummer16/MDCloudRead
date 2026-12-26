@@ -27,6 +27,10 @@
     {
       "name": "widget_recent_desc",
       "value": "Quickly resume recent documents or create a Markdown note"
+    },
+    {
+      "name": "BackupExtension_desc",
+      "value": "MD Cloud Read system backup and restore service"
     }
   ]
 }

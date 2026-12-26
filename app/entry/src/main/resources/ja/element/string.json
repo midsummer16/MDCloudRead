@@ -27,6 +27,10 @@
     {
       "name": "widget_recent_desc",
       "value": "最近の文書をすぐに再開、または新規 Markdown を作成"
+    },
+    {
+      "name": "BackupExtension_desc",
+      "value": "MDクラウドリーダー システムバックアップ・復元サービス"
     }
   ]
 }

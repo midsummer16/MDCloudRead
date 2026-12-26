@@ -753,7 +753,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 并发卸载、懒加载列表与平板自适应', ['1.11.0'], this.appLang))
+            Text(Lf('版本 {0} · 跨应用拖拽、碰一碰、接续与系统备份', ['1.12.0'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

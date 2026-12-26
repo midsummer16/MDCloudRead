@@ -1,9 +1,11 @@
 import { common } from '@kit.AbilityKit';
+import { unifiedDataChannel, uniformTypeDescriptor } from '@kit.ArkData';
 import { promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
+import { harmonyShare, systemShare } from '@kit.ShareKit';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
 import {
   AnnotationColor,
@@ -331,6 +333,7 @@ export struct ReaderPage {
       const clamped: number = Math.max(0, Math.min(1, ratio));
       this.lastProgressRatio = clamped;
       this.scrollProgressPct = Math.round(clamped * 100);
+      this.syncActiveDocState();
       const now: number = Date.now();
       if (this.doc && now - this.lastProgressSavedAt > 900) {
         this.lastProgressSavedAt = now;
@@ -398,6 +401,7 @@ export struct ReaderPage {
         this.activeTocId = '';
         this.lastProgressRatio = nextDoc.scrollProgress;
         this.scrollProgressPct = Math.round(nextDoc.scrollProgress * 100);
+        this.syncActiveDocState();
         this.renderCurrentDoc();
         showToastMsg(this.getUIContext(), Lf('已跳转: {0}', [nextDoc.title], this.appLang));
       } else {
@@ -431,6 +435,56 @@ export struct ReaderPage {
     }
   );
 
+  private knockShareHandler: (target: harmonyShare.SharableTarget) => void = (target: harmonyShare.SharableTarget) => {
+    if (!this.doc) {
+      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+        // ignore reject error
+      });
+      return;
+    }
+    try {
+      if (!fileIo.accessSync(this.doc.filePath)) {
+        target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+          // ignore reject error
+        });
+        return;
+      }
+      const ext: string = getFileExtension(this.doc.fileName);
+      let utd: string = uniformTypeDescriptor.UniformDataType.FILE;
+      if (ext.length > 0) {
+        try {
+          utd = uniformTypeDescriptor.getUniformDataTypeByFilenameExtension(ext);
+        } catch {
+          utd = uniformTypeDescriptor.UniformDataType.FILE;
+        }
+      }
+      const data: systemShare.SharedData = new systemShare.SharedData({
+        utd: utd,
+        uri: fileUri.getUriFromPath(this.doc.filePath),
+        title: this.doc.title
+      });
+      target.share(data).catch(() => {
+        // ignore share failure
+      });
+    } catch {
+      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+        // ignore reject error
+      });
+    }
+  };
+
+  private syncActiveDocState(): void {
+    if (!this.doc) {
+      return;
+    }
+    AppStorage.setOrCreate('activeDocId', this.doc.id);
+    AppStorage.setOrCreate('activeDocTitle', this.doc.title);
+    AppStorage.setOrCreate('activeDocFileName', this.doc.fileName);
+    AppStorage.setOrCreate('activeDocFilePath', this.doc.filePath);
+    AppStorage.setOrCreate('activeDocRatio', this.lastProgressRatio);
+    AppStorage.setOrCreate('activeDocFormat', resolveDocFormat(this.doc));
+  }
+
   aboutToAppear(): void {
     this.ttsService.setStatusListener((status: TtsStatus) => {
       this.ttsStatus = status;
@@ -441,9 +495,20 @@ export struct ReaderPage {
     this.ttsService.setStopListener(() => {
       this.showTtsBar = false;
     });
+    try {
+      harmonyShare.on('knockShare', this.knockShareHandler);
+    } catch {
+      // knockShare unsupported on this device
+    }
   }
 
   aboutToDisappear(): void {
+    try {
+      harmonyShare.off('knockShare', this.knockShareHandler);
+    } catch {
+      // ignore unsubscribe error
+    }
+    AppStorage.setOrCreate('activeDocId', '');
     if (this.previewTimer !== -1) {
       clearTimeout(this.previewTimer);
       this.previewTimer = -1;
@@ -2327,6 +2392,26 @@ export struct ReaderPage {
               .width(this.isLandscape && this.currentDocFormat() === 'md' ? '50%' : '100%')
               .height('100%')
               .backgroundColor($r('sys.color.background_secondary'))
+              .allowDrop([uniformTypeDescriptor.UniformDataType.PLAIN_TEXT])
+              .onDrop((event?: DragEvent) => {
+                if (!event) {
+                  return;
+                }
+                try {
+                  const data: unifiedDataChannel.UnifiedData = event.getData();
+                  const records: Array<unifiedDataChannel.UnifiedRecord> = data ? data.getRecords() : [];
+                  for (let i = 0; i < records.length; i++) {
+                    if (records[i].getType() === uniformTypeDescriptor.UniformDataType.PLAIN_TEXT) {
+                      const dropped: string = (records[i] as unifiedDataChannel.PlainText).textContent ?? '';
+                      if (dropped.length > 0) {
+                        this.applyMdQuickEdit(dropped, '', false);
+                      }
+                    }
+                  }
+                } catch {
+                  // ignore unsupported drop payload
+                }
+              })
               .padding({
                 left: Math.max(12, this.leftAvoidVp + 8),
                 right: this.isLandscape && this.currentDocFormat() === 'md' ? 8 : Math.max(12, this.rightAvoidVp + 8),
@@ -2795,8 +2880,15 @@ export struct ReaderPage {
         }
         this.doc = StorageService.getInstance().getDocById(param.docId);
         if (this.doc) {
-          this.lastProgressRatio = this.doc.scrollProgress;
-          this.scrollProgressPct = Math.round(this.doc.scrollProgress * 100);
+          const pendingRatio: number = AppStorage.get<number>('pendingOpenRatio') ?? -1;
+          if (pendingRatio >= 0 && pendingRatio <= 1) {
+            this.lastProgressRatio = pendingRatio;
+            AppStorage.setOrCreate('pendingOpenRatio', -1);
+          } else {
+            this.lastProgressRatio = this.doc.scrollProgress;
+          }
+          this.scrollProgressPct = Math.round(this.lastProgressRatio * 100);
+          this.syncActiveDocState();
           this.refreshMetaLists();
           if (param.openInEditMode && this.doc.sourceType !== 'github') {
             this.enterEditMode();

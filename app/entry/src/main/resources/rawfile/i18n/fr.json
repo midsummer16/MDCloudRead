@@ -645,5 +645,10 @@
   "联系邮箱：{0}": "E-mail de contact : {0}",
   "版本 {0} · 隐私声明、分层图标与无障碍适配": "Version {0} · Confidentialité, icône en couches et accessibilité",
   "版本 {0} · API 26 渐进增强（编码/朗读/安全）": "Version {0} · Améliorations progressives API 26 (encodage/TTS/sécurité)",
-  "版本 {0} · 并发卸载、懒加载列表与平板自适应": "Version {0} · TaskPool, LazyForEach et mise en page tablette"
+  "版本 {0} · 并发卸载、懒加载列表与平板自适应": "Version {0} · TaskPool, LazyForEach et mise en page tablette",
+  "已拖入 {0} 份文档": "{0} document(s) déposé(s)",
+  "拖入笔记": "Note déposée",
+  "已创建本地 Markdown 笔记": "Note Markdown locale créée",
+  "拖拽内容暂不支持": "Contenu déposé non pris en charge",
+  "版本 {0} · 跨应用拖拽、碰一碰、接续与系统备份": "Version {0} · Glisser-déposer, Knock Share, continuité et sauvegarde"
 }
