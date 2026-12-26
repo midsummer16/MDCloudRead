@@ -2,10 +2,12 @@ import { common } from '@kit.AbilityKit';
 import { taskpool } from '@kit.ArkTS';
 import { zlib } from '@kit.BasicServicesKit';
 import { fileIo, hash, picker } from '@kit.CoreFileKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DocAnnotation, DocBookmark, DocItem, ReaderSettings, RepoConfig, ResolvedLanguage, ShelfFolder, WebDavConfig } from '../models/Models';
 import { chooseDialogOption, confirmActionDialog, formatBytes } from '../views/ThemeHelper';
-import { copyDirConcurrent, copyFileStreamConcurrent, copyUriWithLimitConcurrent } from './BackgroundTasks';
+import { copyDirConcurrent, copyUriWithLimitConcurrent } from './BackgroundTasks';
 import {
+  CommitOutcome,
   commitFileOpsWithRollback,
   RestoreFileOp,
   RestoreFsOps,
@@ -14,10 +16,12 @@ import {
   verifyStagedRestoreOps
 } from './BackupTransactionUtil';
 import { L, Lf } from './I18n';
-import { BACKUP_ZIP_QUOTA, validateExtractedDirQuotaAsync, validateZipBeforeExtractAsync } from './ImportService';
+import { BACKUP_ZIP_QUOTA, copyUriWithLimitSync, validateExtractedDirQuotaAsync, validateZipBeforeExtractAsync } from './ImportService';
 import { normalizeSafeRelPath } from './SecurityUtil';
 import { StorageService } from './StorageService';
 
+const DOMAIN: number = 0x0000;
+const TAG: string = 'CloudReadBackup';
 const MAX_MANIFEST_BYTES: number = 5 * 1024 * 1024;
 const MAX_MANIFEST_ITEMS: number = 5000;
 
@@ -125,13 +129,6 @@ function collectRelFilesUnder(baseDir: string): Array<string> {
   return result;
 }
 
-function ensureParentDir(pathStr: string, storage: StorageService): void {
-  const slash: number = pathStr.lastIndexOf('/');
-  if (slash > 0) {
-    storage.ensureDir(pathStr.slice(0, slash));
-  }
-}
-
 function moveFileWithFallback(src: string, dst: string): void {
   try {
     fileIo.renameSync(src, dst);
@@ -147,27 +144,6 @@ function toRelUnderLocalDocs(absPath: string, localDocsDir: string): string {
     return absPath.slice(prefix.length);
   }
   return '';
-}
-
-function copyFileStream(src: string, dst: string): void {
-  const srcFile: fileIo.File = fileIo.openSync(src, fileIo.OpenMode.READ_ONLY);
-  const dstFile: fileIo.File = fileIo.openSync(
-    dst,
-    fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-  );
-  try {
-    const buf: ArrayBuffer = new ArrayBuffer(65536);
-    while (true) {
-      const n: number = fileIo.readSync(srcFile.fd, buf);
-      if (n <= 0) {
-        break;
-      }
-      fileIo.writeSync(dstFile.fd, buf, { length: n });
-    }
-  } finally {
-    fileIo.closeSync(srcFile);
-    fileIo.closeSync(dstFile);
-  }
 }
 
 export class BackupService {
@@ -283,7 +259,7 @@ export class BackupService {
 
       const manifest: BackupManifest = {
         schemaVersion: 4,
-        appVersion: '1.12.4',
+        appVersion: '1.12.5',
         exportedAt: ts,
         docs: localDocs,
         repos: storage.getRepos(),
@@ -319,9 +295,9 @@ export class BackupService {
         return 0;
       }
       try {
-        await taskpool.execute(copyFileStreamConcurrent, tmpZip, uris[0]);
+        await taskpool.execute(copyUriWithLimitConcurrent, tmpZip, uris[0], 0);
       } catch {
-        copyFileStream(tmpZip, uris[0]);
+        copyUriWithLimitSync(tmpZip, uris[0], 0);
       }
       return zipSize;
     } finally {
@@ -359,16 +335,23 @@ export class BackupService {
     storage.ensureDir(storage.getTmpDir());
     storage.ensureDir(extractDir);
 
+    let preserveRollbackDir: boolean = false;
     try {
       try {
         await taskpool.execute(copyUriWithLimitConcurrent, uris[0], tmpZip, BACKUP_ZIP_QUOTA.maxZipBytes);
       } catch (copyErr) {
-        if (copyErr instanceof Error && copyErr.message === 'SIZE_LIMIT_EXCEEDED') {
+        const errText: string = copyErr instanceof Error ? copyErr.message : String(copyErr);
+        if (errText.includes('SIZE_LIMIT_EXCEEDED')) {
           throw new Error(Lf('备份包体积超过上限（{0} MB）', ['200'], lang));
         }
-        copyFileStream(uris[0], tmpZip);
-        if (fileIo.statSync(tmpZip).size > BACKUP_ZIP_QUOTA.maxZipBytes) {
-          throw new Error(Lf('备份包体积超过上限（{0} MB）', ['200'], lang));
+        try {
+          copyUriWithLimitSync(uris[0], tmpZip, BACKUP_ZIP_QUOTA.maxZipBytes);
+        } catch (syncErr) {
+          const syncText: string = syncErr instanceof Error ? syncErr.message : String(syncErr);
+          if (syncText.includes('SIZE_LIMIT_EXCEEDED')) {
+            throw new Error(Lf('备份包体积超过上限（{0} MB）', ['200'], lang));
+          }
+          throw syncErr instanceof Error ? syncErr : new Error(L('文件复制任务繁忙，请重试', lang));
         }
       }
       await validateZipBeforeExtractAsync(tmpZip, BACKUP_ZIP_QUOTA, lang);
@@ -540,31 +523,38 @@ export class BackupService {
       // Phase 2: commit via same-FS move with rollback journal covering files and preferences.
       const restoreFs: RestoreFsOps = {
         exists: (p: string): boolean => fileIo.accessSync(p),
-        ensureParentDir: (p: string): void => ensureParentDir(p, storage),
+        ensureParentDir: (p: string): void => storage.ensureParentDir(p),
         moveFile: (src: string, dst: string): void => moveFileWithFallback(src, dst),
         removeFile: (p: string): void => fileIo.unlinkSync(p)
       };
-      try {
-        commitFileOpsWithRollback(ops, rollbackDir, restoreFs, () => {
-          storage.importBackupSnapshot(
-            restoredDocs,
-            repos,
-            webdavs,
-            manifest.settings,
-            bms.length > 0 ? bms : undefined,
-            anns.length > 0 ? anns : undefined,
-            folders.length > 0 ? folders : undefined,
-            overwriteMode
-          );
-        });
-      } catch {
+      const outcome: CommitOutcome = commitFileOpsWithRollback(ops, rollbackDir, restoreFs, () => {
+        storage.importBackupSnapshot(
+          restoredDocs,
+          repos,
+          webdavs,
+          manifest.settings,
+          bms.length > 0 ? bms : undefined,
+          anns.length > 0 ? anns : undefined,
+          folders.length > 0 ? folders : undefined,
+          overwriteMode
+        );
+      });
+      if (!outcome.ok) {
+        hilog.error(DOMAIN, TAG, 'Backup restore commit failed: %{public}s (rollbackComplete=%{public}s, failed=%{public}s)',
+          outcome.errorMessage, String(outcome.rollbackComplete), outcome.failedRollbackPaths.join(','));
+        if (!outcome.rollbackComplete) {
+          preserveRollbackDir = true;
+          throw new Error(Lf('恢复失败且部分旧文件回滚异常，旧文件备份已保留在 {0}', [rollbackDir], lang));
+        }
         throw new Error(L('恢复失败，已回滚全部已写入文件，原有数据未受损', lang));
       }
 
       return Lf('已恢复 {0} 份文档、{1} 个 Git 仓、{2} 个 WebDAV（私有凭据需重填）', [String(restoredDocs.length), String(repos.length), String(webdavs.length)], lang);
     } finally {
       storage.removeDirRecursive(extractDir);
-      storage.removeDirRecursive(rollbackDir);
+      if (!preserveRollbackDir) {
+        storage.removeDirRecursive(rollbackDir);
+      }
       try {
         if (fileIo.accessSync(tmpZip)) {
           fileIo.unlinkSync(tmpZip);

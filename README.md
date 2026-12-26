@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.12.4` (`versionCode: 1000033`)** |
+| 当前版本 | **`v1.12.5` (`versionCode: 1000034`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 调试签名约 **`6.43 MB`**（`6,737,302` B）；上一正式 Release（`v1.12.3`）`.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
+| 安装包体 | 调试签名约 **`6.38 MB`**（`6,693,291` B）；上一正式 Release（`v1.12.3`）`.hap` **`5.02 MB`**（`5,263,277` B）、`.app` **`2.35 MB`**（`2,465,115` B） |
 
 ---
 
@@ -46,6 +46,34 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.5` (`versionCode: 1000034`) — 审查闭环、完整事务、Bug 修复与全仓 Ponytail 精简
+- **P1 备份与配置完整事务闭环（`BackupTransactionUtil.ts` / `BackupService.ets` / `StorageService.ets`）**：
+  - `commitFileOpsWithRollback()` 改为返回结构化 `CommitOutcome`（`ok / rollbackComplete / failedRollbackPaths / errorMessage`），不再吞掉回滚失败；`BackupService` 仅在提交成功或完整回滚后清理 `rollbackDir`，回滚异常时保留旧文件副本并提示路径；
+  - 新增 `applyAtomicPrefsWrites()`（先快照全部待写键、顺序写入并 `flushSync()`、任一步失败逆序还原/删除并 `flushSync()`），重构 `StorageService.importBackupSnapshot()` 为内存合并 + 原子提交 + 单次刷新备份快照（同时修复智能合并模式漏刷快照）；
+  - 消除 `BackupService` 导入回退中的无上限 `copyFileStream()`，统一复用有界 `copyUriWithLimitSync()`；`ImportService` 在 TaskPool 失败时仅对 `<= 2 MB` 文件允许同步兜底。
+- **P1/P2 同步缓存事务、Gitee 配额与 ZIP 中央目录预检（`GitHubSyncService.ets` / `WebDavSyncService.ets` / `ImportService.ets` / `BackupTransactionUtil.ts`）**：
+  - 新增 `inspectZipCentralDirectory()`，在 `zlib.decompressFile()` 前逐条目核验文件数、目录深度、单文件大小、总大小与非法路径（ZIP64 回退 `zlib.getOriginalSize()` + 解压后配额双检）；
+  - 抽离 `GitHubSyncService.commitRepoDirSwap()` 覆盖“目录切换 → 扫描索引 → 文档替换 → 元数据保存”全链路，统一用于常规 Git ZIP 与 Gitee API-tree 路径（失败回滚旧目录、`DocItem` 与元数据，不再先删旧缓存）；
+  - Gitee 下载路径补齐深度过滤、单文件实际字节复核、200 MB 累计字节上限与解压目录后检；`scanAndPrunePackageDir()` 改为传参 `maxFiles` 并用 `continue` 保证超量后仍剪枝非法文件；
+  - 修复 `WebDavSyncService.syncWebDav()` 在远端文件/目录被删除或重命名时静默丢弃 `localModified` 未推送修改的问题，并补充推送失败数量提示。
+- **全仓 Bug 修复（`ReaderPage.ets` / `BookshelfTab.ets` / `Index.ets` / `reader.js` / `reader.css` / `ImportService.ets` / `WebClipperService.ets` / `StorageService.ets`）**：
+  - 修复编辑态点击顶栏「编辑」图标静默丢失未保存修改（统一走 `exitEditModeWithConfirm()`）；
+  - 修复跨设备接续 `pendingOpenRatio` 被 `this.doc.scrollProgress` 覆盖及双链跳转漏调 `syncActiveDocState()`；
+  - 修复桌面小组件 `+ 新建` 绕过隐私锁弹窗（`BookshelfTab` 校验 `isAppLocked`，解锁后由 `Index.triggerUnlock()` 补触发）；
+  - 修复 `[[#Heading]]` 同文档双链点击失效、标题 slug 不匹配与 `crSetLang` 丢失批注高亮；补齐 OLED 纯黑主题缺失的 12 处深色 CSS 覆盖；修复仅配置 WebDAV 时顶栏「全部同步」误报无 Git 仓；
+  - 修复 `importSupportedFiles()` 漏提取 `#标签`、同毫秒 `Date.now()` ID/目录碰撞（改用 `nextUniqueId()`）与 `WebClipperService` URL 解析缺陷；排版滑块改为松手/点击时落盘，消除拖动帧卡顿；补齐 `ReaderPage`/`PdfReaderPage` `disposed` 异步守卫。
+- **Ponytail 安全精简（`app/` 净减 `275` 行，`+1227 / -1502`；删除 25 个无用多语言键）**：
+  - 清理死代码与透传封装（`getHighlightLanguage`、`importExternalUri`、`importMarkdownFiles`、`shareMarkdownFile`、`getFilesDir`、`extractMarkdownTitle`、`getCurrentLang`、`isMarkdownFileName`、不可达 Gitee 下载分支、冷启动 UTD 探测循环及 4 组只写不读 `AppStorage` / `@StorageProp`）；
+  - 合并重复逻辑：`ThemeHelper.ets` 统一 `buildHdsTitleBarStyle()`、`registerKnockShare()`、`syncActiveDocState()`、`syncAllCloudSources()`、`confirmRemoveCloudSource()`；`StorageService` 统一 `ensureParentDir()`、`writeBinaryFile()`、`replaceSourceDocs()`、`mergeById()`；`ExportService` 统一 `showShareRecord()` 与 TaskPool 复制；`reader.js` 抽离 `highlightCodeText()`（避免多行代码块重复高亮 2 次）与 `bindPanZoomGestures()`；`WebDavFormSheet` 抽离 `confirmPlainHttpIfNeeded()`。
+- **回归测试、多语言与版本同步（`tests/run_tests.mjs` / `i18n/*.json` / `app.json5`）**：
+  - 补齐回滚自身失败保留副本、多键 Preferences 注入失败回滚、合成 ZIP Central Directory 全分支预检、`toHeadingSlug` 与 `[[#Heading]]` 测试，以及原子偏好/Git 事务/Gitee 预算/WebDAV 防丢/隐私锁静态护栏；修复 `stripFunctionSignatures()` 处理箭头函数 `>`；
+  - 8 份 `rawfile/i18n/*.json` 新增 6 词条并清理 25 个确认废弃词条（各 **`675`** 键，占位符校验通过）；版本递增至 `v1.12.5 (1000034)`。
+- **验证**：
+  - `make test`：`ALL TESTS PASSED (i18n=675 keys x 8 locales)`；
+  - `make lint`：退出码 `0`，零缺陷（`No defects found in your code.`）；
+  - `make build && make sign`：`BUILD SUCCESSFUL in 25 s 6 ms`（总耗时 `0:27.26`，峰值 RSS **`609.9 MiB`**，较 `v1.12.4` 降 `139.7 MiB`），签名调试包 **`6,693,291` B (`6.38 MB`)**（较 `v1.12.4` 减少 `44,011` B）；
+  - 真机状态：执行时 `hdc list targets` 为 `[Empty]`，未连接设备，待连机后运行 `make run` 原地覆盖验收。
 
 ### `v1.12.4` (`versionCode: 1000033`) — 事务式备份恢复、统一归档预检、WebDAV 导出提醒与异步拖放
 - **P1-1 事务式备份恢复与全量资源校验（`BackupTransactionUtil.ts` / `BackupService.ets`）**：

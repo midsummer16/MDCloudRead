@@ -1,6 +1,7 @@
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { DocItem } from '../models/Models';
 import { L, Lf } from './I18n';
+import { resolveRedirectUrl } from './SecurityUtil';
 import { StorageService } from './StorageService';
 
 const MAX_HTML_BYTES: number = 3 * 1024 * 1024;
@@ -19,25 +20,12 @@ function decodeEntities(raw: string): string {
     .replace(/&amp;/gi, '&');
 }
 
-function resolveAbsUrl(rawUrl: string, baseUrl: string): string {
+function resolveAbsUrl(rawUrl: string, baseUrl: string, allowDataImage: boolean = false): string {
   const trimmed: string = rawUrl.trim();
-  if (trimmed.length === 0 || /^https?:\/\//i.test(trimmed) || trimmed.startsWith('data:')) {
+  if (allowDataImage && /^data:image\/(?:png|jpe?g|gif|webp|bmp);/i.test(trimmed)) {
     return trimmed;
   }
-  const originMatch: RegExpMatchArray | null = baseUrl.match(/^(https?:\/\/[^/]+)/i);
-  if (!originMatch) {
-    return trimmed;
-  }
-  const origin: string = originMatch[1];
-  if (trimmed.startsWith('//')) {
-    return origin.startsWith('https') ? `https:${trimmed}` : `http:${trimmed}`;
-  }
-  if (trimmed.startsWith('/')) {
-    return `${origin}${trimmed}`;
-  }
-  const lastSlash: number = baseUrl.lastIndexOf('/');
-  const dirBase: string = lastSlash > origin.length ? baseUrl.slice(0, lastSlash + 1) : `${origin}/`;
-  return `${dirBase}${trimmed}`;
+  return resolveRedirectUrl(baseUrl, trimmed);
 }
 
 function htmlToMarkdown(html: string, sourceUrl: string): string {
@@ -78,12 +66,12 @@ function htmlToMarkdown(html: string, sourceUrl: string): string {
     .replace(/<img\b[^>]*src=["']([^"']+)["'][^>]*>/gi, (m: string, src: string) => {
       const altMatch: RegExpMatchArray | null = m.match(/alt=["']([^"']*)["']/i);
       const alt: string = altMatch ? altMatch[1].trim() : L('图片');
-      return `\n\n![${alt}](${resolveAbsUrl(decodeEntities(src), sourceUrl)})\n\n`;
+      return `\n\n![${alt}](${resolveAbsUrl(decodeEntities(src), sourceUrl, true)})\n\n`;
     })
     .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m: string, href: string, inner: string) => {
       const text: string = inner.replace(/<[^>]+>/g, '').trim();
-      const abs: string = resolveAbsUrl(decodeEntities(href), sourceUrl);
-      if (text.length === 0 || /^javascript:/i.test(abs)) {
+      const abs: string = resolveAbsUrl(decodeEntities(href), sourceUrl, false);
+      if (text.length === 0 || abs.length === 0) {
         return text;
       }
       return `[${text}](${abs})`;

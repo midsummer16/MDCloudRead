@@ -1,12 +1,14 @@
 import { common } from '@kit.AbilityKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
-import { util } from '@kit.ArkTS';
+import { taskpool, util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
-import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
+import { fileUri, picker } from '@kit.CoreFileKit';
 import { systemShare } from '@kit.ShareKit';
 import { DocItem } from '../models/Models';
+import { copyUriWithLimitConcurrent } from './BackgroundTasks';
 import { getFileExtension, getShareUtd, resolveDocFormat } from './FileFormatUtil';
 import { L, Lf } from './I18n';
+import { copyUriWithLimitSync } from './ImportService';
 import { StorageService } from './StorageService';
 
 export class ExportService {
@@ -31,17 +33,14 @@ export class ExportService {
     return pdfData.pdfArrayBuffer();
   }
 
-  private static writeBytesToPathOrUri(target: string, bytes: Uint8Array): void {
-    const exactBuf: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    const file: fileIo.File = fileIo.openSync(
-      target,
-      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-    );
-    try {
-      fileIo.writeSync(file.fd, exactBuf);
-    } finally {
-      fileIo.closeSync(file);
-    }
+  private static async showShareRecord(context: common.UIAbilityContext, record: systemShare.SharedRecord): Promise<void> {
+    const data: systemShare.SharedData = new systemShare.SharedData(record);
+    const controller: systemShare.ShareController = new systemShare.ShareController(data);
+    const options: systemShare.ShareControllerOptions = {
+      previewMode: systemShare.SharePreviewMode.DEFAULT,
+      selectionMode: systemShare.SelectionMode.SINGLE
+    };
+    await controller.show(context, options);
   }
 
   static async exportPdfWithPicker(
@@ -59,30 +58,19 @@ export class ExportService {
     if (!uris || uris.length === 0) {
       return false;
     }
-    ExportService.writeBytesToPathOrUri(uris[0], bytes);
+    StorageService.getInstance().writeBinaryFile(uris[0], bytes);
     return true;
   }
 
   static async shareOriginalFile(context: common.UIAbilityContext, doc: DocItem): Promise<void> {
     const shareUri: string = fileUri.getUriFromPath(doc.filePath);
     const fmt = resolveDocFormat(doc);
-    const record: systemShare.SharedRecord = {
+    await ExportService.showShareRecord(context, {
       utd: getShareUtd(fmt, doc.fileName),
       uri: shareUri,
       title: doc.title,
       description: doc.fileName
-    };
-    const data: systemShare.SharedData = new systemShare.SharedData(record);
-    const controller: systemShare.ShareController = new systemShare.ShareController(data);
-    const options: systemShare.ShareControllerOptions = {
-      previewMode: systemShare.SharePreviewMode.DEFAULT,
-      selectionMode: systemShare.SelectionMode.SINGLE
-    };
-    await controller.show(context, options);
-  }
-
-  static async shareMarkdownFile(context: common.UIAbilityContext, doc: DocItem): Promise<void> {
-    await ExportService.shareOriginalFile(context, doc);
+    });
   }
 
   static async exportOriginalFileWithPicker(context: common.UIAbilityContext, doc: DocItem): Promise<boolean> {
@@ -99,23 +87,10 @@ export class ExportService {
       return false;
     }
 
-    const srcFile: fileIo.File = fileIo.openSync(doc.filePath, fileIo.OpenMode.READ_ONLY);
-    const dstFile: fileIo.File = fileIo.openSync(
-      uris[0],
-      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-    );
     try {
-      const buf: ArrayBuffer = new ArrayBuffer(65536);
-      while (true) {
-        const readLen: number = fileIo.readSync(srcFile.fd, buf);
-        if (readLen <= 0) {
-          break;
-        }
-        fileIo.writeSync(dstFile.fd, buf, { length: readLen });
-      }
-    } finally {
-      fileIo.closeSync(srcFile);
-      fileIo.closeSync(dstFile);
+      await taskpool.execute(copyUriWithLimitConcurrent, doc.filePath, uris[0], 0);
+    } catch {
+      copyUriWithLimitSync(doc.filePath, uris[0], 0);
     }
     return true;
   }
@@ -136,7 +111,7 @@ export class ExportService {
     if (!uris || uris.length === 0) {
       return false;
     }
-    ExportService.writeBytesToPathOrUri(uris[0], bytes);
+    StorageService.getInstance().writeBinaryFile(uris[0], bytes);
     return true;
   }
 
@@ -150,22 +125,14 @@ export class ExportService {
     const storage: StorageService = StorageService.getInstance();
     storage.ensureDir(storage.getTmpDir());
     const tmpPath: string = `${storage.getTmpDir()}/${ExportService.sanitizeFileName(doc.title)}_${Date.now()}.png`;
-    ExportService.writeBytesToPathOrUri(tmpPath, bytes);
+    storage.writeBinaryFile(tmpPath, bytes);
 
-    const pngUri: string = fileUri.getUriFromPath(tmpPath);
-    const record: systemShare.SharedRecord = {
+    await ExportService.showShareRecord(context, {
       utd: uniformTypeDescriptor.UniformDataType.PNG,
-      uri: pngUri,
+      uri: fileUri.getUriFromPath(tmpPath),
       title: `${doc.title}.png`,
       description: Lf('{0} · MD云阅读导出', [doc.title])
-    };
-    const data: systemShare.SharedData = new systemShare.SharedData(record);
-    const controller: systemShare.ShareController = new systemShare.ShareController(data);
-    const options: systemShare.ShareControllerOptions = {
-      previewMode: systemShare.SharePreviewMode.DEFAULT,
-      selectionMode: systemShare.SelectionMode.SINGLE
-    };
-    await controller.show(context, options);
+    });
   }
 
   static async sharePdfFile(
@@ -177,21 +144,13 @@ export class ExportService {
     const storage: StorageService = StorageService.getInstance();
     storage.ensureDir(storage.getTmpDir());
     const tmpPath: string = `${storage.getTmpDir()}/${ExportService.sanitizeFileName(doc.title)}_${Date.now()}.pdf`;
-    ExportService.writeBytesToPathOrUri(tmpPath, bytes);
+    storage.writeBinaryFile(tmpPath, bytes);
 
-    const pdfUri: string = fileUri.getUriFromPath(tmpPath);
-    const record: systemShare.SharedRecord = {
+    await ExportService.showShareRecord(context, {
       utd: uniformTypeDescriptor.UniformDataType.PDF,
-      uri: pdfUri,
+      uri: fileUri.getUriFromPath(tmpPath),
       title: `${doc.title}.pdf`,
       description: Lf('{0} · MD云阅读导出', [doc.title])
-    };
-    const data: systemShare.SharedData = new systemShare.SharedData(record);
-    const controller: systemShare.ShareController = new systemShare.ShareController(data);
-    const options: systemShare.ShareControllerOptions = {
-      previewMode: systemShare.SharePreviewMode.DEFAULT,
-      selectionMode: systemShare.SelectionMode.SINGLE
-    };
-    await controller.show(context, options);
+    });
   }
 }

@@ -2,11 +2,195 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { unifiedDataChannel } from '@kit.ArkData';
 import { CustomColors, CustomDarkColors, CustomTheme, promptAction, ThemeControl, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
-import { AccentPreset, AppAccentColor, getAccentPreset, OrientationModeSetting, ResolvedLanguage, ThemeModeSetting } from '../models/Models';
+import { fileIo, fileUri } from '@kit.CoreFileKit';
+import { harmonyShare, systemShare } from '@kit.ShareKit';
+import {
+  BlurStrategy,
+  HdsNavigationTitleBarStyle,
+  ScrollEffectType,
+  TitleBarStyleOptions
+} from '@kit.UIDesignKit';
+import { AccentPreset, AppAccentColor, DocItem, getAccentPreset, OrientationModeSetting, ResolvedLanguage, ThemeModeSetting } from '../models/Models';
+import { getShareUtd, resolveDocFormat } from '../services/FileFormatUtil';
+import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
+import { StorageService } from '../services/StorageService';
+import { TokenVaultService } from '../services/TokenVaultService';
+import { WebDavSyncService } from '../services/WebDavSyncService';
 
 export const HDS_TITLE_BAR_HEIGHT_VP: number = 56;
 export const HDS_TAB_BAR_HEIGHT_VP: number = 56;
+
+export interface KnockShareHandle {
+  windowId: number;
+  handler: (target: harmonyShare.SharableTarget) => void;
+}
+
+export function buildHdsTitleBarStyle(enableScrollBlur: boolean, includeBackIcon: boolean): TitleBarStyleOptions {
+  const barStyle: HdsNavigationTitleBarStyle = includeBackIcon
+    ? {
+      contentStyle: {
+        titleStyle: {
+          mainTitleColor: $r('sys.color.font_primary')
+        },
+        menuStyle: {
+          iconColor: $r('sys.color.icon_primary')
+        },
+        backIconStyle: {
+          iconColor: $r('sys.color.icon_primary')
+        }
+      }
+    }
+    : {
+      contentStyle: {
+        titleStyle: {
+          mainTitleColor: $r('sys.color.font_primary')
+        },
+        menuStyle: {
+          iconColor: $r('sys.color.icon_primary')
+        }
+      }
+    };
+  if (enableScrollBlur) {
+    return {
+      blurStrategy: BlurStrategy.ENABLE,
+      scrollEffectOpts: {
+        enableScrollEffect: true,
+        scrollEffectType: ScrollEffectType.GRADIENT_BLUR
+      },
+      originalStyle: barStyle,
+      scrollEffectStyle: barStyle
+    };
+  }
+  return {
+    scrollEffectOpts: {
+      enableScrollEffect: false,
+      scrollEffectType: ScrollEffectType.COMMON_BLUR
+    },
+    originalStyle: barStyle,
+    scrollEffectStyle: barStyle
+  };
+}
+
+export function registerKnockShare(getDoc: () => DocItem | undefined): KnockShareHandle {
+  const handler: (target: harmonyShare.SharableTarget) => void = (target: harmonyShare.SharableTarget) => {
+    const doc: DocItem | undefined = getDoc();
+    if (!doc) {
+      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+        // ignore reject error
+      });
+      return;
+    }
+    try {
+      if (!fileIo.accessSync(doc.filePath)) {
+        target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+          // ignore reject error
+        });
+        return;
+      }
+      const data: systemShare.SharedData = new systemShare.SharedData({
+        utd: getShareUtd(resolveDocFormat(doc), doc.fileName),
+        uri: fileUri.getUriFromPath(doc.filePath),
+        title: doc.title
+      });
+      target.share(data).catch(() => {
+        // ignore share failure
+      });
+    } catch {
+      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
+        // ignore reject error
+      });
+    }
+  };
+  let windowId: number = -1;
+  try {
+    const winId: number = AppStorage.get<number>('mainWindowId') ?? -1;
+    if (winId >= 0) {
+      harmonyShare.on('knockShare', { windowId: winId }, handler);
+      windowId = winId;
+    } else {
+      harmonyShare.on('knockShare', handler);
+    }
+  } catch {
+    // knockShare unsupported on this device
+  }
+  return { windowId: windowId, handler: handler };
+}
+
+export function unregisterKnockShare(handle: KnockShareHandle | undefined): void {
+  if (!handle) {
+    return;
+  }
+  try {
+    if (handle.windowId >= 0) {
+      harmonyShare.off('knockShare', { windowId: handle.windowId }, handle.handler);
+    } else {
+      harmonyShare.off('knockShare', handle.handler);
+    }
+  } catch {
+    // ignore unsubscribe error
+  }
+}
+
+export function syncActiveDocState(doc: DocItem, ratio: number): void {
+  AppStorage.setOrCreate('activeDocId', doc.id);
+  AppStorage.setOrCreate('activeDocTitle', doc.title);
+  AppStorage.setOrCreate('activeDocFileName', doc.fileName);
+  AppStorage.setOrCreate('activeDocFilePath', doc.filePath);
+  AppStorage.setOrCreate('activeDocRatio', ratio);
+  AppStorage.setOrCreate('activeDocFormat', resolveDocFormat(doc));
+}
+
+export function clearActiveDocState(): void {
+  AppStorage.setOrCreate('activeDocId', '');
+}
+
+export async function syncAllCloudSources(uiCtx: UIContext, lang?: ResolvedLanguage): Promise<void> {
+  const storage: StorageService = StorageService.getInstance();
+  const hasRepos: boolean = storage.getRepos().length > 0;
+  const hasDavs: boolean = storage.getWebDavConfigs().length > 0;
+  if (!hasRepos && !hasDavs) {
+    showToastMsg(uiCtx, L('暂无已配置的 Git 仓库', lang));
+    return;
+  }
+  showToastMsg(uiCtx, L('开始同步所有云端源...', lang));
+  const gitMsg: string = hasRepos ? await GitHubSyncService.syncAllManual() : '';
+  const davMsg: string = hasDavs ? await WebDavSyncService.syncAllManual() : '';
+  const summary: string = [gitMsg, davMsg].filter((s: string) => s.length > 0).join('；');
+  showToastMsg(uiCtx, summary || L('全部同步完成', lang));
+}
+
+export async function confirmRemoveCloudSource(
+  uiCtx: UIContext,
+  kind: 'github' | 'webdav',
+  id: string,
+  name: string,
+  lang?: ResolvedLanguage,
+  titleKey?: string
+): Promise<boolean> {
+  const defaultTitleKey: string = kind === 'webdav' ? '移除网盘「{0}」？' : '移除仓库「{0}」？';
+  const ok: boolean = await confirmActionDialog(
+    uiCtx,
+    Lf(titleKey ?? defaultTitleKey, [name], lang),
+    L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', lang),
+    L('移除', lang),
+    L('取消', lang)
+  );
+  if (!ok) {
+    return false;
+  }
+  const storage: StorageService = StorageService.getInstance();
+  if (kind === 'webdav') {
+    storage.deleteWebDavConfig(id);
+    TokenVaultService.removeWebDavPassword(id);
+    showToastMsg(uiCtx, Lf('已移除网盘 {0}', [name], lang));
+  } else {
+    storage.deleteRepo(id);
+    TokenVaultService.removeToken(id);
+    showToastMsg(uiCtx, Lf('已移除仓库 {0}', [name], lang));
+  }
+  return true;
+}
 
 class AppCustomColors implements CustomColors {
   brand: ResourceColor;

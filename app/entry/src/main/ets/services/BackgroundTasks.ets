@@ -135,29 +135,6 @@ export function scanFullTextConcurrent(
 }
 
 @Concurrent
-export function copyFileStreamConcurrent(src: string, dst: string): boolean {
-  const srcFile: fileIo.File = fileIo.openSync(src, fileIo.OpenMode.READ_ONLY);
-  const dstFile: fileIo.File = fileIo.openSync(
-    dst,
-    fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-  );
-  try {
-    const buf: ArrayBuffer = new ArrayBuffer(65536);
-    while (true) {
-      const n: number = fileIo.readSync(srcFile.fd, buf);
-      if (n <= 0) {
-        break;
-      }
-      fileIo.writeSync(dstFile.fd, buf, { length: n });
-    }
-    return true;
-  } finally {
-    fileIo.closeSync(srcFile);
-    fileIo.closeSync(dstFile);
-  }
-}
-
-@Concurrent
 export function copyUriWithLimitConcurrent(src: string, dst: string, maxBytes: number): number {
   const srcFile: fileIo.File = fileIo.openSync(src, fileIo.OpenMode.READ_ONLY);
   const dstFile: fileIo.File = fileIo.openSync(

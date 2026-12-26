@@ -69,24 +69,28 @@ export struct WebDavFormSheet {
     };
   }
 
+  private async confirmPlainHttpIfNeeded(cleanServer: string, confirmKey: string): Promise<boolean> {
+    if (!/^http:\/\//i.test(cleanServer)) {
+      return true;
+    }
+    return await confirmActionDialog(
+      this.getUIContext(),
+      L('明文 HTTP 安全风险提示', this.appLang),
+      L('WebDAV 使用 Basic 认证，HTTP 连接会以明文传输用户名和密码（可被同网络窃听）。建议改用 https://，仅在可信局域网 NAS 环境下继续。', this.appLang),
+      L(confirmKey, this.appLang),
+      L('取消', this.appLang),
+      '#E84026'
+    );
+  }
+
   private async handleTest(): Promise<void> {
     if (!this.serverUrlInput.trim()) {
       showToastMsg(this.getUIContext(), L('请先输入服务器地址', this.appLang));
       return;
     }
     const cleanServer: string = this.serverUrlInput.trim();
-    if (/^http:\/\//i.test(cleanServer)) {
-      const proceed: boolean = await confirmActionDialog(
-        this.getUIContext(),
-        L('明文 HTTP 安全风险提示', this.appLang),
-        L('WebDAV 使用 Basic 认证，HTTP 连接会以明文传输用户名和密码（可被同网络窃听）。建议改用 https://，仅在可信局域网 NAS 环境下继续。', this.appLang),
-        L('仍要连接', this.appLang),
-        L('取消', this.appLang),
-        '#E84026'
-      );
-      if (!proceed) {
-        return;
-      }
+    if (!(await this.confirmPlainHttpIfNeeded(cleanServer, '仍要连接'))) {
+      return;
     }
     this.testing = true;
     this.testResultMsg = '';
@@ -110,18 +114,8 @@ export struct WebDavFormSheet {
       showToastMsg(this.getUIContext(), L('请输入完整的 http:// 或 https:// 服务器地址', this.appLang));
       return;
     }
-    if (/^http:\/\//i.test(cleanServer)) {
-      const proceed: boolean = await confirmActionDialog(
-        this.getUIContext(),
-        L('明文 HTTP 安全风险提示', this.appLang),
-        L('WebDAV 使用 Basic 认证，HTTP 连接会以明文传输用户名和密码（可被同网络窃听）。建议改用 https://，仅在可信局域网 NAS 环境下继续。', this.appLang),
-        L('仍要保存', this.appLang),
-        L('取消', this.appLang),
-        '#E84026'
-      );
-      if (!proceed) {
-        return;
-      }
+    if (!(await this.confirmPlainHttpIfNeeded(cleanServer, '仍要保存'))) {
+      return;
     }
     this.saving = true;
     try {

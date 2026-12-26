@@ -1,5 +1,4 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
-import { uniformTypeDescriptor } from '@kit.ArkData';
 import { KeyboardAvoidMode, ThemeControl, window } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -38,7 +37,6 @@ export default class EntryAbility extends UIAbility {
     applyAppAccentColor(settings.accentColor);
     AppStorage.setOrCreate('isAppLocked', settings.appLockEnabled ?? false);
     AppStorage.setOrCreate('isAppLockPrompting', false);
-    AppStorage.setOrCreate('webSecurityModeEnabled', false);
     // Must precede initializeWebEngine(); keep JIT enabled for offline KaTeX/Mermaid/highlight.js.
     if (deviceInfo.apiAvailable('26.0.0')) {
       try {
@@ -51,7 +49,6 @@ export default class EntryAbility extends UIAbility {
           disableServiceWorker: true,
           disableNonProxyUDP: true
         });
-        AppStorage.setOrCreate('webSecurityModeEnabled', true);
       } catch (secErr) {
         hilog.error(DOMAIN, TAG, 'enableAdvancedSecurityMode failed: %{public}s', JSON.stringify(secErr));
       }
@@ -60,20 +57,6 @@ export default class EntryAbility extends UIAbility {
       webview.WebviewController.initializeWebEngine();
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'initializeWebEngine failed: %{public}s', JSON.stringify(err));
-    }
-    try {
-      const probeExts: Array<string> = ['.md', '.svg', '.pdf', '.csv', '.html', '.json'];
-      for (let i = 0; i < probeExts.length; i++) {
-        try {
-          const ext: string = probeExts[i];
-          const utd: string = uniformTypeDescriptor.getUniformDataTypeByFilenameExtension(ext);
-          hilog.info(DOMAIN, TAG, 'Device UTD for %{public}s: %{public}s', ext, utd);
-        } catch {
-          hilog.info(DOMAIN, TAG, 'Device UTD for %{public}s: unavailable', probeExts[i]);
-        }
-      }
-    } catch {
-      // ignore UTD query failure
     }
     this.handleIncomingWant(want);
   }
@@ -286,7 +269,6 @@ export default class EntryAbility extends UIAbility {
           const widthVp: number = uiCtx.px2vp(w);
           const widthBp: string = widthVp >= 840 ? 'lg' : (widthVp >= 600 ? 'md' : 'sm');
           AppStorage.setOrCreate('isLandscape', w > h);
-          AppStorage.setOrCreate('windowWidthVp', widthVp);
           AppStorage.setOrCreate('widthBp', widthBp);
         }
     } catch (err) {
@@ -324,8 +306,7 @@ export default class EntryAbility extends UIAbility {
           this.updateAvoidAreas(win);
         });
         try {
-          win.on('windowStatusChange', (status: window.WindowStatusType) => {
-            AppStorage.setOrCreate('windowStatus', status);
+          win.on('windowStatusChange', () => {
             this.updateWindowMetrics(win);
             this.updateAvoidAreas(win);
           });

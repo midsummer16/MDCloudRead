@@ -31,7 +31,7 @@ function stripFunctionSignatures(code) {
     for (let j = 0; j < rawParams.length; j++) {
       const ch = rawParams[j];
       if (ch === '<' || ch === '(') pDepth++;
-      else if (ch === '>' || ch === ')') pDepth--;
+      else if ((ch === '>' && rawParams[j - 1] !== '=') || ch === ')') pDepth--;
       else if (ch === ',' && pDepth === 0) {
         parts.push(rawParams.slice(pStart, j));
         pStart = j + 1;
@@ -277,8 +277,10 @@ const {
   BACKUP_ZIP_QUOTA,
   GITHUB_ZIP_QUOTA,
   checkZipPreExtractSize,
+  inspectZipCentralDirectory,
   verifyStagedRestoreOps,
-  commitFileOpsWithRollback
+  commitFileOpsWithRollback,
+  applyAtomicPrefsWrites
 } = txMod;
 
 assert.equal(LOCAL_ZIP_QUOTA.maxZipBytes, 50 * 1024 * 1024);
@@ -441,23 +443,24 @@ try {
   // Simulated mid-commit I/O error on 2nd move (image)
   let moveCalls = 0;
   let prefsCalled = false;
-  assert.throws(() => {
-    commitFileOpsWithRollback(
-      baseOps,
-      rollbackDir,
-      {
-        ...realFsOps,
-        moveFile: (src, dst) => {
-          if (src === sImg) {
-            moveCalls += 1;
-            throw new Error('SIMULATED_IO_ERROR');
-          }
-          fs.renameSync(src, dst);
+  const ioFailOutcome = commitFileOpsWithRollback(
+    baseOps,
+    rollbackDir,
+    {
+      ...realFsOps,
+      moveFile: (src, dst) => {
+        if (src === sImg) {
+          moveCalls += 1;
+          throw new Error('SIMULATED_IO_ERROR');
         }
-      },
-      () => { prefsCalled = true; }
-    );
-  }, /SIMULATED_IO_ERROR/);
+        fs.renameSync(src, dst);
+      }
+    },
+    () => { prefsCalled = true; }
+  );
+  assert.equal(ioFailOutcome.ok, false);
+  assert.equal(ioFailOutcome.rollbackComplete, true);
+  assert.match(ioFailOutcome.errorMessage, /SIMULATED_IO_ERROR/);
   assert.equal(moveCalls, 1);
   assert.equal(prefsCalled, false, 'afterFilesCommit must not run on file move error');
   assert.equal(fs.readFileSync(lDoc, 'utf8'), 'OLD DOC', 'first file rolled back');
@@ -472,13 +475,40 @@ try {
     fs.writeFileSync(sNew, 'BRAND NEW');
   };
 
+  // Simulated rollback-itself-fails (P1-1): rollbackDir MUST preserve old file copy
+  resetStageFiles();
+  const incompleteOutcome = commitFileOpsWithRollback(
+    baseOps,
+    rollbackDir,
+    {
+      ...realFsOps,
+      moveFile: (src, dst) => {
+        if (src === sImg) {
+          throw new Error('COMMIT_FAIL_IMG');
+        }
+        if (src.startsWith(rollbackDir) && dst === lDoc) {
+          throw new Error('ROLLBACK_FAIL_DOC');
+        }
+        fs.renameSync(src, dst);
+      }
+    },
+    () => { /* unreachable */ }
+  );
+  assert.equal(incompleteOutcome.ok, false);
+  assert.equal(incompleteOutcome.rollbackComplete, false, 'incomplete rollback must be flagged');
+  assert.ok(incompleteOutcome.failedRollbackPaths.includes(lDoc), 'failed rollback path recorded');
+  assert.equal(fs.readFileSync(path.join(rollbackDir, 'bak_0'), 'utf8'), 'OLD DOC', 'old backup copy retained in rollbackDir');
+  // Restore lDoc manually before continuing fixture tests
+  fs.renameSync(path.join(rollbackDir, 'bak_0'), lDoc);
+
   // Simulated Preferences error after ALL file moves succeed
   resetStageFiles();
-  assert.throws(() => {
-    commitFileOpsWithRollback(baseOps, rollbackDir, realFsOps, () => {
-      throw new Error('SIMULATED_PREFS_ERROR');
-    });
-  }, /SIMULATED_PREFS_ERROR/);
+  const prefsFailOutcome = commitFileOpsWithRollback(baseOps, rollbackDir, realFsOps, () => {
+    throw new Error('SIMULATED_PREFS_ERROR');
+  });
+  assert.equal(prefsFailOutcome.ok, false);
+  assert.equal(prefsFailOutcome.rollbackComplete, true);
+  assert.match(prefsFailOutcome.errorMessage, /SIMULATED_PREFS_ERROR/);
   assert.equal(fs.readFileSync(lDoc, 'utf8'), 'OLD DOC', 'doc rolled back after prefs error');
   assert.equal(fs.readFileSync(lImg, 'utf8'), 'OLD IMG', 'img rolled back after prefs error');
   assert.equal(fs.readFileSync(lFont, 'utf8'), 'OLD FONT', 'font rolled back after prefs error');
@@ -487,44 +517,161 @@ try {
   // Successful commit overwrites and creates new file + calls afterFilesCommit
   resetStageFiles();
   let committed = false;
-  commitFileOpsWithRollback(baseOps, rollbackDir, realFsOps, () => { committed = true; });
+  const okOutcome = commitFileOpsWithRollback(baseOps, rollbackDir, realFsOps, () => { committed = true; });
+  assert.equal(okOutcome.ok, true);
+  assert.equal(okOutcome.rollbackComplete, true);
   assert.equal(committed, true);
   assert.equal(fs.readFileSync(lDoc, 'utf8'), 'NEW DOC');
   assert.equal(fs.readFileSync(lImg, 'utf8'), 'NEW IMG');
   assert.equal(fs.readFileSync(lFont, 'utf8'), 'NEW FONT');
   assert.equal(fs.readFileSync(lNew, 'utf8'), 'BRAND NEW');
+
+  // Atomic multi-key Preferences rollback tests (P1-2)
+  const makeFakeStore = (initial, failPutKey = '', failFlush = false) => {
+    const map = new Map(Object.entries(initial));
+    let flushCount = 0;
+    return {
+      map,
+      getFlushCount: () => flushCount,
+      has: (k) => map.has(k),
+      getString: (k) => map.get(k) ?? '',
+      putString: (k, v) => {
+        if (failPutKey && k === failPutKey && flushCount === 0) {
+          failPutKey = '';
+          throw new Error(`FAIL_PUT_${k}`);
+        }
+        map.set(k, v);
+      },
+      deleteKey: (k) => { map.delete(k); },
+      flushSync: () => {
+        flushCount += 1;
+        if (failFlush && flushCount === 1) {
+          throw new Error('FAIL_FLUSH');
+        }
+      }
+    };
+  };
+  const prefsWrites = [
+    { key: 'docs_index', value: 'NEW_DOCS' },
+    { key: 'repos_index', value: 'NEW_REPOS' },
+    { key: 'doc_bookmarks', value: 'NEW_BMS' }
+  ];
+  const stFail1 = makeFakeStore({ docs_index: 'OLD_DOCS', repos_index: 'OLD_REPOS' }, 'docs_index');
+  assert.throws(() => applyAtomicPrefsWrites(prefsWrites, stFail1), /FAIL_PUT_docs_index/);
+  assert.equal(stFail1.map.get('docs_index'), 'OLD_DOCS');
+  assert.equal(stFail1.map.get('repos_index'), 'OLD_REPOS');
+  assert.equal(stFail1.map.has('doc_bookmarks'), false);
+
+  const stFail3 = makeFakeStore({ docs_index: 'OLD_DOCS', repos_index: 'OLD_REPOS' }, 'doc_bookmarks');
+  assert.throws(() => applyAtomicPrefsWrites(prefsWrites, stFail3), /FAIL_PUT_doc_bookmarks/);
+  assert.equal(stFail3.map.get('docs_index'), 'OLD_DOCS', 'earlier key reverted on 3rd key failure');
+  assert.equal(stFail3.map.get('repos_index'), 'OLD_REPOS');
+  assert.equal(stFail3.map.has('doc_bookmarks'), false, 'new key deleted on rollback');
+
+  const stFailFlush = makeFakeStore({ docs_index: 'OLD_DOCS', repos_index: 'OLD_REPOS' }, '', true);
+  assert.throws(() => applyAtomicPrefsWrites(prefsWrites, stFailFlush), /FAIL_FLUSH/);
+  assert.equal(stFailFlush.map.get('docs_index'), 'OLD_DOCS', 'reverted after flush failure');
+  assert.equal(stFailFlush.map.get('repos_index'), 'OLD_REPOS');
+  assert.equal(stFailFlush.map.has('doc_bookmarks'), false);
+
+  const stOk = makeFakeStore({ docs_index: 'OLD_DOCS', repos_index: 'OLD_REPOS' });
+  applyAtomicPrefsWrites(prefsWrites, stOk);
+  assert.equal(stOk.map.get('docs_index'), 'NEW_DOCS');
+  assert.equal(stOk.map.get('doc_bookmarks'), 'NEW_BMS');
+  assert.equal(stOk.getFlushCount(), 1);
+
+  // Synthetic ZIP Central Directory pre-extract tests (P2-5)
+  const buildSyntheticZip = (entries, forceZip64Count = false) => {
+    const cdChunks = [];
+    for (const e of entries) {
+      const nameBuf = Buffer.from(e.name, 'utf8');
+      const rec = Buffer.alloc(46 + nameBuf.length);
+      rec.writeUInt32LE(0x02014b50, 0);
+      rec.writeUInt32LE(e.size, 24);
+      rec.writeUInt16LE(nameBuf.length, 28);
+      rec.writeUInt16LE(0, 30);
+      rec.writeUInt16LE(0, 32);
+      nameBuf.copy(rec, 46);
+      cdChunks.push(rec);
+    }
+    const cdBuf = Buffer.concat(cdChunks);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(forceZip64Count ? 0xffff : entries.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(0, 16);
+    eocd.writeUInt16LE(0, 20);
+    return Buffer.concat([cdBuf, eocd]);
+  };
+  const readFromBuf = (buf) => (offset, length) => new Uint8Array(buf.subarray(offset, offset + length));
+  const tinyQuota = { maxZipBytes: 1024, maxTotalBytes: 100, maxFiles: 2, maxDepth: 2, maxSingleBytes: 60 };
+  const okZip = buildSyntheticZip([{ name: 'a/b/ok.md', size: 40 }, { name: 'c.md', size: 50 }]);
+  assert.equal(inspectZipCentralDirectory(okZip.length, readFromBuf(okZip), tinyQuota), '');
+  const tooManyZip = buildSyntheticZip([{ name: '1.md', size: 1 }, { name: '2.md', size: 1 }, { name: '3.md', size: 1 }]);
+  assert.equal(inspectZipCentralDirectory(tooManyZip.length, readFromBuf(tooManyZip), tinyQuota), 'files');
+  const deepZip = buildSyntheticZip([{ name: 'a/b/c/deep.md', size: 1 }]);
+  assert.equal(inspectZipCentralDirectory(deepZip.length, readFromBuf(deepZip), tinyQuota), 'depth');
+  const singleZip = buildSyntheticZip([{ name: 'big.bin', size: 61 }]);
+  assert.equal(inspectZipCentralDirectory(singleZip.length, readFromBuf(singleZip), tinyQuota), 'single');
+  const totalZip = buildSyntheticZip([{ name: 'a.bin', size: 55 }, { name: 'b.bin', size: 55 }]);
+  assert.equal(inspectZipCentralDirectory(totalZip.length, readFromBuf(totalZip), tinyQuota), 'total');
+  const evilZip = buildSyntheticZip([{ name: '../evil.md', size: 1 }]);
+  assert.equal(inspectZipCentralDirectory(evilZip.length, readFromBuf(evilZip), tinyQuota), 'invalid');
+  const zip64Buf = buildSyntheticZip([{ name: 'ok.md', size: 1 }], true);
+  assert.equal(inspectZipCentralDirectory(zip64Buf.length, readFromBuf(zip64Buf), tinyQuota), 'zip64');
 } finally {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 }
 
-// Static guardrails for archive pre-check, GitHub quota, backup contract, and async UDMF drop
-const importSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/ImportService.ets'), 'utf8');
-const impPre = importSvc.indexOf('await validateZipBeforeExtractAsync(');
-const impDec = importSvc.indexOf('await zlib.decompressFile(');
-const impPost = importSvc.indexOf('await validateExtractedDirQuotaAsync(', impDec);
-assert.ok(impPre > 0 && impDec > impPre && impPost > impDec, 'ImportService must pre-check and post-check ZIP');
+  const toHeadingSlugCode = extractFn('toHeadingSlug');
+  assert.ok(toHeadingSlugCode.includes('toLowerCase'), 'toHeadingSlug present');
+  const slugCtx = {};
+  vm.createContext(slugCtx);
+  vm.runInContext(toHeadingSlugCode, slugCtx);
+  assert.equal(slugCtx.toHeadingSlug('1. Quick Start'), '1-quick-start', 'toHeadingSlug matches TOC regex');
+  assert.ok(readerJs.includes('if ((wikiTarget || wikiAnchor) &&'), 'same-doc [[#Heading]] clicks must fire');
 
-const backupSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/BackupService.ets'), 'utf8');
-const bkPre = backupSvc.indexOf('await validateZipBeforeExtractAsync(');
-const bkDec = backupSvc.indexOf('await zlib.decompressFile(');
-const bkPost = backupSvc.indexOf('await validateExtractedDirQuotaAsync(extractDir,', bkDec);
-assert.ok(bkPre > 0 && bkDec > bkPre && bkPost > bkDec, 'BackupService must pre-check and post-check ZIP');
-assert.ok(backupSvc.includes("sourceType === 'webdav'") && backupSvc.includes('localModified === true'), 'BackupService must warn on pending WebDAV edits');
-assert.ok(backupSvc.includes('zipSize > BACKUP_ZIP_QUOTA.maxZipBytes'), 'BackupService export must enforce matching maxZipBytes');
-const bkVerify = backupSvc.indexOf('await verifyStagedRestoreOps(');
-const bkCommit = backupSvc.indexOf('commitFileOpsWithRollback(');
-assert.ok(bkVerify > 0 && bkCommit > bkVerify, 'BackupService must verify staged files before commit');
+  // Static guardrails for archive pre-check, GitHub/Gitee quota & cache swap, backup contract, prefs atomicity, lock bypass, WebDAV, and async UDMF drop
+  const importSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/ImportService.ets'), 'utf8');
+  const impCd = importSvc.indexOf('inspectZipCentralDirectory(');
+  const impPre = importSvc.indexOf('await validateZipBeforeExtractAsync(');
+  const impDec = importSvc.indexOf('await zlib.decompressFile(');
+  const impPost = importSvc.indexOf('await validateExtractedDirQuotaAsync(', impDec);
+  assert.ok(impCd > 0 && impCd < impDec, 'ImportService must inspect ZIP Central Directory before decompress');
+  assert.ok(impPre > 0 && impDec > impPre && impPost > impDec, 'ImportService must pre-check and post-check ZIP');
 
-const ghSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/GitHubSyncService.ets'), 'utf8');
-const ghPre = ghSvc.indexOf('await validateZipBeforeExtractAsync(');
-const ghDec = ghSvc.indexOf('await zlib.decompressFile(');
-const ghPost = ghSvc.indexOf('await validateExtractedDirQuotaAsync(tmpExtract,', ghDec);
-const ghSwap = ghSvc.indexOf('fileIo.renameSync(sourceContentDir, repoRoot)');
-assert.ok(ghPre > 0 && ghDec > ghPre && ghPost > ghDec && ghSwap > ghPost, 'GitHubSyncService must pre-check, extract, quota-check, then swap repoRoot');
+  const backupSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/BackupService.ets'), 'utf8');
+  const bkPre = backupSvc.indexOf('await validateZipBeforeExtractAsync(');
+  const bkDec = backupSvc.indexOf('await zlib.decompressFile(');
+  const bkPost = backupSvc.indexOf('await validateExtractedDirQuotaAsync(extractDir,', bkDec);
+  assert.ok(bkPre > 0 && bkDec > bkPre && bkPost > bkDec, 'BackupService must pre-check and post-check ZIP');
+  assert.ok(backupSvc.includes("sourceType === 'webdav'") && backupSvc.includes('localModified === true'), 'BackupService must warn on pending WebDAV edits');
+  assert.ok(backupSvc.includes('zipSize > BACKUP_ZIP_QUOTA.maxZipBytes'), 'BackupService export must enforce matching maxZipBytes');
+  assert.ok(backupSvc.includes('!outcome.rollbackComplete') && backupSvc.includes('if (!preserveRollbackDir)'), 'BackupService must preserve rollbackDir on incomplete rollback');
+  const bkVerify = backupSvc.indexOf('await verifyStagedRestoreOps(');
+  const bkCommit = backupSvc.indexOf('commitFileOpsWithRollback(');
+  assert.ok(bkVerify > 0 && bkCommit > bkVerify, 'BackupService must verify staged files before commit');
 
-const shelfTab = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/views/BookshelfTab.ets'), 'utf8');
-assert.ok(shelfTab.includes('ImportService.importExternalUriAsync('), 'BookshelfTab must use async UDMF import');
-assert.ok(!shelfTab.includes('ImportService.importExternalUri('), 'BookshelfTab must not call synchronous importExternalUri');
+  const storageSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/StorageService.ets'), 'utf8');
+  assert.ok(storageSvc.includes('applyAtomicPrefsWrites('), 'StorageService.importBackupSnapshot must use atomic prefs writes');
+
+  const ghSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/GitHubSyncService.ets'), 'utf8');
+  const ghPre = ghSvc.indexOf('await validateZipBeforeExtractAsync(');
+  const ghDec = ghSvc.indexOf('await zlib.decompressFile(');
+  const ghPost = ghSvc.indexOf('await validateExtractedDirQuotaAsync(tmpExtract,', ghDec);
+  const ghSwapZip = ghSvc.indexOf('GitHubSyncService.commitRepoDirSwap(', ghPost);
+  assert.ok(ghPre > 0 && ghDec > ghPre && ghPost > ghDec && ghSwapZip > ghPost, 'GitHubSyncService ZIP must pre-check, extract, quota-check, then commitRepoDirSwap');
+  assert.ok(ghSvc.includes('totalDownloadedBytes + res.binaryData.byteLength > GITHUB_ZIP_QUOTA.maxTotalBytes'), 'Gitee must enforce cumulative download byte budget');
+  assert.ok(ghSvc.indexOf('commitRepoDirSwap(') < ghSvc.indexOf('syncGiteeViaApiTree(') || (ghSvc.match(/GitHubSyncService\.commitRepoDirSwap\(/g) || []).length >= 2, 'Both Git ZIP and Gitee paths must use commitRepoDirSwap');
+  assert.ok(!ghSvc.includes('storage.removeDirRecursive(repoRoot);\n    fileIo.renameSync(tmpExtract, repoRoot)'), 'Gitee must not delete old repoRoot before swap');
+
+  const webDavSvc = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/services/WebDavSyncService.ets'), 'utf8');
+  assert.ok(webDavSvc.includes('d.localModified || collectState.truncated'), 'WebDavSyncService must preserve unpushed localModified docs even if absent from PROPFIND');
+
+  const shelfTab = fs.readFileSync(path.join(ROOT, 'app/entry/src/main/ets/views/BookshelfTab.ets'), 'utf8');
+  assert.ok(shelfTab.includes('ImportService.importExternalUriAsync('), 'BookshelfTab must use async UDMF import');
+  assert.ok(!shelfTab.includes('ImportService.importExternalUri('), 'BookshelfTab must not call synchronous importExternalUri');
+  assert.ok(shelfTab.includes("AppStorage.get<boolean>('isAppLocked')"), 'BookshelfTab must respect privacy lock for pendingNewDoc');
 
 // 5. i18n parity & placeholder consistency
 const locales = ['zh-Hant', 'en', 'ja', 'ko', 'ar', 'de', 'it', 'fr'];

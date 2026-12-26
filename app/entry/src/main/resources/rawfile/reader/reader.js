@@ -179,7 +179,6 @@
     if (style.fontSize) root.style.setProperty('--cr-font-size', style.fontSize + 'px');
     if (style.lineHeight) root.style.setProperty('--cr-line-height', String(style.lineHeight));
     if (style.marginX !== undefined) {
-      root.style.setProperty('--cr-margin-x', style.marginX + 'px');
       if (style.leftPad === undefined) root.style.setProperty('--cr-pad-left', style.marginX + 'px');
       if (style.rightPad === undefined) root.style.setProperty('--cr-pad-right', style.marginX + 'px');
     }
@@ -447,21 +446,6 @@
         return '<div class="mermaid-wrap"><div class="mermaid" id="' + mid + '" data-src="' + encodeBase64Utf8(code) + '">' + escapeHtml(code) + '</div></div>\n';
       }
 
-      var highlighted = '';
-      if (window.hljs) {
-        try {
-          if (lang && window.hljs.getLanguage(lang)) {
-            highlighted = window.hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-          } else {
-            highlighted = window.hljs.highlightAuto(code).value;
-          }
-        } catch (e) {
-          highlighted = escapeHtml(code);
-        }
-      } else {
-        highlighted = escapeHtml(code);
-      }
-
       var label = lang ? escapeHtml(lang) : 'TEXT';
       var b64Code = encodeBase64Utf8(code);
       var rawLines = code.replace(/\r\n/g, '\n').split('\n');
@@ -472,7 +456,7 @@
       if (codeLineNumbersEnabled && lineCount >= 2) {
         bodyCodeHtml = buildNumberedCodeHtml(code, lang);
       } else {
-        bodyCodeHtml = '<pre><code class="hljs">' + highlighted + '</code></pre>';
+        bodyCodeHtml = '<pre><code class="hljs">' + highlightCodeText(code, lang) + '</code></pre>';
       }
       var toggleHtml = shouldCollapse
         ? '<button type="button" class="code-collapse-btn" data-total-lines="' + lineCount + '">' + escapeHtml(rLf('展开全部 {0} 行', [lineCount])) + '</button>'
@@ -579,6 +563,10 @@
     }
   }
 
+  function toHeadingSlug(raw) {
+    return String(raw || '').toLowerCase().replace(/[^\w\u4e00-\u9fa5\s-]/g, '').trim().replace(/\s+/g, '-');
+  }
+
   function buildTocFromDom(container) {
     tocList = [];
     slugMap = {};
@@ -589,7 +577,7 @@
       var title = (h.textContent || '').replace(/\s+/g, ' ').trim();
       var hid = 'cr-h-' + tocList.length;
       h.id = hid;
-      var slug = title.toLowerCase().replace(/[^\w\u4e00-\u9fa5\s-]/g, '').trim().replace(/\s+/g, '-');
+      var slug = toHeadingSlug(title);
       if (slug && !Object.prototype.hasOwnProperty.call(slugMap, slug)) {
         slugMap[slug] = hid;
       }
@@ -850,7 +838,7 @@
         ev.preventDefault();
         var wikiTarget = this.getAttribute('data-wiki') || '';
         var wikiAnchor = this.getAttribute('data-anchor') || '';
-        if (wikiTarget && bridge() && typeof bridge().openWikiLink === 'function') {
+        if ((wikiTarget || wikiAnchor) && bridge() && typeof bridge().openWikiLink === 'function') {
           bridge().openWikiLink(wikiTarget, wikiAnchor);
         }
       });
@@ -867,7 +855,7 @@
           var target = document.getElementById(anchorRaw);
           if (!target) {
             try {
-              var decoded = decodeURIComponent(anchorRaw).toLowerCase();
+              var decoded = toHeadingSlug(decodeURIComponent(anchorRaw));
               if (Object.prototype.hasOwnProperty.call(slugMap, decoded)) {
                 target = document.getElementById(slugMap[decoded]);
               }
@@ -1004,7 +992,11 @@
   };
 
   window.crScrollToHeading = function (id) {
-    var el = document.getElementById(id);
+    var key = String(id || '').trim();
+    if (!key) return;
+    var slug = toHeadingSlug(key);
+    var el = document.getElementById(key) ||
+      (Object.prototype.hasOwnProperty.call(slugMap, slug) ? document.getElementById(slugMap[slug]) : null);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -1028,7 +1020,7 @@
       return '[]';
     }
     var clone = container.cloneNode(true);
-    var skipNodes = clone.querySelectorAll('.frontmatter-card, .code-header, pre, .katex-mathml, .mermaid-wrap, script, style, .cr-fn-back, .fmt-toolbar, .svg-viewer-wrap, .csv-toolbar');
+    var skipNodes = clone.querySelectorAll('.frontmatter-card, .code-header, pre, .katex-mathml, .mermaid-wrap, script, style, .cr-fn-back, .fmt-toolbar, .csv-toolbar');
     for (var i = 0; i < skipNodes.length; i++) {
       if (skipNodes[i].parentNode) {
         skipNodes[i].parentNode.removeChild(skipNodes[i]);
@@ -1100,21 +1092,22 @@
     }
   }
 
-  function buildNumberedCodeHtml(codeText, langName) {
-    var highlighted = '';
+  function highlightCodeText(codeText, langName) {
     if (window.hljs) {
       try {
         if (langName && window.hljs.getLanguage(langName)) {
-          highlighted = window.hljs.highlight(codeText, { language: langName, ignoreIllegals: true }).value;
-        } else {
-          highlighted = window.hljs.highlightAuto(codeText).value;
+          return window.hljs.highlight(codeText, { language: langName, ignoreIllegals: true }).value;
         }
+        return window.hljs.highlightAuto(codeText).value;
       } catch (e) {
-        highlighted = escapeHtml(codeText);
+        return escapeHtml(codeText);
       }
-    } else {
-      highlighted = escapeHtml(codeText);
     }
+    return escapeHtml(codeText);
+  }
+
+  function buildNumberedCodeHtml(codeText, langName) {
+    var highlighted = highlightCodeText(codeText, langName);
     var rawLines = codeText.replace(/\r\n/g, '\n').split('\n');
     if (rawLines.length > 1 && rawLines[rawLines.length - 1] === '') {
       rawLines.pop();
@@ -1376,9 +1369,7 @@
     notifyMetaReady();
   }
 
-  function bindSvgStageGestures() {
-    var stage = document.getElementById('cr-svg-stage');
-    if (!stage) return;
+  function bindPanZoomGestures(stage, state, opts) {
     var activePointers = {};
     var lastTapTime = 0;
     var startPinchDist = 0;
@@ -1394,11 +1385,7 @@
     }
 
     stage.addEventListener('pointerdown', function (ev) {
-      try {
-        stage.setPointerCapture(ev.pointerId);
-      } catch (e) {
-        // ignore
-      }
+      try { stage.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
       activePointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
       var pts = getPointers();
       if (pts.length === 1) {
@@ -1406,14 +1393,18 @@
         lastPanY = ev.clientY;
         var now = Date.now();
         if (now - lastTapTime < 280) {
-          if (svgState.scale > 1.2) {
-            svgState.scale = 1;
-            svgState.tx = 0;
-            svgState.ty = 0;
+          if (state.scale > opts.doubleTapThreshold) {
+            state.scale = opts.baseScale;
+            state.tx = 0;
+            state.ty = 0;
           } else {
-            svgState.scale = 2.5;
+            state.scale = opts.doubleTapScale;
+            if (opts.resetPanOnZoomIn) {
+              state.tx = 0;
+              state.ty = 0;
+            }
           }
-          applySvgTransform();
+          opts.onApply();
           lastTapTime = 0;
         } else {
           lastTapTime = now;
@@ -1422,7 +1413,7 @@
         var dx = pts[0].x - pts[1].x;
         var dy = pts[0].y - pts[1].y;
         startPinchDist = Math.max(10, Math.sqrt(dx * dx + dy * dy));
-        startPinchScale = svgState.scale;
+        startPinchScale = state.scale;
       }
     });
 
@@ -1431,19 +1422,16 @@
       activePointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
       var pts = getPointers();
       if (pts.length === 1) {
-        svgState.tx += ev.clientX - lastPanX;
-        svgState.ty += ev.clientY - lastPanY;
+        state.tx += ev.clientX - lastPanX;
+        state.ty += ev.clientY - lastPanY;
         lastPanX = ev.clientX;
         lastPanY = ev.clientY;
-        applySvgTransform();
-      } else if (pts.length >= 2) {
+        opts.onApply();
+      } else if (pts.length >= 2 && startPinchDist > 0) {
         var dx = pts[0].x - pts[1].x;
         var dy = pts[0].y - pts[1].y;
-        var dist = Math.sqrt(dx * dx + dy * dy);
-        if (startPinchDist > 0) {
-          svgState.scale = Math.max(0.2, Math.min(12, startPinchScale * (dist / startPinchDist)));
-          applySvgTransform();
-        }
+        state.scale = Math.max(opts.minScale, Math.min(opts.maxScale, startPinchScale * (Math.sqrt(dx * dx + dy * dy) / startPinchDist)));
+        opts.onApply();
       }
     });
 
@@ -1458,6 +1446,20 @@
 
     stage.addEventListener('pointerup', endPointer);
     stage.addEventListener('pointercancel', endPointer);
+  }
+
+  function bindSvgStageGestures() {
+    var stage = document.getElementById('cr-svg-stage');
+    if (!stage) return;
+    bindPanZoomGestures(stage, svgState, {
+      minScale: 0.2,
+      maxScale: 12,
+      baseScale: 1,
+      doubleTapThreshold: 1.2,
+      doubleTapScale: 2.5,
+      resetPanOnZoomIn: false,
+      onApply: applySvgTransform
+    });
   }
 
   window.crRequestSvgPng = function (scale, mode) {
@@ -1565,7 +1567,6 @@
   }
 
   function buildJsonTreeHtml(value, keyLabel, depth) {
-    var indent = '';
     if (value !== null && typeof value === 'object') {
       var isArr = Array.isArray(value);
       var keys = isArr ? value : Object.keys(value);
@@ -1603,7 +1604,7 @@
     } else {
       valHtml = '<span class="jt-null">null</span>';
     }
-    return '<div class="jt-leaf">' + indent +
+    return '<div class="jt-leaf">' +
       (keyLabel !== null ? ('<span class="jt-key">' + escapeHtml(JSON.stringify(keyLabel)) + '</span><span class="jt-colon">: </span>') : '') +
       valHtml + '</div>';
   }
@@ -2612,70 +2613,15 @@
       applyZoomTransform();
     });
 
-    var ptrs = {};
-    var lastX = 0;
-    var lastY = 0;
-    var startDist = 0;
-    var startScale = 1;
-    var lastTap = 0;
-    function listPtrs() {
-      var ks = Object.keys(ptrs);
-      var out = [];
-      for (var i = 0; i < ks.length; i++) out.push(ptrs[ks[i]]);
-      return out;
-    }
-    stage.addEventListener('pointerdown', function (ev) {
-      try { stage.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
-      ptrs[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
-      var arr = listPtrs();
-      if (arr.length === 1) {
-        lastX = ev.clientX;
-        lastY = ev.clientY;
-        var now = Date.now();
-        if (now - lastTap < 280) {
-          if (zoomState.scale > fitScale * 1.15) {
-            zoomState.scale = fitScale;
-            zoomState.tx = 0;
-            zoomState.ty = 0;
-          } else {
-            zoomState.scale = Math.min(8, fitScale * 2.2);
-          }
-          applyZoomTransform();
-          lastTap = 0;
-        } else {
-          lastTap = now;
-        }
-      } else if (arr.length >= 2) {
-        var dx = arr[0].x - arr[1].x;
-        var dy = arr[0].y - arr[1].y;
-        startDist = Math.max(10, Math.sqrt(dx * dx + dy * dy));
-        startScale = zoomState.scale;
-      }
+    bindPanZoomGestures(stage, zoomState, {
+      minScale: 0.3,
+      maxScale: 8,
+      baseScale: fitScale,
+      doubleTapThreshold: fitScale * 1.15,
+      doubleTapScale: Math.min(8, fitScale * 2.2),
+      resetPanOnZoomIn: true,
+      onApply: applyZoomTransform
     });
-    stage.addEventListener('pointermove', function (ev) {
-      if (!Object.prototype.hasOwnProperty.call(ptrs, ev.pointerId)) return;
-      ptrs[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
-      var arr = listPtrs();
-      if (arr.length === 1) {
-        zoomState.tx += ev.clientX - lastX;
-        zoomState.ty += ev.clientY - lastY;
-        lastX = ev.clientX;
-        lastY = ev.clientY;
-        applyZoomTransform();
-      } else if (arr.length >= 2 && startDist > 0) {
-        var dx = arr[0].x - arr[1].x;
-        var dy = arr[0].y - arr[1].y;
-        zoomState.scale = Math.max(0.3, Math.min(8, startScale * (Math.sqrt(dx * dx + dy * dy) / startDist)));
-        applyZoomTransform();
-      }
-    });
-    function endPtr(ev) {
-      delete ptrs[ev.pointerId];
-      var arr = listPtrs();
-      if (arr.length === 1) { lastX = arr[0].x; lastY = arr[0].y; }
-    }
-    stage.addEventListener('pointerup', endPtr);
-    stage.addEventListener('pointercancel', endPtr);
   }
 
   function enhanceZoomableBlocks(container) {
@@ -2787,10 +2733,13 @@
     if (!container) return;
     if (currentFormat === 'svg') renderSvgView(container);
     else if (currentFormat === 'code') renderCodeView(container);
-    else if (currentFormat === 'txt') renderTxtView(container);
+    else if (currentFormat === 'txt') { renderTxtView(container); applyPanguSpacing(container); }
     else if (currentFormat === 'csv') renderCsvView(container);
     else if (currentFormat === 'html') renderHtmlView(container);
     else if (currentRawText) renderMarkdownBody(currentRawText, container);
+    if (currentAnnotations && currentAnnotations.length > 0 && currentFormat !== 'svg' && currentFormat !== 'csv') {
+      applyAnnotations(currentAnnotations);
+    }
   };
 
   window.crRender = function (payloadBase64) {
@@ -2861,11 +2810,9 @@
       }
 
       if (payload.initialAnchor && String(payload.initialAnchor).trim().length > 0) {
-        var anchorKey = String(payload.initialAnchor).trim().toLowerCase();
+        var anchorRaw = String(payload.initialAnchor).trim();
         setTimeout(function () {
-          var targetId = Object.prototype.hasOwnProperty.call(slugMap, anchorKey) ? slugMap[anchorKey] : '';
-          var el = targetId ? document.getElementById(targetId) : document.getElementById(String(payload.initialAnchor).trim());
-          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          window.crScrollToHeading(anchorRaw);
         }, 140);
       } else if (payload.initialSearchKeyword && String(payload.initialSearchKeyword).trim().length > 0 && currentFormat !== 'svg' && currentFormat !== 'csv') {
         var kw = String(payload.initialSearchKeyword).trim();

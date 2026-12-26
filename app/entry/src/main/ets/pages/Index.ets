@@ -1,14 +1,12 @@
 import { common } from '@kit.AbilityKit';
 import { CustomTheme } from '@kit.ArkUI';
 import {
-  BlurStrategy,
   hdsMaterial,
   HdsNavigation,
   HdsNavigationMenuItemOptions,
   HdsNavigationTitleMode,
   HdsTabs,
-  HdsTabsController,
-  ScrollEffectType
+  HdsTabsController
 } from '@kit.UIDesignKit';
 import { AppAccentColor, DocItem, ReaderNavParam, RepoConfig, ResolvedLanguage, WebDavConfig } from '../models/Models';
 import { AppLockService } from '../services/AppLockService';
@@ -25,7 +23,7 @@ import { ReaderPage } from '../views/ReaderPage';
 import { RepoDetailPage } from '../views/RepoDetailPage';
 import { RepoFormSheet } from '../views/RepoFormSheet';
 import { SettingsTab } from '../views/SettingsTab';
-import { buildCustomTheme, showToastMsg } from '../views/ThemeHelper';
+import { buildCustomTheme, buildHdsTitleBarStyle, showToastMsg, syncAllCloudSources } from '../views/ThemeHelper';
 import { WebDavFormSheet } from '../views/WebDavFormSheet';
 
 @Entry
@@ -116,6 +114,10 @@ struct Index {
         AppStorage.setOrCreate('isAppLocked', false);
         setTimeout(() => {
           this.consumePendingOpenDoc();
+          if (AppStorage.get<boolean>('pendingNewDoc') ?? false) {
+            const prevSeq: number = AppStorage.get<number>('openNewDocSeq') ?? 0;
+            AppStorage.setOrCreate('openNewDocSeq', prevSeq + 1);
+          }
         }, 50);
         GitHubSyncService.autoSyncDueRepos().catch(() => {
           // ignore auto-sync failure
@@ -269,11 +271,7 @@ struct Index {
             icon: $r('sys.symbol.arrow_clockwise'),
             label: L('全部同步', this.appLang),
             action: async () => {
-              showToastMsg(this.getUIContext(), L('开始同步所有云端源...', this.appLang));
-              const gitMsg: string = await GitHubSyncService.syncAllManual();
-              const davMsg: string = await WebDavSyncService.syncAllManual();
-              const msg: string = [gitMsg, davMsg].filter((s: string) => s.length > 0).join('；');
-              showToastMsg(this.getUIContext(), msg || L('同步完成', this.appLang));
+              await syncAllCloudSources(this.getUIContext(), this.appLang);
             }
           }
         },
@@ -453,33 +451,7 @@ struct Index {
     .bindToScrollable(this.getActiveScrollers())
     .titleBar({
       avoidLayoutSafeArea: true,
-      style: {
-        blurStrategy: BlurStrategy.ENABLE,
-        scrollEffectOpts: {
-          enableScrollEffect: true,
-          scrollEffectType: ScrollEffectType.GRADIENT_BLUR
-        },
-        originalStyle: {
-          contentStyle: {
-            titleStyle: {
-              mainTitleColor: $r('sys.color.font_primary')
-            },
-            menuStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            }
-          }
-        },
-        scrollEffectStyle: {
-          contentStyle: {
-            titleStyle: {
-              mainTitleColor: $r('sys.color.font_primary')
-            },
-            menuStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            }
-          }
-        }
-      },
+      style: buildHdsTitleBarStyle(true, false),
       content: {
         title: {
           mainTitle: this.getTabTitle()

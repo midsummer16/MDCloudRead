@@ -11,6 +11,7 @@ import {
   BACKUP_ZIP_QUOTA,
   checkZipPreExtractSize,
   GITHUB_ZIP_QUOTA,
+  inspectZipCentralDirectory,
   LOCAL_ZIP_QUOTA
 } from './BackupTransactionUtil';
 import {
@@ -22,27 +23,118 @@ import {
   isIndexableForRepoMode
 } from './FileFormatUtil';
 import { L, Lf } from './I18n';
-import { buildRemoteDocId } from './SecurityUtil';
+import { buildRemoteDocId, nextUniqueId } from './SecurityUtil';
 import { StorageService } from './StorageService';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadImport';
+const SYNC_FALLBACK_MAX_BYTES: number = 2 * 1024 * 1024;
 
 export { ArchiveQuota, BACKUP_ZIP_QUOTA, GITHUB_ZIP_QUOTA, LOCAL_ZIP_QUOTA };
 
-export const MAX_IMPORT_ZIP_BYTES: number = LOCAL_ZIP_QUOTA.maxZipBytes;
-export const MAX_EXTRACT_TOTAL_BYTES: number = LOCAL_ZIP_QUOTA.maxTotalBytes;
-export const MAX_EXTRACT_FILES: number = LOCAL_ZIP_QUOTA.maxFiles;
-export const MAX_EXTRACT_DEPTH: number = LOCAL_ZIP_QUOTA.maxDepth;
-export const MAX_SINGLE_FILE_BYTES: number = LOCAL_ZIP_QUOTA.maxSingleBytes;
+const MAX_EXTRACT_FILES: number = LOCAL_ZIP_QUOTA.maxFiles;
+const MAX_EXTRACT_DEPTH: number = LOCAL_ZIP_QUOTA.maxDepth;
+const MAX_SINGLE_FILE_BYTES: number = LOCAL_ZIP_QUOTA.maxSingleBytes;
 
 const ALLOWED_IMG_EXTS: Array<string> = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp'];
+
+export function copyUriWithLimitSync(uri: string, destPath: string, maxBytes: number): number {
+  const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+  const dstFile: fileIo.File = fileIo.openSync(
+    destPath,
+    fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+  );
+  let totalBytes: number = 0;
+  let exceeded: boolean = false;
+  try {
+    const buf: ArrayBuffer = new ArrayBuffer(65536);
+    while (true) {
+      const readLen: number = fileIo.readSync(srcFile.fd, buf);
+      if (readLen <= 0) {
+        break;
+      }
+      totalBytes += readLen;
+      if (maxBytes > 0 && totalBytes > maxBytes) {
+        exceeded = true;
+        break;
+      }
+      fileIo.writeSync(dstFile.fd, buf, { length: readLen });
+    }
+  } finally {
+    fileIo.closeSync(srcFile);
+    fileIo.closeSync(dstFile);
+  }
+  if (exceeded) {
+    try {
+      if (fileIo.accessSync(destPath)) {
+        fileIo.unlinkSync(destPath);
+      }
+    } catch {
+      // ignore partial cleanup failure
+    }
+    throw new Error('SIZE_LIMIT_EXCEEDED');
+  }
+  return totalBytes;
+}
+
+function throwQuotaError(code: string, quota: ArchiveQuota, lang?: ResolvedLanguage): void {
+  if (code === 'files') {
+    throw new Error(Lf('压缩包内文件数量超过上限（最多 {0} 个）', [String(quota.maxFiles)], lang));
+  }
+  if (code === 'depth') {
+    throw new Error(Lf('压缩包目录层级过深（最多 {0} 层）', [String(quota.maxDepth)], lang));
+  }
+  if (code === 'single') {
+    const singleMb: string = String(Math.round(quota.maxSingleBytes / (1024 * 1024)));
+    throw new Error(Lf('压缩包内存在超过 {0} MB 的单个文件', [singleMb], lang));
+  }
+  if (code === 'total') {
+    const totalMb: string = String(Math.round(quota.maxTotalBytes / (1024 * 1024)));
+    throw new Error(Lf('压缩包解压总大小超过上限（{0} MB）', [totalMb], lang));
+  }
+  if (code === 'invalid') {
+    throw new Error(L('压缩包格式无效或已损坏', lang));
+  }
+  if (code === 'io') {
+    throw new Error(L('压缩包内容校验失败', lang));
+  }
+}
 
 export async function validateZipBeforeExtractAsync(
   zipPath: string,
   quota: ArchiveQuota = LOCAL_ZIP_QUOTA,
   lang?: ResolvedLanguage
 ): Promise<void> {
+  let cdVerdict: string = '';
+  let zipFile: fileIo.File | undefined = undefined;
+  try {
+    const st: fileIo.Stat = fileIo.statSync(zipPath);
+    zipFile = fileIo.openSync(zipPath, fileIo.OpenMode.READ_ONLY);
+    const fd: number = zipFile.fd;
+    cdVerdict = inspectZipCentralDirectory(
+      st.size,
+      (offset: number, length: number): Uint8Array => {
+        const buf: ArrayBuffer = new ArrayBuffer(length);
+        const n: number = fileIo.readSync(fd, buf, { offset: offset, length: length });
+        return n < length ? new Uint8Array(buf, 0, Math.max(0, n)) : new Uint8Array(buf);
+      },
+      quota
+    );
+  } catch {
+    throw new Error(L('压缩包格式无效或已损坏', lang));
+  } finally {
+    if (zipFile) {
+      try {
+        fileIo.closeSync(zipFile);
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+  if (cdVerdict.length > 0 && cdVerdict !== 'zip64') {
+    throwQuotaError(cdVerdict, quota, lang);
+  }
+
   let origSize: number = -1;
   try {
     origSize = await zlib.getOriginalSize(zipPath);
@@ -50,12 +142,8 @@ export async function validateZipBeforeExtractAsync(
     throw new Error(L('压缩包格式无效或已损坏', lang));
   }
   const verdict: string = checkZipPreExtractSize(origSize, quota);
-  if (verdict === 'total') {
-    const totalMb: string = String(Math.round(quota.maxTotalBytes / (1024 * 1024)));
-    throw new Error(Lf('压缩包解压总大小超过上限（{0} MB）', [totalMb], lang));
-  }
-  if (verdict === 'invalid') {
-    throw new Error(L('压缩包格式无效或已损坏', lang));
+  if (verdict.length > 0) {
+    throwQuotaError(verdict, quota, lang);
   }
 }
 
@@ -119,23 +207,7 @@ export async function validateExtractedDirQuotaAsync(
       }
     }
   }
-  if (code === 'files') {
-    throw new Error(Lf('压缩包内文件数量超过上限（最多 {0} 个）', [String(quota.maxFiles)], lang));
-  }
-  if (code === 'depth') {
-    throw new Error(Lf('压缩包目录层级过深（最多 {0} 层）', [String(quota.maxDepth)], lang));
-  }
-  if (code === 'single') {
-    const singleMb: string = String(Math.round(quota.maxSingleBytes / (1024 * 1024)));
-    throw new Error(Lf('压缩包内存在超过 {0} MB 的单个文件', [singleMb], lang));
-  }
-  if (code === 'total') {
-    const totalMb: string = String(Math.round(quota.maxTotalBytes / (1024 * 1024)));
-    throw new Error(Lf('压缩包解压总大小超过上限（{0} MB）', [totalMb], lang));
-  }
-  if (code === 'io') {
-    throw new Error(L('压缩包内容校验失败', lang));
-  }
+  throwQuotaError(code, quota, lang);
 }
 
 export interface ImportedFontInfo {
@@ -143,13 +215,8 @@ export interface ImportedFontInfo {
   displayName: string;
 }
 
-export function isMarkdownFileName(name: string): boolean {
-  const lower: string = name.toLowerCase();
-  return lower.endsWith('.md') || lower.endsWith('.markdown');
-}
-
 export function isAllowedAssetFileName(name: string): boolean {
-  if (isMarkdownFileName(name)) {
+  if (detectFileFormat(name) === 'md') {
     return true;
   }
   const lower: string = name.toLowerCase();
@@ -179,7 +246,8 @@ export function scanAndPrunePackageDir(
   repoId: string,
   outDocs: Array<DocItem>,
   indexMode: RepoIndexMode = 'all',
-  maxDepth: number = MAX_EXTRACT_DEPTH
+  maxDepth: number = MAX_EXTRACT_DEPTH,
+  maxFiles: number = MAX_EXTRACT_FILES
 ): void {
   const storage: StorageService = StorageService.getInstance();
   const dirStack: Array<string> = [currentDir];
@@ -226,8 +294,8 @@ export function scanAndPrunePackageDir(
             depthStack.push(depth + 1);
           }
         } else if (isIndexableForRepoMode(name, indexMode)) {
-          if (outDocs.length >= MAX_EXTRACT_FILES) {
-            break;
+          if (outDocs.length >= maxFiles) {
+            continue;
           }
           const fmt: DocFileFormat = detectFileFormat(name) ?? 'md';
           let content: string | undefined = undefined;
@@ -272,42 +340,6 @@ export function scanAndPrunePackageDir(
 export class ImportService {
   static lastImportFailedCount: number = 0;
 
-  private static copyUriToSandbox(uri: string, destPath: string, maxBytes: number = MAX_SINGLE_FILE_BYTES): number {
-    const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-    const dstFile: fileIo.File = fileIo.openSync(destPath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-    let totalBytes: number = 0;
-    let exceeded: boolean = false;
-    try {
-      const buf: ArrayBuffer = new ArrayBuffer(65536);
-      while (true) {
-        const readLen: number = fileIo.readSync(srcFile.fd, buf);
-        if (readLen <= 0) {
-          break;
-        }
-        totalBytes += readLen;
-        if (maxBytes > 0 && totalBytes > maxBytes) {
-          exceeded = true;
-          break;
-        }
-        fileIo.writeSync(dstFile.fd, buf, { length: readLen });
-      }
-    } finally {
-      fileIo.closeSync(srcFile);
-      fileIo.closeSync(dstFile);
-    }
-    if (exceeded) {
-      try {
-        if (fileIo.accessSync(destPath)) {
-          fileIo.unlinkSync(destPath);
-        }
-      } catch {
-        // ignore partial cleanup failure
-      }
-      throw new Error(L('文件体积超过导入上限'));
-    }
-    return totalBytes;
-  }
-
   private static async copyUriToSandboxAsync(
     uri: string,
     destPath: string,
@@ -316,10 +348,34 @@ export class ImportService {
     try {
       return await taskpool.execute(copyUriWithLimitConcurrent, uri, destPath, maxBytes) as number;
     } catch (err) {
-      if (err instanceof Error && err.message === 'SIZE_LIMIT_EXCEEDED') {
+      const errText: string = err instanceof Error ? err.message : String(err);
+      if (errText.includes('SIZE_LIMIT_EXCEEDED')) {
         throw new Error(L('文件体积超过导入上限'));
       }
-      return ImportService.copyUriToSandbox(uri, destPath, maxBytes);
+      // Avoid blocking the UI thread with large synchronous copies when TaskPool fails.
+      let srcSize: number = -1;
+      try {
+        const probe: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+        try {
+          srcSize = fileIo.statSync(probe.fd).size;
+        } finally {
+          fileIo.closeSync(probe);
+        }
+      } catch {
+        srcSize = -1;
+      }
+      if (srcSize >= 0 && srcSize <= SYNC_FALLBACK_MAX_BYTES) {
+        try {
+          return copyUriWithLimitSync(uri, destPath, maxBytes);
+        } catch (syncErr) {
+          const syncText: string = syncErr instanceof Error ? syncErr.message : String(syncErr);
+          if (syncText.includes('SIZE_LIMIT_EXCEEDED')) {
+            throw new Error(L('文件体积超过导入上限'));
+          }
+          throw syncErr instanceof Error ? syncErr : new Error(L('文件复制任务繁忙，请重试'));
+        }
+      }
+      throw new Error(L('文件复制任务繁忙，请重试'));
     }
   }
 
@@ -378,7 +434,8 @@ export class ImportService {
           lastReadAt: 0,
           scrollProgress: 0,
           isFavorite: false,
-          fileFormat: fmt
+          fileFormat: fmt,
+          tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : []
         });
       } catch (err) {
         ImportService.lastImportFailedCount += 1;
@@ -390,10 +447,6 @@ export class ImportService {
       storage.addLocalDocs(imported);
     }
     return imported;
-  }
-
-  static async importMarkdownFiles(context: common.UIAbilityContext): Promise<Array<DocItem>> {
-    return await ImportService.importSupportedFiles(context);
   }
 
   static async importZipPackage(context: common.UIAbilityContext): Promise<Array<DocItem>> {
@@ -461,7 +514,8 @@ export class ImportService {
       }
       const fmt: DocFileFormat = detected;
       const ts: number = Date.now();
-      docDir = `${storage.getLocalDocsDir()}/ext_${ts}`;
+      const docId: string = nextUniqueId('ext');
+      docDir = `${storage.getLocalDocsDir()}/${docId}`;
       storage.ensureDir(docDir);
       const destPath: string = `${docDir}/${finalName}`;
       const size: number = await ImportService.copyUriToSandboxAsync(uri, destPath, MAX_SINGLE_FILE_BYTES);
@@ -475,7 +529,7 @@ export class ImportService {
       }
       const title: string = extractDocTitle(fmt, finalName, content);
       const doc: DocItem = {
-        id: `ext_${ts}`,
+        id: docId,
         title: title,
         fileName: finalName,
         relativePath: finalName,
@@ -498,60 +552,6 @@ export class ImportService {
         storage.removeDirRecursive(docDir);
       }
       hilog.warn(DOMAIN, TAG, 'importExternalUriAsync failed %{public}s: %{public}s', uri, JSON.stringify(err));
-      return undefined;
-    }
-  }
-
-  static importExternalUri(uri: string, mimeType?: string): DocItem | undefined {
-    if (!uri || uri.trim().length === 0) {
-      return undefined;
-    }
-    const storage: StorageService = StorageService.getInstance();
-    try {
-      const rawName: string = decodeUriFileName(uri, 'external_doc');
-      let detected: DocFileFormat | undefined = detectFileFormat(rawName);
-      let finalName: string = rawName;
-      if (detected === undefined) {
-        const inferredExt: string = inferExtensionFromMime(mimeType ?? '');
-        finalName = `${rawName}${inferredExt}`;
-        detected = detectFileFormat(finalName) ?? 'md';
-      }
-      const fmt: DocFileFormat = detected;
-      const ts: number = Date.now();
-      const docDir: string = `${storage.getLocalDocsDir()}/ext_${ts}`;
-      storage.ensureDir(docDir);
-      const destPath: string = `${docDir}/${finalName}`;
-      const size: number = ImportService.copyUriToSandbox(uri, destPath);
-      let content: string | undefined = undefined;
-      if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && size <= 512 * 1024) {
-        try {
-          content = StorageService.readFileTextSmart(destPath);
-        } catch {
-          content = undefined;
-        }
-      }
-      const title: string = extractDocTitle(fmt, finalName, content);
-      const doc: DocItem = {
-        id: `ext_${ts}`,
-        title: title,
-        fileName: finalName,
-        relativePath: finalName,
-        sourceType: 'local',
-        repoId: '',
-        filePath: destPath,
-        baseDir: docDir,
-        fileSize: size,
-        updatedAt: ts,
-        lastReadAt: ts,
-        scrollProgress: 0,
-        isFavorite: false,
-        fileFormat: fmt,
-        tags: (fmt === 'md' && content) ? extractMarkdownTags(content) : []
-      };
-      storage.addLocalDocs([doc]);
-      return doc;
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'importExternalUri failed %{public}s: %{public}s', uri, JSON.stringify(err));
       return undefined;
     }
   }

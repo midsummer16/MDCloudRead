@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
-import { BlurStrategy, HdsNavDestination, HdsNavDestinationTitleMode, ScrollEffectType } from '@kit.UIDesignKit';
+import { HdsNavDestination, HdsNavDestinationTitleMode } from '@kit.UIDesignKit';
 import { DocItem, ReaderNavParam, RepoConfig, RepoNavParam, RepoTreeNode, ResolvedLanguage, ShelfFolder, SyncResult, WebDavConfig } from '../models/Models';
 import { ListDataSource } from '../models/ListDataSource';
 import { ExportService } from '../services/ExportService';
@@ -10,7 +10,7 @@ import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
-import { copyTextToClipboard, formatBytes, formatRelativeTime, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
+import { buildHdsTitleBarStyle, copyTextToClipboard, formatBytes, formatRelativeTime, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
 
 @Component
 export struct RepoDetailPage {
@@ -22,7 +22,6 @@ export struct RepoDetailPage {
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
-  @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
   @StorageProp('appAccent') appAccent: string = '#0A59F7';
   @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
@@ -493,39 +492,7 @@ export struct RepoDetailPage {
     .bindToScrollable([this.scroller])
     .titleBar({
       avoidLayoutSafeArea: true,
-      style: {
-        blurStrategy: BlurStrategy.ENABLE,
-        scrollEffectOpts: {
-          enableScrollEffect: true,
-          scrollEffectType: ScrollEffectType.GRADIENT_BLUR
-        },
-        originalStyle: {
-          contentStyle: {
-            titleStyle: {
-              mainTitleColor: $r('sys.color.font_primary')
-            },
-            menuStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            },
-            backIconStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            }
-          }
-        },
-        scrollEffectStyle: {
-          contentStyle: {
-            titleStyle: {
-              mainTitleColor: $r('sys.color.font_primary')
-            },
-            menuStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            },
-            backIconStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            }
-          }
-        }
-      },
+      style: buildHdsTitleBarStyle(true, true),
       content: {
         title: {
           mainTitle: this.webdav ? this.webdav.name : (this.repo ? this.repo.name : L('目录浏览', this.appLang))

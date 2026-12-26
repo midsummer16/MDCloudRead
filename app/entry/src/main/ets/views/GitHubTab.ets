@@ -3,10 +3,9 @@ import { RepoConfig, RepoNavParam, ResolvedLanguage, SyncResult, WebDavConfig } 
 import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
-import { TokenVaultService } from '../services/TokenVaultService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { RepoFormSheet } from './RepoFormSheet';
-import { copyTextToClipboard, confirmActionDialog, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
+import { confirmRemoveCloudSource, copyTextToClipboard, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg, syncAllCloudSources } from './ThemeHelper';
 import { WebDavFormSheet } from './WebDavFormSheet';
 
 @Component
@@ -19,7 +18,6 @@ export struct GitHubTab {
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
-  @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
   @StorageProp('appAccent') appAccent: string = '#0A59F7';
   @StorageProp('appAccentText') appAccentText: string = '#0A59F7';
@@ -149,19 +147,7 @@ export struct GitHubTab {
       StorageService.getInstance().markWebDavRead(cfg.id);
       showToastMsg(uiCtx, L('已标记已读', this.appLang));
     } else if (action === 'remove') {
-      const ok: boolean = await confirmActionDialog(
-        uiCtx,
-        Lf('移除网盘「{0}」？', [cfg.name], this.appLang),
-        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
-        L('移除', this.appLang),
-        L('取消', this.appLang)
-      );
-      if (!ok) {
-        return;
-      }
-      StorageService.getInstance().deleteWebDavConfig(cfg.id);
-      TokenVaultService.removeWebDavPassword(cfg.id);
-      showToastMsg(uiCtx, Lf('已移除网盘 {0}', [cfg.name], this.appLang));
+      await confirmRemoveCloudSource(uiCtx, 'webdav', cfg.id, cfg.name, this.appLang);
     }
   }
 
@@ -203,19 +189,7 @@ export struct GitHubTab {
       StorageService.getInstance().markRepoRead(repo.id);
       showToastMsg(uiCtx, L('已标记已读', this.appLang));
     } else if (action === 'remove') {
-      const ok: boolean = await confirmActionDialog(
-        uiCtx,
-        Lf('移除仓库「{0}」？', [repo.name], this.appLang),
-        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
-        L('移除', this.appLang),
-        L('取消', this.appLang)
-      );
-      if (!ok) {
-        return;
-      }
-      StorageService.getInstance().deleteRepo(repo.id);
-      TokenVaultService.removeToken(repo.id);
-      showToastMsg(uiCtx, Lf('已移除仓库 {0}', [repo.name], this.appLang));
+      await confirmRemoveCloudSource(uiCtx, 'github', repo.id, repo.name, this.appLang);
     }
   }
 
@@ -263,19 +237,7 @@ export struct GitHubTab {
     .margin({ left: 8 })
     .accessibilityText(L('移除仓库', this.appLang))
     .onClick(async () => {
-      const ok: boolean = await confirmActionDialog(
-        this.getUIContext(),
-        Lf('移除仓库「{0}」？', [repo.name], this.appLang),
-        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
-        L('移除', this.appLang),
-        L('取消', this.appLang)
-      );
-      if (!ok) {
-        return;
-      }
-      StorageService.getInstance().deleteRepo(repo.id);
-      TokenVaultService.removeToken(repo.id);
-      showToastMsg(this.getUIContext(), Lf('已移除仓库 {0}', [repo.name], this.appLang));
+      await confirmRemoveCloudSource(this.getUIContext(), 'github', repo.id, repo.name, this.appLang);
     })
   }
 
@@ -293,19 +255,7 @@ export struct GitHubTab {
     .margin({ left: 8 })
     .accessibilityText(L('移除网盘', this.appLang))
     .onClick(async () => {
-      const ok: boolean = await confirmActionDialog(
-        this.getUIContext(),
-        Lf('移除网盘「{0}」？', [cfg.name], this.appLang),
-        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
-        L('移除', this.appLang),
-        L('取消', this.appLang)
-      );
-      if (!ok) {
-        return;
-      }
-      StorageService.getInstance().deleteWebDavConfig(cfg.id);
-      TokenVaultService.removeWebDavPassword(cfg.id);
-      showToastMsg(this.getUIContext(), Lf('已移除网盘 {0}', [cfg.name], this.appLang));
+      await confirmRemoveCloudSource(this.getUIContext(), 'webdav', cfg.id, cfg.name, this.appLang);
     })
   }
 
@@ -369,11 +319,7 @@ export struct GitHubTab {
                 .backgroundColor($r('sys.color.comp_background_list_card'))
                 .borderRadius(16)
                 .onClick(async () => {
-                  showToastMsg(this.getUIContext(), L('开始同步所有云端源...', this.appLang));
-                  const gitMsg: string = this.repos.length > 0 ? await GitHubSyncService.syncAllManual() : '';
-                  const davMsg: string = this.webdavs.length > 0 ? await WebDavSyncService.syncAllManual() : '';
-                  const summary: string = [gitMsg, davMsg].filter((s: string) => s.length > 0).join('；');
-                  showToastMsg(this.getUIContext(), summary || L('全部同步完成', this.appLang));
+                  await syncAllCloudSources(this.getUIContext(), this.appLang);
                 })
               }
             }

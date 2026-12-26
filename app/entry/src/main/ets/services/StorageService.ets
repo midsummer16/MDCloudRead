@@ -21,9 +21,10 @@ import {
   WidgetCardPayload
 } from '../models/Models';
 import { computeDirsSizeConcurrent, scanFullTextConcurrent } from './BackgroundTasks';
+import { applyAtomicPrefsWrites, PrefsKeyWrite, PrefsStoreOps } from './BackupTransactionUtil';
 import { detectFileFormat, extractDocTitle, extractMarkdownTags, getFormatBadgeLabel, resolveDocFormat } from './FileFormatUtil';
 import { isRtlLang, L, Lf } from './I18n';
-import { isSafeEntityId, sanitizeEntityId } from './SecurityUtil';
+import { isSafeEntityId, nextUniqueId, sanitizeEntityId } from './SecurityUtil';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'CloudReadStorage';
@@ -325,10 +326,6 @@ export class StorageService {
     hilog.info(DOMAIN, TAG, 'StorageService initialized at %{public}s', this.filesDir);
   }
 
-  getFilesDir(): string {
-    return this.filesDir;
-  }
-
   getLocalDocsDir(): string {
     return `${this.filesDir}/local_docs`;
   }
@@ -366,6 +363,28 @@ export class StorageService {
     }
   }
 
+  ensureParentDir(filePath: string): void {
+    const idx: number = filePath.lastIndexOf('/');
+    if (idx > 0) {
+      this.ensureDir(filePath.slice(0, idx));
+    }
+  }
+
+  writeBinaryFile(filePath: string, data: ArrayBuffer | Uint8Array): void {
+    const buf: ArrayBuffer = data instanceof Uint8Array
+      ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+      : data;
+    const file: fileIo.File = fileIo.openSync(
+      filePath,
+      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
+    );
+    try {
+      fileIo.writeSync(file.fd, buf);
+    } finally {
+      fileIo.closeSync(file);
+    }
+  }
+
   removeDirRecursive(dirPath: string): void {
     try {
       if (!fileIo.accessSync(dirPath)) {
@@ -375,21 +394,6 @@ export class StorageService {
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'rmdirSync fallback for %{public}s: %{public}s', dirPath, JSON.stringify(err));
     }
-  }
-
-  extractMarkdownTitle(content: string, fallbackName: string): string {
-    const lines: Array<string> = content.split('\n');
-    const maxScan: number = Math.min(lines.length, 40);
-    for (let i = 0; i < maxScan; i++) {
-      const line: string = lines[i].trim();
-      if (line.startsWith('# ')) {
-        const title: string = line.slice(2).trim();
-        if (title.length > 0) {
-          return title;
-        }
-      }
-    }
-    return fallbackName.replace(/\.(md|markdown)$/i, '');
   }
 
   private getBackupFilePath(): string {
@@ -931,7 +935,8 @@ export class StorageService {
     }
 
     const ts: number = Date.now();
-    const docDir: string = `${this.getLocalDocsDir()}/note_${ts}`;
+    const docId: string = nextUniqueId('note');
+    const docDir: string = `${this.getLocalDocsDir()}/${docId}`;
     this.ensureDir(docDir);
     const filePath: string = `${docDir}/${fileName}`;
     const body: string = initialContent !== undefined && initialContent.length > 0
@@ -940,8 +945,8 @@ export class StorageService {
     this.writeTextFile(filePath, body);
     const stat: fileIo.Stat = fileIo.statSync(filePath);
     const doc: DocItem = {
-      id: `note_${ts}`,
-      title: fmt === 'md' ? this.extractMarkdownTitle(body, fileName) : extractDocTitle(fmt, fileName, body),
+      id: docId,
+      title: extractDocTitle(fmt, fileName, body),
       fileName: fileName,
       relativePath: fileName,
       sourceType: 'local',
@@ -1137,14 +1142,14 @@ export class StorageService {
     }
   }
 
-  replaceRepoDocs(repoId: string, newDocs: Array<DocItem>): void {
+  private replaceSourceDocs(matchesTarget: (item: DocItem) => boolean, newDocs: Array<DocItem>): void {
     const existing: Array<DocItem> = this.getAllDocs();
     const oldMap: Map<string, DocItem> = new Map<string, DocItem>();
     const oldIdCounts: Map<string, number> = new Map<string, number>();
     const kept: Array<DocItem> = [];
     for (let i = 0; i < existing.length; i++) {
       const item: DocItem = existing[i];
-      if (item.sourceType === 'github' && item.repoId === repoId) {
+      if (matchesTarget(item)) {
         oldMap.set(item.relativePath, item);
         oldIdCounts.set(item.id, (oldIdCounts.get(item.id) ?? 0) + 1);
       } else {
@@ -1169,6 +1174,10 @@ export class StorageService {
     this.saveDocsInternal(kept);
     this.migrateDocMetaIds(idRemap);
     this.bumpDataRevision();
+  }
+
+  replaceRepoDocs(repoId: string, newDocs: Array<DocItem>): void {
+    this.replaceSourceDocs((item: DocItem): boolean => item.sourceType === 'github' && item.repoId === repoId, newDocs);
   }
 
   getWebDavConfigs(): Array<WebDavConfig> {
@@ -1232,37 +1241,7 @@ export class StorageService {
   }
 
   replaceWebDavDocs(webdavId: string, newDocs: Array<DocItem>): void {
-    const existing: Array<DocItem> = this.getAllDocs();
-    const oldMap: Map<string, DocItem> = new Map<string, DocItem>();
-    const oldIdCounts: Map<string, number> = new Map<string, number>();
-    const kept: Array<DocItem> = [];
-    for (let i = 0; i < existing.length; i++) {
-      const item: DocItem = existing[i];
-      if (item.sourceType === 'webdav' && item.webdavId === webdavId) {
-        oldMap.set(item.relativePath, item);
-        oldIdCounts.set(item.id, (oldIdCounts.get(item.id) ?? 0) + 1);
-      } else {
-        kept.push(item);
-      }
-    }
-    const idRemap: Map<string, string> = new Map<string, string>();
-    for (let i = 0; i < newDocs.length; i++) {
-      const doc: DocItem = newDocs[i];
-      const prev: DocItem | undefined = oldMap.get(doc.relativePath);
-      if (prev) {
-        doc.isFavorite = prev.isFavorite;
-        doc.scrollProgress = prev.scrollProgress;
-        doc.lastReadAt = prev.lastReadAt;
-        doc.folderId = prev.folderId ?? '';
-        if (prev.id !== doc.id && (oldIdCounts.get(prev.id) ?? 0) === 1) {
-          idRemap.set(prev.id, doc.id);
-        }
-      }
-      kept.push(doc);
-    }
-    this.saveDocsInternal(kept);
-    this.migrateDocMetaIds(idRemap);
-    this.bumpDataRevision();
+    this.replaceSourceDocs((item: DocItem): boolean => item.sourceType === 'webdav' && item.webdavId === webdavId, newDocs);
   }
 
   updateDocSyncMeta(docId: string, etag: string, localModified: boolean): void {
@@ -1278,6 +1257,31 @@ export class StorageService {
     this.bumpDataRevision();
   }
 
+  private mergeById<T>(
+    current: Array<T>,
+    incoming: Array<T>,
+    getId: (item: T) => string,
+    overwrite: boolean
+  ): Array<T> {
+    const merged: Array<T> = current.slice();
+    const idxMap: Map<string, number> = new Map<string, number>();
+    for (let i = 0; i < merged.length; i++) {
+      idxMap.set(getId(merged[i]), i);
+    }
+    for (let i = 0; i < incoming.length; i++) {
+      const item: T = incoming[i];
+      const id: string = getId(item);
+      const existIdx: number | undefined = idxMap.get(id);
+      if (existIdx === undefined) {
+        idxMap.set(id, merged.length);
+        merged.push(item);
+      } else if (overwrite) {
+        merged[existIdx] = item;
+      }
+    }
+    return merged;
+  }
+
   importBackupSnapshot(
     restoredLocalDocs: Array<DocItem>,
     restoredRepos: Array<RepoConfig>,
@@ -1288,6 +1292,9 @@ export class StorageService {
     restoredFolders?: Array<ShelfFolder>,
     overwriteExisting: boolean = false
   ): number {
+    if (!this.prefs) {
+      throw new Error('PREFS_UNAVAILABLE');
+    }
     const currentDocs: Array<DocItem> = this.getAllDocs();
     const docMap: Map<string, DocItem> = new Map<string, DocItem>();
     const order: Array<string> = [];
@@ -1317,108 +1324,69 @@ export class StorageService {
         }
       }
     }
-    this.saveDocsInternal(mergedDocs);
 
-    const curRepos: Array<RepoConfig> = this.getRepos();
-    const repoIdxMap: Map<string, number> = new Map<string, number>();
-    for (let i = 0; i < curRepos.length; i++) {
-      repoIdxMap.set(curRepos[i].id, i);
-    }
-    for (let i = 0; i < restoredRepos.length; i++) {
-      const norm: RepoConfig = this.normalizeRepo(restoredRepos[i]);
-      const existIdx: number | undefined = repoIdxMap.get(norm.id);
-      if (existIdx === undefined) {
-        repoIdxMap.set(norm.id, curRepos.length);
-        curRepos.push(norm);
-      } else if (overwriteExisting) {
-        curRepos[existIdx] = norm;
-      }
-    }
-    this.saveReposInternal(curRepos);
+    const mergedRepos: Array<RepoConfig> = this.mergeById<RepoConfig>(
+      this.getRepos(),
+      restoredRepos.map((r: RepoConfig): RepoConfig => this.normalizeRepo(r)),
+      (r: RepoConfig): string => r.id,
+      overwriteExisting
+    );
+    const mergedDavs: Array<WebDavConfig> = this.mergeById<WebDavConfig>(
+      this.getWebDavConfigs(),
+      restoredWebDavs.map((w: WebDavConfig): WebDavConfig => this.normalizeWebDav(w)),
+      (w: WebDavConfig): string => w.id,
+      overwriteExisting
+    );
 
-    const curDavs: Array<WebDavConfig> = this.getWebDavConfigs();
-    const davIdxMap: Map<string, number> = new Map<string, number>();
-    for (let i = 0; i < curDavs.length; i++) {
-      davIdxMap.set(curDavs[i].id, i);
+    const writes: Array<PrefsKeyWrite> = [
+      { key: KEY_DOCS, value: JSON.stringify(mergedDocs) },
+      { key: KEY_REPOS, value: JSON.stringify(mergedRepos) },
+      { key: KEY_WEBDAV, value: JSON.stringify(mergedDavs) }
+    ];
+    if (restoredBookmarks && restoredBookmarks.length > 0) {
+      const mergedBms: Array<DocBookmark> = this.mergeById<DocBookmark>(
+        this.getBookmarks(),
+        restoredBookmarks,
+        (b: DocBookmark): string => b.id,
+        overwriteExisting
+      );
+      writes.push({ key: KEY_BOOKMARKS, value: JSON.stringify(mergedBms) });
     }
-    for (let i = 0; i < restoredWebDavs.length; i++) {
-      const norm: WebDavConfig = this.normalizeWebDav(restoredWebDavs[i]);
-      const existIdx: number | undefined = davIdxMap.get(norm.id);
-      if (existIdx === undefined) {
-        davIdxMap.set(norm.id, curDavs.length);
-        curDavs.push(norm);
-      } else if (overwriteExisting) {
-        curDavs[existIdx] = norm;
-      }
+    if (restoredAnnotations && restoredAnnotations.length > 0) {
+      const mergedAnns: Array<DocAnnotation> = this.mergeById<DocAnnotation>(
+        this.getAnnotations(),
+        restoredAnnotations,
+        (a: DocAnnotation): string => a.id,
+        overwriteExisting
+      );
+      writes.push({ key: KEY_ANNOTATIONS, value: JSON.stringify(mergedAnns) });
     }
-    this.saveWebDavInternal(curDavs);
-
-    if (restoredBookmarks && restoredBookmarks.length > 0 && this.prefs) {
-      const curBms: Array<DocBookmark> = this.getBookmarks();
-      const bmIdxMap: Map<string, number> = new Map<string, number>();
-      for (let i = 0; i < curBms.length; i++) {
-        bmIdxMap.set(curBms[i].id, i);
-      }
-      for (let i = 0; i < restoredBookmarks.length; i++) {
-        const bm: DocBookmark = restoredBookmarks[i];
-        const existIdx: number | undefined = bmIdxMap.get(bm.id);
-        if (existIdx === undefined) {
-          bmIdxMap.set(bm.id, curBms.length);
-          curBms.push(bm);
-        } else if (overwriteExisting) {
-          curBms[existIdx] = bm;
-        }
-      }
-      this.prefs.putSync(KEY_BOOKMARKS, JSON.stringify(curBms));
-      this.flushPrefsAsync();
+    if (restoredFolders && restoredFolders.length > 0) {
+      const mergedFolders: Array<ShelfFolder> = this.mergeById<ShelfFolder>(
+        this.getFolders(),
+        restoredFolders,
+        (f: ShelfFolder): string => f.id,
+        overwriteExisting
+      );
+      writes.push({ key: KEY_FOLDERS, value: JSON.stringify(mergedFolders) });
     }
-    if (restoredAnnotations && restoredAnnotations.length > 0 && this.prefs) {
-      const curAnns: Array<DocAnnotation> = this.getAnnotations();
-      const annIdxMap: Map<string, number> = new Map<string, number>();
-      for (let i = 0; i < curAnns.length; i++) {
-        annIdxMap.set(curAnns[i].id, i);
-      }
-      for (let i = 0; i < restoredAnnotations.length; i++) {
-        const ann: DocAnnotation = restoredAnnotations[i];
-        const existIdx: number | undefined = annIdxMap.get(ann.id);
-        if (existIdx === undefined) {
-          annIdxMap.set(ann.id, curAnns.length);
-          curAnns.push(ann);
-        } else if (overwriteExisting) {
-          curAnns[existIdx] = ann;
-        }
-      }
-      this.prefs.putSync(KEY_ANNOTATIONS, JSON.stringify(curAnns));
-      this.flushPrefsAsync();
-    }
-    if (restoredFolders && restoredFolders.length > 0 && this.prefs) {
-      const curFolders: Array<ShelfFolder> = this.getFolders();
-      const fIdxMap: Map<string, number> = new Map<string, number>();
-      for (let i = 0; i < curFolders.length; i++) {
-        fIdxMap.set(curFolders[i].id, i);
-      }
-      for (let i = 0; i < restoredFolders.length; i++) {
-        const folder: ShelfFolder = restoredFolders[i];
-        const existIdx: number | undefined = fIdxMap.get(folder.id);
-        if (existIdx === undefined) {
-          fIdxMap.set(folder.id, curFolders.length);
-          curFolders.push(folder);
-        } else if (overwriteExisting) {
-          curFolders[existIdx] = folder;
-        }
-      }
-      this.prefs.putSync(KEY_FOLDERS, JSON.stringify(curFolders));
-      this.flushPrefsAsync();
-    }
-
-    if (overwriteExisting && restoredSettings && this.prefs) {
+    if (overwriteExisting && restoredSettings) {
       const normalized: ReaderSettings = this.normalizeSettings(restoredSettings);
       // Avoid locking out a target device that may not have biometrics enrolled.
       normalized.appLockEnabled = false;
-      this.prefs.putSync(KEY_SETTINGS, JSON.stringify(normalized));
-      this.flushPrefsAsync();
-      this.writeBackupSnapshot();
+      writes.push({ key: KEY_SETTINGS, value: JSON.stringify(normalized) });
     }
+
+    const prefsRef: preferences.Preferences = this.prefs;
+    const storeOps: PrefsStoreOps = {
+      has: (key: string): boolean => prefsRef.hasSync(key),
+      getString: (key: string): string => prefsRef.getSync(key, '') as string,
+      putString: (key: string, val: string): void => prefsRef.putSync(key, val),
+      deleteKey: (key: string): void => prefsRef.deleteSync(key),
+      flushSync: (): void => prefsRef.flushSync()
+    };
+    applyAtomicPrefsWrites(writes, storeOps);
+    this.writeBackupSnapshot();
     this.bumpDataRevision();
     return restoredLocalDocs.length;
   }
@@ -1538,7 +1506,7 @@ export class StorageService {
   createFolder(rawName: string): ShelfFolder {
     const clean: string = rawName.trim().slice(0, 24);
     const folder: ShelfFolder = {
-      id: `fld_${Date.now()}`,
+      id: nextUniqueId('fld'),
       name: clean.length > 0 ? clean : '新分组',
       createdAt: Date.now()
     };

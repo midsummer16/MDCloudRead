@@ -11,10 +11,28 @@ import { GitHubSyncService } from '../services/GitHubSyncService';
 import { L, Lf } from '../services/I18n';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
-import { TokenVaultService } from '../services/TokenVaultService';
 import { WebClipperService } from '../services/WebClipperService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
-import { confirmActionDialog, extractDropRecordsWithRetry, formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
+import { confirmActionDialog, confirmRemoveCloudSource, extractDropRecordsWithRetry, formatBytes, formatRelativeTime, HDS_TAB_BAR_HEIGHT_VP, HDS_TITLE_BAR_HEIGHT_VP, showActionMenuList, showToastMsg } from './ThemeHelper';
+
+function formatDocSourceLabel(doc: DocItem, lang: ResolvedLanguage): string {
+  if (doc.sourceType === 'builtin') {
+    return L('内置示例', lang);
+  }
+  if (doc.sourceType === 'github') {
+    const repo: RepoConfig | undefined = StorageService.getInstance().getRepoById(doc.repoId);
+    if (repo) {
+      return repo.name.length > 12 ? GitHubSyncService.getProviderLabel(repo.provider) : repo.name;
+    }
+    return L('Git 仓库', lang);
+  }
+  if (doc.sourceType === 'webdav') {
+    const dav: WebDavConfig | undefined = doc.webdavId ? StorageService.getInstance().getWebDavById(doc.webdavId) : undefined;
+    const base: string = dav ? (dav.name.length > 12 ? 'WebDAV' : dav.name) : 'WebDAV';
+    return doc.localModified ? `${base} · ${L('待同步', lang)}` : base;
+  }
+  return L('本地', lang);
+}
 
 type FilterKind = 'all' | 'local' | 'cloud' | 'recent' | 'favorite';
 
@@ -124,10 +142,12 @@ export struct BookshelfTab {
     this.lastHandledClipSeq = this.openWebClipSeq;
     this.reloadDocs();
     if (AppStorage.get<boolean>('pendingNewDoc') ?? false) {
-      AppStorage.setOrCreate('pendingNewDoc', false);
-      setTimeout(() => {
-        this.openNewDocSheet();
-      }, 100);
+      if (!(AppStorage.get<boolean>('isAppLocked') ?? false)) {
+        AppStorage.setOrCreate('pendingNewDoc', false);
+        setTimeout(() => {
+          this.openNewDocSheet();
+        }, 100);
+      }
     }
   }
 
@@ -140,6 +160,9 @@ export struct BookshelfTab {
 
   onExternalNewDocTrigger(): void {
     if (this.openNewDocSeq > this.lastHandledNewDocSeq) {
+      if (AppStorage.get<boolean>('isAppLocked') ?? false) {
+        return;
+      }
       this.lastHandledNewDocSeq = this.openNewDocSeq;
       AppStorage.setOrCreate('pendingNewDoc', false);
       this.openNewDocSheet();
@@ -445,25 +468,7 @@ export struct BookshelfTab {
       }
       showToastMsg(uiCtx, L('已标记已读', this.appLang));
     } else if (action === 'remove') {
-      const ok: boolean = await confirmActionDialog(
-        uiCtx,
-        Lf('移除同步源「{0}」？', [folder.name], this.appLang),
-        L('将删除该同步源配置、本地离线缓存与凭据，不可撤销。', this.appLang),
-        L('移除', this.appLang),
-        L('取消', this.appLang)
-      );
-      if (!ok) {
-        return;
-      }
-      if (folder.kind === 'webdav') {
-        storage.deleteWebDavConfig(folder.id);
-        TokenVaultService.removeWebDavPassword(folder.id);
-        showToastMsg(uiCtx, Lf('已移除网盘 {0}', [folder.name], this.appLang));
-      } else {
-        storage.deleteRepo(folder.id);
-        TokenVaultService.removeToken(folder.id);
-        showToastMsg(uiCtx, Lf('已移除仓库 {0}', [folder.name], this.appLang));
-      }
+      await confirmRemoveCloudSource(uiCtx, folder.kind, folder.id, folder.name, this.appLang, '移除同步源「{0}」？');
     }
   }
 
@@ -658,19 +663,24 @@ export struct BookshelfTab {
         showToastMsg(uiCtx, Lf('分享失败: {0}', [msg], this.appLang));
       }
     } else if (action === 'delete') {
-      const ok: boolean = await confirmActionDialog(
-        uiCtx,
-        Lf('移除文档「{0}」？', [doc.title.slice(0, 18)], this.appLang),
-        L('移除后本地文件与相关书签批注将一并删除，不可撤销。', this.appLang),
-        L('移除', this.appLang),
-        L('取消', this.appLang)
-      );
-      if (!ok) {
-        return;
-      }
-      StorageService.getInstance().deleteLocalDoc(doc.id);
-      showToastMsg(uiCtx, L('已移除文档', this.appLang));
+      await this.confirmDeleteLocalDoc(doc);
     }
+  }
+
+  private async confirmDeleteLocalDoc(doc: DocItem): Promise<void> {
+    const uiCtx: UIContext = this.getUIContext();
+    const ok: boolean = await confirmActionDialog(
+      uiCtx,
+      Lf('移除文档「{0}」？', [doc.title.slice(0, 18)], this.appLang),
+      L('移除后本地文件与相关书签批注将一并删除，不可撤销。', this.appLang),
+      L('移除', this.appLang),
+      L('取消', this.appLang)
+    );
+    if (!ok) {
+      return;
+    }
+    StorageService.getInstance().deleteLocalDoc(doc.id);
+    showToastMsg(uiCtx, L('已移除文档', this.appLang));
   }
 
   private async openFolderActionMenu(folder: ShelfFolder): Promise<void> {
@@ -716,22 +726,7 @@ export struct BookshelfTab {
   }
 
   private sourceLabel(doc: DocItem): string {
-    if (doc.sourceType === 'builtin') {
-      return L('内置示例', this.appLang);
-    }
-    if (doc.sourceType === 'github') {
-      const repo: RepoConfig | undefined = StorageService.getInstance().getRepoById(doc.repoId);
-      if (repo) {
-        return repo.name.length > 12 ? GitHubSyncService.getProviderLabel(repo.provider) : repo.name;
-      }
-      return L('Git 仓库', this.appLang);
-    }
-    if (doc.sourceType === 'webdav') {
-      const dav: WebDavConfig | undefined = doc.webdavId ? StorageService.getInstance().getWebDavById(doc.webdavId) : undefined;
-      const base: string = dav ? (dav.name.length > 12 ? 'WebDAV' : dav.name) : 'WebDAV';
-      return doc.localModified ? `${base} · ${L('待同步', this.appLang)}` : base;
-    }
-    return L('本地', this.appLang);
+    return formatDocSourceLabel(doc, this.appLang);
   }
 
   @Builder
@@ -1045,18 +1040,7 @@ export struct BookshelfTab {
       .margin({ left: 8 })
       .accessibilityText(L('移除文档', this.appLang))
       .onClick(async () => {
-        const ok: boolean = await confirmActionDialog(
-          this.getUIContext(),
-          Lf('移除文档「{0}」？', [doc.title.slice(0, 18)], this.appLang),
-          L('移除后本地文件与相关书签批注将一并删除，不可撤销。', this.appLang),
-          L('移除', this.appLang),
-          L('取消', this.appLang)
-        );
-        if (!ok) {
-          return;
-        }
-        StorageService.getInstance().deleteLocalDoc(doc.id);
-        showToastMsg(this.getUIContext(), L('已移除文档', this.appLang));
+        await this.confirmDeleteLocalDoc(doc);
       })
     }
   }
@@ -1741,22 +1725,7 @@ struct BookshelfDocRow {
   }
 
   private resolveSourceText(): string {
-    if (this.doc.sourceType === 'builtin') {
-      return L('内置示例', this.appLang);
-    }
-    if (this.doc.sourceType === 'github') {
-      const repo: RepoConfig | undefined = StorageService.getInstance().getRepoById(this.doc.repoId);
-      if (repo) {
-        return repo.name.length > 12 ? GitHubSyncService.getProviderLabel(repo.provider) : repo.name;
-      }
-      return L('Git 仓库', this.appLang);
-    }
-    if (this.doc.sourceType === 'webdav') {
-      const dav: WebDavConfig | undefined = this.doc.webdavId ? StorageService.getInstance().getWebDavById(this.doc.webdavId) : undefined;
-      const base: string = dav ? (dav.name.length > 12 ? 'WebDAV' : dav.name) : 'WebDAV';
-      return this.doc.localModified ? `${base} · ${L('待同步', this.appLang)}` : base;
-    }
-    return L('本地', this.appLang);
+    return formatDocSourceLabel(this.doc, this.appLang);
   }
 
   build() {

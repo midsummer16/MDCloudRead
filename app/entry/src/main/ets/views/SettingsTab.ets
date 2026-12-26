@@ -36,7 +36,6 @@ export struct SettingsTab {
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
-  @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @StorageProp('appAccentId') appAccentId: AppAccentColor = 'blue';
@@ -753,7 +752,7 @@ export struct SettingsTab {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text(Lf('版本 {0} · 事务备份恢复、归档预检与异步拖放', ['1.12.4'], this.appLang))
+            Text(Lf('版本 {0} · 事务完善、同步加固与代码精简', ['1.12.5'], this.appLang))
               .fontSize(12)
               .fontColor($r('sys.color.font_tertiary'))
           }

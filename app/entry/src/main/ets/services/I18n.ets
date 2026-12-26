@@ -163,10 +163,6 @@ export function getLanguageNativeName(lang: ResolvedLanguage): string {
   return 'English';
 }
 
-export function getCurrentLang(): ResolvedLanguage {
-  return activeLang;
-}
-
 export function isRtlLang(lang?: ResolvedLanguage): boolean {
   return (lang ?? activeLang) === 'ar';
 }
@@ -194,7 +190,6 @@ export function initI18n(context: common.Context, mode?: AppLanguageMode, sysLoc
     activeLang = resolved;
   }
   AppStorage.setOrCreate('appLang', resolved);
-  AppStorage.setOrCreate('isRtl', resolved === 'ar');
   return resolved;
 }
 

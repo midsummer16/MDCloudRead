@@ -1,16 +1,24 @@
 import { common } from '@kit.AbilityKit';
-import { uniformTypeDescriptor } from '@kit.ArkData';
 import { promptAction } from '@kit.ArkUI';
-import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { pdfService, PdfView, pdfViewManager } from '@kit.PDFKit';
-import { harmonyShare, systemShare } from '@kit.ShareKit';
-import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
+import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 import { DocBookmark, DocItem, OrientationModeSetting, PdfBookmarkItem, ReaderNavParam, ReaderSettings, ResolvedLanguage } from '../models/Models';
 import { ExportService } from '../services/ExportService';
 import { L, Lf } from '../services/I18n';
 import { nextUniqueId } from '../services/SecurityUtil';
 import { cloneSettings, StorageService } from '../services/StorageService';
-import { applyPreferredOrientation, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
+import {
+  applyPreferredOrientation,
+  buildHdsTitleBarStyle,
+  clearActiveDocState,
+  KnockShareHandle,
+  registerKnockShare,
+  setKeepScreenOn,
+  showActionMenuList,
+  showToastMsg,
+  syncActiveDocState,
+  unregisterKnockShare
+} from './ThemeHelper';
 
 const MAX_BOOKMARKS: number = 300;
 const MAX_BOOKMARK_DEPTH: number = 4;
@@ -87,7 +95,6 @@ export struct PdfReaderPage {
   private listenersRegistered: boolean = false;
   private lastSavedAt: number = 0;
 
-  @StorageProp('topAvoidVp') topAvoidVp: number = 36;
   @StorageProp('bottomAvoidVp') bottomAvoidVp: number = 28;
   @StorageProp('leftAvoidVp') leftAvoidVp: number = 0;
   @StorageProp('rightAvoidVp') rightAvoidVp: number = 0;
@@ -123,74 +130,24 @@ export struct PdfReaderPage {
   @State loadErrorMsg: string = '';
   @State loadingDoc: boolean = false;
   private disposed: boolean = false;
-  private knockWindowId: number = -1;
-  private knockShareHandler: (target: harmonyShare.SharableTarget) => void = (target: harmonyShare.SharableTarget) => {
-    if (!this.doc) {
-      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
-        // ignore reject error
-      });
-      return;
-    }
-    try {
-      if (!fileIo.accessSync(this.doc.filePath)) {
-        target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
-          // ignore reject error
-        });
-        return;
-      }
-      const data: systemShare.SharedData = new systemShare.SharedData({
-        utd: uniformTypeDescriptor.UniformDataType.PDF,
-        uri: fileUri.getUriFromPath(this.doc.filePath),
-        title: this.doc.title
-      });
-      target.share(data).catch(() => {
-        // ignore share failure
-      });
-    } catch {
-      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
-        // ignore reject error
-      });
-    }
-  };
+  private knockHandle: KnockShareHandle | undefined = undefined;
 
   private syncActiveDocState(): void {
     if (!this.doc) {
       return;
     }
     const ratio: number = this.totalPages <= 1 ? 0 : Math.max(0, Math.min(1, this.currentPageIndex / (this.totalPages - 1)));
-    AppStorage.setOrCreate('activeDocId', this.doc.id);
-    AppStorage.setOrCreate('activeDocTitle', this.doc.title);
-    AppStorage.setOrCreate('activeDocFileName', this.doc.fileName);
-    AppStorage.setOrCreate('activeDocFilePath', this.doc.filePath);
-    AppStorage.setOrCreate('activeDocRatio', ratio);
-    AppStorage.setOrCreate('activeDocFormat', 'pdf');
+    syncActiveDocState(this.doc, ratio);
   }
 
   aboutToAppear(): void {
-    try {
-      const winId: number = AppStorage.get<number>('mainWindowId') ?? -1;
-      if (winId >= 0) {
-        harmonyShare.on('knockShare', { windowId: winId }, this.knockShareHandler);
-        this.knockWindowId = winId;
-      } else {
-        harmonyShare.on('knockShare', this.knockShareHandler);
-      }
-    } catch {
-      // knockShare unsupported on this device
-    }
+    this.knockHandle = registerKnockShare((): DocItem | undefined => this.doc);
   }
 
   aboutToDisappear(): void {
-    try {
-      if (this.knockWindowId >= 0) {
-        harmonyShare.off('knockShare', { windowId: this.knockWindowId }, this.knockShareHandler);
-      } else {
-        harmonyShare.off('knockShare', this.knockShareHandler);
-      }
-    } catch {
-      // ignore unsubscribe error
-    }
-    AppStorage.setOrCreate('activeDocId', '');
+    unregisterKnockShare(this.knockHandle);
+    this.knockHandle = undefined;
+    clearActiveDocState();
     this.disposed = true;
     this.persistProgressNow(true);
     this.releaseSafe();
@@ -365,6 +322,9 @@ export struct PdfReaderPage {
     }
     try {
       this.pdfController.searchKey(kw, (total: number) => {
+        if (this.disposed) {
+          return;
+        }
         this.searchTotal = total;
         this.searchCurrent = total > 0 ? 1 : 0;
       });
@@ -1238,38 +1198,7 @@ export struct PdfReaderPage {
     .titleBar({
       avoidLayoutSafeArea: true,
       enableComponentSafeArea: true,
-      style: {
-        scrollEffectOpts: {
-          enableScrollEffect: false,
-          scrollEffectType: ScrollEffectType.COMMON_BLUR
-        },
-        originalStyle: {
-          contentStyle: {
-            titleStyle: {
-              mainTitleColor: $r('sys.color.font_primary')
-            },
-            menuStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            },
-            backIconStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            }
-          }
-        },
-        scrollEffectStyle: {
-          contentStyle: {
-            titleStyle: {
-              mainTitleColor: $r('sys.color.font_primary')
-            },
-            menuStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            },
-            backIconStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            }
-          }
-        }
-      },
+      style: buildHdsTitleBarStyle(false, true),
       content: {
         title: {
           mainTitle: this.doc ? this.doc.title : L('PDF 阅读', this.appLang)

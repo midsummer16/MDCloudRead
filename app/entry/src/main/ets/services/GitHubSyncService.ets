@@ -276,15 +276,6 @@ export class GitHubSyncService {
     }
   }
 
-  private static writeArrayBufferToFile(filePath: string, data: ArrayBuffer): void {
-    const file: fileIo.File = fileIo.openSync(filePath, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-    try {
-      fileIo.writeSync(file.fd, data);
-    } finally {
-      fileIo.closeSync(file);
-    }
-  }
-
   private static isZipBuffer(buf: ArrayBuffer): boolean {
     if (buf.byteLength < 4) {
       return false;
@@ -359,12 +350,100 @@ export class GitHubSyncService {
     return 2;
   }
 
+  private static commitRepoDirSwap(
+    repo: RepoConfig,
+    sourceDir: string,
+    repoBakDir: string,
+    nextSha: string,
+    nextEtag: string,
+    indexMode: 'docs' | 'all',
+    updateSha: boolean,
+    maxDepth: number
+  ): Array<DocItem> {
+    if (!isSafeEntityId(repo.id)) {
+      throw new Error(L('仓库配置 ID 不合法'));
+    }
+    const storage: StorageService = StorageService.getInstance();
+    const repoRoot: string = `${storage.getReposDir()}/${repo.id}`;
+    storage.ensureDir(storage.getReposDir());
+    const prevDocs: Array<DocItem> = storage.getRepoDocs(repo.id);
+    const prevSha: string = repo.lastCommitSha;
+    const prevEtag: string = repo.lastEtag;
+    const prevSyncAt: number = repo.lastSyncAt;
+    const prevDocCount: number = repo.docCount;
+    const prevUnread: boolean = repo.hasUnreadUpdate;
+    const prevError: string = repo.lastError;
+    let backedUpOld: boolean = false;
+    let restoreOk: boolean = true;
+    if (fileIo.accessSync(repoRoot)) {
+      storage.removeDirRecursive(repoBakDir);
+      fileIo.renameSync(repoRoot, repoBakDir);
+      backedUpOld = true;
+    }
+    try {
+      fileIo.renameSync(sourceDir, repoRoot);
+      const newDocs: Array<DocItem> = [];
+      scanAndPrunePackageDir(
+        repoRoot,
+        repoRoot,
+        '',
+        'github',
+        repo.id,
+        newDocs,
+        indexMode,
+        maxDepth,
+        GITHUB_ZIP_QUOTA.maxFiles
+      );
+      storage.replaceRepoDocs(repo.id, newDocs);
+      if (updateSha) {
+        repo.lastCommitSha = nextSha;
+      }
+      repo.lastEtag = nextEtag;
+      repo.lastSyncAt = Date.now();
+      repo.docCount = newDocs.length;
+      repo.hasUnreadUpdate = newDocs.length > 0;
+      repo.lastError = '';
+      storage.saveRepo(repo);
+      return newDocs;
+    } catch (swapErr) {
+      try {
+        storage.removeDirRecursive(repoRoot);
+      } catch {
+        // ignore partial cleanup failure
+      }
+      if (backedUpOld && fileIo.accessSync(repoBakDir)) {
+        try {
+          fileIo.renameSync(repoBakDir, repoRoot);
+        } catch {
+          restoreOk = false;
+        }
+      }
+      try {
+        storage.replaceRepoDocs(repo.id, prevDocs);
+      } catch {
+        // best-effort index rollback
+      }
+      repo.lastCommitSha = prevSha;
+      repo.lastEtag = prevEtag;
+      repo.lastSyncAt = prevSyncAt;
+      repo.docCount = prevDocCount;
+      repo.hasUnreadUpdate = prevUnread;
+      repo.lastError = prevError;
+      throw new Error(GitHubSyncService.formatSyncError(swapErr as Object));
+    } finally {
+      if (restoreOk) {
+        storage.removeDirRecursive(repoBakDir);
+      }
+    }
+  }
+
   private static async syncGiteeViaApiTree(
     repo: RepoConfig,
     token: string,
     apiHeaders: Record<string, string>,
     nextSha: string,
-    tmpExtract: string
+    tmpExtract: string,
+    repoBakDir: string
   ): Promise<SyncResult> {
     const storage: StorageService = StorageService.getInstance();
     const branch: string = repo.branch.trim() || 'main';
@@ -429,6 +508,10 @@ export class GitHubSyncService {
       if (size > MAX_GITEE_FILE_BYTES) {
         continue;
       }
+      const depth: number = fullRel.split('/').length - 1;
+      if (depth > GITHUB_ZIP_QUOTA.maxDepth) {
+        continue;
+      }
       const slashIdx: number = fullRel.lastIndexOf('/');
       const fileName: string = slashIdx >= 0 ? fullRel.slice(slashIdx + 1) : fullRel;
       if (isIndexableForRepoMode(fileName, indexMode)) {
@@ -473,6 +556,8 @@ export class GitHubSyncService {
     storage.ensureDir(tmpExtract);
     let nextIdx: number = 0;
     let downloadedCount: number = 0;
+    let totalDownloadedBytes: number = 0;
+    let budgetExceeded: boolean = false;
     const rawTokenQuery: string = (repo.isPrivate && token.length > 0)
       ? `?access_token=${encodeURIComponent(token)}`
       : '';
@@ -482,7 +567,7 @@ export class GitHubSyncService {
     };
 
     const runWorker = async (): Promise<void> => {
-      while (nextIdx < selected.length) {
+      while (nextIdx < selected.length && !budgetExceeded) {
         const myIdx: number = nextIdx;
         nextIdx += 1;
         const fullRel: string = selected[myIdx];
@@ -496,16 +581,21 @@ export class GitHubSyncService {
           if (res.statusCode < 200 || res.statusCode >= 300 || !res.binaryData || res.binaryData.byteLength === 0) {
             continue;
           }
+          if (res.binaryData.byteLength > MAX_GITEE_FILE_BYTES) {
+            continue;
+          }
+          if (totalDownloadedBytes + res.binaryData.byteLength > GITHUB_ZIP_QUOTA.maxTotalBytes) {
+            budgetExceeded = true;
+            break;
+          }
           const ct: string = GitHubSyncService.getHeaderCaseInsensitive(res.headers, 'content-type').toLowerCase();
           if (!isHtmlFile && ct.includes('text/html')) {
             continue;
           }
+          totalDownloadedBytes += res.binaryData.byteLength;
           const destPath: string = `${tmpExtract}/${localRel}`;
-          const lastSlash: number = destPath.lastIndexOf('/');
-          if (lastSlash > 0) {
-            storage.ensureDir(destPath.slice(0, lastSlash));
-          }
-          GitHubSyncService.writeArrayBufferToFile(destPath, res.binaryData);
+          storage.ensureParentDir(destPath);
+          storage.writeBinaryFile(destPath, res.binaryData);
           downloadedCount += 1;
         } catch (err) {
           hilog.warn(DOMAIN, TAG, 'Gitee raw download failed %{public}s: %{public}s', fullRel, redactUrlSecrets(JSON.stringify(err)));
@@ -519,6 +609,13 @@ export class GitHubSyncService {
     }
     await Promise.all(workers);
 
+    if (budgetExceeded) {
+      const totalMb: string = String(Math.round(GITHUB_ZIP_QUOTA.maxTotalBytes / (1024 * 1024)));
+      const msg: string = Lf('Gitee 下载体积超过上限（{0} MB），已保留原有缓存', [totalMb]);
+      repo.lastError = msg;
+      storage.saveRepo(repo);
+      return { success: false, updated: false, docCount: repo.docCount, message: msg };
+    }
     if (downloadedCount === 0) {
       const msg: string = L('Gitee 文档下载失败（可能触发限流或登录校验）');
       repo.lastError = msg;
@@ -526,30 +623,17 @@ export class GitHubSyncService {
       return { success: false, updated: false, docCount: repo.docCount, message: msg };
     }
 
-    if (!isSafeEntityId(repo.id)) {
-      const msg: string = L('仓库配置 ID 不合法');
-      repo.lastError = msg;
-      storage.saveRepo(repo);
-      return { success: false, updated: false, docCount: repo.docCount, message: msg };
-    }
-    const repoRoot: string = `${storage.getReposDir()}/${repo.id}`;
-    storage.ensureDir(storage.getReposDir());
-    storage.removeDirRecursive(repoRoot);
-    fileIo.renameSync(tmpExtract, repoRoot);
-
-    const newDocs: Array<DocItem> = [];
-    scanAndPrunePackageDir(repoRoot, repoRoot, '', 'github', repo.id, newDocs, indexMode);
-    storage.replaceRepoDocs(repo.id, newDocs);
-
-    if (!isTreeTruncated) {
-      repo.lastCommitSha = nextSha;
-    }
-    repo.lastEtag = '';
-    repo.lastSyncAt = Date.now();
-    repo.docCount = newDocs.length;
-    repo.hasUnreadUpdate = newDocs.length > 0;
-    repo.lastError = '';
-    storage.saveRepo(repo);
+    await validateExtractedDirQuotaAsync(tmpExtract, GITHUB_ZIP_QUOTA);
+    const newDocs: Array<DocItem> = GitHubSyncService.commitRepoDirSwap(
+      repo,
+      tmpExtract,
+      repoBakDir,
+      nextSha,
+      '',
+      indexMode,
+      !isTreeTruncated,
+      GITHUB_ZIP_QUOTA.maxDepth
+    );
 
     const suffix: string = isTreeTruncated
       ? L('（Gitee 目录树已截断，建议配置子目录后重试）')
@@ -586,14 +670,10 @@ export class GitHubSyncService {
     return `https://api.github.com/repos/${repo.owner}/${repo.repo}/commits/${encBranch}`;
   }
 
-  private static buildDownloadUrl(repo: RepoConfig, defaultMirror: string, token: string): string {
+  private static buildDownloadUrl(repo: RepoConfig, defaultMirror: string): string {
     const provider: GitProviderType = repo.provider ?? 'github';
     const branch: string = repo.branch.trim() || 'main';
     const encBranch: string = encodeURIComponent(branch);
-    if (provider === 'gitee') {
-      const zip: string = `https://gitee.com/${repo.owner}/${repo.repo}/repository/archive/${encBranch}.zip`;
-      return (repo.isPrivate && token.length > 0) ? `${zip}?access_token=${encodeURIComponent(token)}` : zip;
-    }
     if (provider === 'gitlab') {
       const root: string = (repo.baseUrl && repo.baseUrl.trim().length > 0 ? repo.baseUrl.trim() : 'https://gitlab.com').replace(/\/+$/, '');
       const projId: string = encodeURIComponent(`${repo.owner}/${repo.repo}`);
@@ -768,11 +848,11 @@ export class GitHubSyncService {
       }
 
       if (provider === 'gitee') {
-        return await GitHubSyncService.syncGiteeViaApiTree(repo, token, apiHeaders, nextSha, tmpExtract);
+        return await GitHubSyncService.syncGiteeViaApiTree(repo, token, apiHeaders, nextSha, tmpExtract, repoBakDir);
       }
 
       // Download Zipball
-      let zipUrl: string = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix, token);
+      let zipUrl: string = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix);
       const dlHeaders: Record<string, string> = {
         'User-Agent': 'CloudRead-HarmonyOS'
       };
@@ -787,7 +867,7 @@ export class GitHubSyncService {
       if (dlRes.statusCode === 404 && provider === 'github' && !repo.isPrivate && branch === 'main') {
         const prevBranch: string = repo.branch;
         repo.branch = 'master';
-        zipUrl = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix, token);
+        zipUrl = GitHubSyncService.buildDownloadUrl(repo, settings.defaultMirrorPrefix);
         const retryRes: HttpFetchResult = await GitHubSyncService.requestUrl(zipUrl, dlHeaders, true);
         if (retryRes.statusCode >= 200 && retryRes.statusCode < 300 && retryRes.binaryData &&
           GitHubSyncService.isZipBuffer(retryRes.binaryData)) {
@@ -815,47 +895,22 @@ export class GitHubSyncService {
 
       storage.ensureDir(storage.getTmpDir());
       storage.ensureDir(tmpExtract);
-      GitHubSyncService.writeArrayBufferToFile(tmpZip, dlRes.binaryData);
+      storage.writeBinaryFile(tmpZip, dlRes.binaryData);
       await validateZipBeforeExtractAsync(tmpZip, GITHUB_ZIP_QUOTA);
       await zlib.decompressFile(tmpZip, tmpExtract, {});
       await validateExtractedDirQuotaAsync(tmpExtract, GITHUB_ZIP_QUOTA);
 
-      if (!isSafeEntityId(repo.id)) {
-        throw new Error(L('仓库配置 ID 不合法'));
-      }
       const sourceContentDir: string = GitHubSyncService.resolveExtractedContentRoot(tmpExtract, repo.subPath);
-      const repoRoot: string = `${storage.getReposDir()}/${repo.id}`;
-      storage.ensureDir(storage.getReposDir());
-      let backedUpOld: boolean = false;
-      if (fileIo.accessSync(repoRoot)) {
-        storage.removeDirRecursive(repoBakDir);
-        fileIo.renameSync(repoRoot, repoBakDir);
-        backedUpOld = true;
-      }
-      try {
-        fileIo.renameSync(sourceContentDir, repoRoot);
-      } catch (renameErr) {
-        if (backedUpOld && fileIo.accessSync(repoBakDir) && !fileIo.accessSync(repoRoot)) {
-          try {
-            fileIo.renameSync(repoBakDir, repoRoot);
-          } catch {
-            // best-effort restore of previous repo cache
-          }
-        }
-        throw new Error(GitHubSyncService.formatSyncError(renameErr as Object));
-      }
-
-      const newDocs: Array<DocItem> = [];
-      scanAndPrunePackageDir(repoRoot, repoRoot, '', 'github', repo.id, newDocs, repo.indexMode ?? 'docs', GITHUB_ZIP_QUOTA.maxDepth);
-      storage.replaceRepoDocs(repo.id, newDocs);
-
-      repo.lastCommitSha = nextSha;
-      repo.lastEtag = nextEtag;
-      repo.lastSyncAt = Date.now();
-      repo.docCount = newDocs.length;
-      repo.hasUnreadUpdate = newDocs.length > 0;
-      repo.lastError = '';
-      storage.saveRepo(repo);
+      const newDocs: Array<DocItem> = GitHubSyncService.commitRepoDirSwap(
+        repo,
+        sourceContentDir,
+        repoBakDir,
+        nextSha,
+        nextEtag,
+        repo.indexMode ?? 'docs',
+        true,
+        GITHUB_ZIP_QUOTA.maxDepth
+      );
 
       hilog.info(DOMAIN, TAG, 'Synced repo %{public}s/%{public}s: %{public}d docs', repo.owner, repo.repo, newDocs.length);
       return {
@@ -880,7 +935,6 @@ export class GitHubSyncService {
         // ignore
       }
       storage.removeDirRecursive(tmpExtract);
-      storage.removeDirRecursive(repoBakDir);
     }
   }
 

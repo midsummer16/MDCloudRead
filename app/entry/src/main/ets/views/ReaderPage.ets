@@ -3,10 +3,8 @@ import { unifiedDataChannel, uniformTypeDescriptor } from '@kit.ArkData';
 import { promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
-import { pasteboard } from '@kit.BasicServicesKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
-import { harmonyShare, systemShare } from '@kit.ShareKit';
-import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions, ScrollEffectType } from '@kit.UIDesignKit';
+import { HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 import {
   AnnotationColor,
   AppAccentColor,
@@ -39,7 +37,21 @@ import { cloneSettings, StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { WidgetRefreshService } from '../services/WidgetRefreshService';
-import { applyPreferredOrientation, confirmActionDialog, copyTextToClipboard, extractDropRecordsWithRetry, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
+import {
+  applyPreferredOrientation,
+  buildHdsTitleBarStyle,
+  clearActiveDocState,
+  confirmActionDialog,
+  copyTextToClipboard,
+  extractDropRecordsWithRetry,
+  KnockShareHandle,
+  registerKnockShare,
+  setKeepScreenOn,
+  showActionMenuList,
+  showToastMsg,
+  syncActiveDocState,
+  unregisterKnockShare
+} from './ThemeHelper';
 
 interface MdQuickAction {
   label: string;
@@ -344,12 +356,9 @@ export struct ReaderPage {
       if (typeof code !== 'string' || code.length > 512 * 1024) {
         return;
       }
-      try {
-        const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
-        const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, code);
-        pb.setDataSync(data);
+      if (copyTextToClipboard(code)) {
         showToastMsg(this.getUIContext(), L('代码已复制到剪贴板', this.appLang));
-      } catch {
+      } else {
         showToastMsg(this.getUIContext(), L('复制失败', this.appLang));
       }
     },
@@ -386,12 +395,9 @@ export struct ReaderPage {
         return;
       }
       const cleanUrl: string = url.trim();
-      try {
-        const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
-        const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, cleanUrl);
-        pb.setDataSync(data);
+      if (copyTextToClipboard(cleanUrl)) {
         showToastMsg(this.getUIContext(), Lf('已复制外链: {0}', [cleanUrl], this.appLang));
-      } catch {
+      } else {
         showToastMsg(this.getUIContext(), cleanUrl);
       }
     },
@@ -452,58 +458,17 @@ export struct ReaderPage {
     }
   );
 
-  private knockWindowId: number = -1;
-  private knockShareHandler: (target: harmonyShare.SharableTarget) => void = (target: harmonyShare.SharableTarget) => {
-    if (!this.doc) {
-      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
-        // ignore reject error
-      });
-      return;
-    }
-    try {
-      if (!fileIo.accessSync(this.doc.filePath)) {
-        target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
-          // ignore reject error
-        });
-        return;
-      }
-      const ext: string = getFileExtension(this.doc.fileName);
-      let utd: string = uniformTypeDescriptor.UniformDataType.FILE;
-      if (ext.length > 0) {
-        try {
-          utd = uniformTypeDescriptor.getUniformDataTypeByFilenameExtension(ext);
-        } catch {
-          utd = uniformTypeDescriptor.UniformDataType.FILE;
-        }
-      }
-      const data: systemShare.SharedData = new systemShare.SharedData({
-        utd: utd,
-        uri: fileUri.getUriFromPath(this.doc.filePath),
-        title: this.doc.title
-      });
-      target.share(data).catch(() => {
-        // ignore share failure
-      });
-    } catch {
-      target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
-        // ignore reject error
-      });
-    }
-  };
+  private disposed: boolean = false;
+  private knockHandle: KnockShareHandle | undefined = undefined;
 
   private syncActiveDocState(): void {
-    if (!this.doc) {
-      return;
+    if (this.doc) {
+      syncActiveDocState(this.doc, this.lastProgressRatio);
     }
-    AppStorage.setOrCreate('activeDocId', this.doc.id);
-    AppStorage.setOrCreate('activeDocTitle', this.doc.title);
-    AppStorage.setOrCreate('activeDocFileName', this.doc.fileName);
-    AppStorage.setOrCreate('activeDocFilePath', this.doc.filePath);
-    AppStorage.setOrCreate('activeDocRatio', this.lastProgressRatio);
-    AppStorage.setOrCreate('activeDocFormat', resolveDocFormat(this.doc));
   }
 
   aboutToAppear(): void {
+    this.disposed = false;
     this.ttsService.setStatusListener((status: TtsStatus) => {
       this.ttsStatus = status;
     });
@@ -513,30 +478,14 @@ export struct ReaderPage {
     this.ttsService.setStopListener(() => {
       this.showTtsBar = false;
     });
-    try {
-      const winId: number = AppStorage.get<number>('mainWindowId') ?? -1;
-      if (winId >= 0) {
-        harmonyShare.on('knockShare', { windowId: winId }, this.knockShareHandler);
-        this.knockWindowId = winId;
-      } else {
-        harmonyShare.on('knockShare', this.knockShareHandler);
-      }
-    } catch {
-      // knockShare unsupported on this device
-    }
+    this.knockHandle = registerKnockShare((): DocItem | undefined => this.doc);
   }
 
   aboutToDisappear(): void {
-    try {
-      if (this.knockWindowId >= 0) {
-        harmonyShare.off('knockShare', { windowId: this.knockWindowId }, this.knockShareHandler);
-      } else {
-        harmonyShare.off('knockShare', this.knockShareHandler);
-      }
-    } catch {
-      // ignore unsubscribe error
-    }
-    AppStorage.setOrCreate('activeDocId', '');
+    this.disposed = true;
+    unregisterKnockShare(this.knockHandle);
+    this.knockHandle = undefined;
+    clearActiveDocState();
     if (this.previewTimer !== -1) {
       clearTimeout(this.previewTimer);
       this.previewTimer = -1;
@@ -724,6 +673,7 @@ export struct ReaderPage {
     this.activeTocId = '';
     this.lastProgressRatio = found.scrollProgress;
     this.scrollProgressPct = Math.round(found.scrollProgress * 100);
+    this.syncActiveDocState();
     this.refreshMetaLists();
     this.renderCurrentDoc();
     showToastMsg(this.getUIContext(), Lf('双链跳转: {0}', [found.title], this.appLang));
@@ -1050,7 +1000,7 @@ export struct ReaderPage {
       rightPad: Math.max(this.settings.marginX, Math.round(this.rightAvoidVp + 12)),
       topPad: 14,
       bottomPad: Math.max(48, Math.round(this.bottomAvoidVp + 36)),
-      initialScrollRatio: this.doc.scrollProgress,
+      initialScrollRatio: this.lastProgressRatio,
       initialSearchKeyword: kwToApply.length > 0 ? kwToApply : undefined,
       initialAnchor: anchorToApply.length > 0 ? anchorToApply : undefined,
       annotations: this.docAnnotations,
@@ -1101,7 +1051,7 @@ export struct ReaderPage {
       return;
     }
     this.webController.runJavaScript('window.crGetTocState()').then((rawRes: string) => {
-      if (!rawRes) {
+      if (this.disposed || !rawRes) {
         return;
       }
       try {
@@ -1156,6 +1106,9 @@ export struct ReaderPage {
     if (this.webReady) {
       try {
         const rawRes: string = await this.webController.runJavaScript('window.crGetSpeechParagraphs()');
+        if (this.disposed) {
+          return;
+        }
         if (rawRes) {
           let parsed: Object | string = JSON.parse(rawRes) as Object | string;
           if (typeof parsed === 'string') {
@@ -1178,13 +1131,41 @@ export struct ReaderPage {
       const mdText: string = StorageService.getInstance().readDocText(this.doc);
       paragraphs = TtsService.extractPlainParagraphsFromMarkdown(mdText);
     }
+    if (this.disposed) {
+      return;
+    }
     const hostCtx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const ok: boolean = await this.ttsService.startParagraphs(paragraphs, hostCtx, this.doc.title);
+    if (this.disposed) {
+      this.ttsService.stopAndRelease();
+      return;
+    }
     if (ok) {
       this.showTtsBar = true;
     } else {
       showToastMsg(this.getUIContext(), this.ttsService.getLastError() || L('当前设备离线语音引擎暂不可用', this.appLang));
     }
+  }
+
+  private async exitEditModeWithConfirm(): Promise<void> {
+    if (this.editDraft !== this.editInitText) {
+      const discard: boolean = await confirmActionDialog(
+        this.getUIContext(),
+        L('放弃未保存的修改？', this.appLang),
+        L('离开编辑将丢失当前未保存的内容。', this.appLang),
+        L('放弃修改', this.appLang),
+        L('继续编辑', this.appLang)
+      );
+      if (!discard) {
+        return;
+      }
+    }
+    if (this.previewTimer !== -1) {
+      clearTimeout(this.previewTimer);
+      this.previewTimer = -1;
+    }
+    this.isEditing = false;
+    this.renderCurrentDoc();
   }
 
   private enterEditMode(): void {
@@ -1524,7 +1505,7 @@ export struct ReaderPage {
             if (!this.isEditing) {
               this.enterEditMode();
             } else {
-              this.isEditing = false;
+              void this.exitEditModeWithConfirm();
             }
           }
         }
@@ -2171,9 +2152,9 @@ export struct ReaderPage {
             }.width('100%')
             Slider({ value: this.settings.fontSize, min: 13, max: 24, step: 1 })
               .selectedColor(this.appAccent)
-              .onChange((val: number) => {
+              .onChange((val: number, mode: SliderChangeMode) => {
                 this.settings.fontSize = Math.round(val);
-                this.pushStyleOnly();
+                this.pushStyleOnly(mode === SliderChangeMode.End || mode === SliderChangeMode.Click);
               })
 
             Row() {
@@ -2184,9 +2165,9 @@ export struct ReaderPage {
             }.width('100%')
             Slider({ value: this.settings.lineHeight * 10, min: 14, max: 21, step: 1 })
               .selectedColor(this.appAccent)
-              .onChange((val: number) => {
+              .onChange((val: number, mode: SliderChangeMode) => {
                 this.settings.lineHeight = Math.round(val) / 10;
-                this.pushStyleOnly();
+                this.pushStyleOnly(mode === SliderChangeMode.End || mode === SliderChangeMode.Click);
               })
 
             Row() {
@@ -2197,9 +2178,9 @@ export struct ReaderPage {
             }.width('100%')
             Slider({ value: this.settings.marginX, min: 10, max: 32, step: 2 })
               .selectedColor(this.appAccent)
-              .onChange((val: number) => {
+              .onChange((val: number, mode: SliderChangeMode) => {
                 this.settings.marginX = Math.round(val);
-                this.pushStyleOnly();
+                this.pushStyleOnly(mode === SliderChangeMode.End || mode === SliderChangeMode.Click);
               })
           }
           .padding(14)
@@ -2317,24 +2298,7 @@ export struct ReaderPage {
                     .backgroundColor($r('sys.color.comp_background_tertiary'))
                     .fontColor($r('sys.color.font_primary'))
                     .onClick(async () => {
-                      if (this.editDraft !== this.editInitText) {
-                        const discard: boolean = await confirmActionDialog(
-                          this.getUIContext(),
-                          L('放弃未保存的修改？', this.appLang),
-                          L('离开编辑将丢失当前未保存的内容。', this.appLang),
-                          L('放弃修改', this.appLang),
-                          L('继续编辑', this.appLang)
-                        );
-                        if (!discard) {
-                          return;
-                        }
-                      }
-                      if (this.previewTimer !== -1) {
-                        clearTimeout(this.previewTimer);
-                        this.previewTimer = -1;
-                      }
-                      this.isEditing = false;
-                      this.renderCurrentDoc();
+                      await this.exitEditModeWithConfirm();
                     })
                   Button(L('保存并预览', this.appLang))
                     .height(30)
@@ -2655,6 +2619,7 @@ export struct ReaderPage {
             Column() {
               Image(this.previewImageSrc)
                 .objectFit(ImageFit.Contain)
+                .accessibilityText(this.previewImageAlt || L('图片预览', this.appLang))
                 .width('100%')
                 .height('100%')
                 .scale({ x: this.imgScale, y: this.imgScale })
@@ -2843,38 +2808,7 @@ export struct ReaderPage {
     .titleBar({
       avoidLayoutSafeArea: true,
       enableComponentSafeArea: true,
-      style: {
-        scrollEffectOpts: {
-          enableScrollEffect: false,
-          scrollEffectType: ScrollEffectType.COMMON_BLUR
-        },
-        originalStyle: {
-          contentStyle: {
-            titleStyle: {
-              mainTitleColor: $r('sys.color.font_primary')
-            },
-            menuStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            },
-            backIconStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            }
-          }
-        },
-        scrollEffectStyle: {
-          contentStyle: {
-            titleStyle: {
-              mainTitleColor: $r('sys.color.font_primary')
-            },
-            menuStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            },
-            backIconStyle: {
-              iconColor: $r('sys.color.icon_primary')
-            }
-          }
-        }
-      },
+      style: buildHdsTitleBarStyle(false, true),
       content: {
         title: {
           mainTitle: this.doc ? this.doc.title : L('阅读', this.appLang)

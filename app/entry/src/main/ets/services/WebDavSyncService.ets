@@ -106,11 +106,6 @@ function joinServerAndPath(serverUrl: string, remotePath: string): string {
   return `${trimmedServer}/${encodedSegments.join('/')}`;
 }
 
-function extractOrigin(url: string): string {
-  const m: RegExpMatchArray | null = url.match(/^(https?:\/\/[^/]+)/i);
-  return m ? m[1] : url;
-}
-
 function parsePropfindXml(xmlText: string, requestUrl: string): Array<DavEntry> {
   const entries: Array<DavEntry> = [];
   const reqNorm: string = stripTrailingSlash(safeDecodePath(normalizePath(requestUrl)));
@@ -227,25 +222,6 @@ async function rcpFetch(
   };
 }
 
-function writeBufferSync(filePath: string, data: ArrayBuffer): void {
-  const file: fileIo.File = fileIo.openSync(
-    filePath,
-    fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-  );
-  try {
-    fileIo.writeSync(file.fd, data);
-  } finally {
-    fileIo.closeSync(file);
-  }
-}
-
-function ensureParentDir(storage: StorageService, filePath: string): void {
-  const idx: number = filePath.lastIndexOf('/');
-  if (idx > 0) {
-    storage.ensureDir(filePath.slice(0, idx));
-  }
-}
-
 function saveWebDavConflictCopy(storage: StorageService, doc: DocItem, bytes: ArrayBuffer): void {
   const ts: number = Date.now();
   const dotIdx: number = doc.fileName.lastIndexOf('.');
@@ -255,7 +231,7 @@ function saveWebDavConflictCopy(storage: StorageService, doc: DocItem, bytes: Ar
   const conflictDir: string = `${storage.getLocalDocsDir()}/conflict_${ts}`;
   const conflictPath: string = `${conflictDir}/${conflictName}`;
   storage.ensureDir(conflictDir);
-  writeBufferSync(conflictPath, bytes);
+  storage.writeBinaryFile(conflictPath, bytes);
   const fmt: DocFileFormat = detectFileFormat(doc.fileName) ?? 'txt';
   let content: string | undefined = undefined;
   if ((fmt === 'md' || fmt === 'html' || fmt === 'svg') && bytes.byteLength <= 512 * 1024) {
@@ -375,8 +351,7 @@ export class WebDavSyncService {
       return { success: false, updated: false, docCount: 0, message: L('未找到对应的 WebDAV 配置') };
     }
     const password: string = await TokenVaultService.getWebDavPassword(cfg.id);
-    const origin: string = extractOrigin(cfg.serverUrl.trim());
-    const targetUrl: string = resolveSameOriginWebDavHref(doc.remoteHref, origin);
+    const targetUrl: string = resolveSameOriginWebDavHref(doc.remoteHref, cfg.serverUrl.trim());
     if (targetUrl.length === 0) {
       return { success: false, updated: false, docCount: 0, message: L('远端文档路径无效或跨源，已拒绝访问') };
     }
@@ -468,6 +443,7 @@ export class WebDavSyncService {
       const existingDocs: Array<DocItem> = storage.getWebDavDocs(cfg.id);
       const existingMap: Map<string, DocItem> = new Map<string, DocItem>();
       let pushedCount: number = 0;
+      let pushFailedCount: number = 0;
       for (let i = 0; i < existingDocs.length; i++) {
         const d: DocItem = existingDocs[i];
         existingMap.set(d.relativePath, d);
@@ -479,6 +455,8 @@ export class WebDavSyncService {
             if (refreshed) {
               existingMap.set(refreshed.relativePath, refreshed);
             }
+          } else {
+            pushFailedCount += 1;
           }
         }
       }
@@ -488,10 +466,10 @@ export class WebDavSyncService {
         throw new Error(L('WebDAV 配置 ID 不合法'));
       }
       const rootUrl: string = joinServerAndPath(cfg.serverUrl, cfg.remotePath);
-      const origin: string = extractOrigin(cfg.serverUrl.trim());
+      const serverUrlTrim: string = cfg.serverUrl.trim();
       const rootDecoded: string = stripTrailingSlash(safeDecodePath(normalizePath(rootUrl)));
       const collectState: DavCollectState = { files: [], truncated: false };
-      await WebDavSyncService.collectRemoteFiles(origin, rootUrl, rootDecoded, 0, authHeaders, collectState);
+      await WebDavSyncService.collectRemoteFiles(serverUrlTrim, rootUrl, rootDecoded, 0, authHeaders, collectState);
       const remoteFiles: Array<DavEntry> = collectState.files;
 
       const indexMode: RepoIndexMode = cfg.indexMode ?? 'docs';
@@ -517,7 +495,7 @@ export class WebDavSyncService {
         if (relPath.length === 0) {
           continue;
         }
-        const fileUrl: string = resolveSameOriginWebDavHref(entry.href, origin);
+        const fileUrl: string = resolveSameOriginWebDavHref(entry.href, serverUrlTrim);
         if (fileUrl.length === 0) {
           continue;
         }
@@ -543,8 +521,8 @@ export class WebDavSyncService {
             const getRes: DavHttpResponse = await rcpFetch(fileUrl, 'GET', authHeaders);
             if (getRes.statusCode >= 200 && getRes.statusCode < 300 && getRes.bodyBytes &&
               getRes.bodyBytes.byteLength <= MAX_FILE_BYTES) {
-              ensureParentDir(storage, localPath);
-              writeBufferSync(localPath, getRes.bodyBytes);
+              storage.ensureParentDir(localPath);
+              storage.writeBinaryFile(localPath, getRes.bodyBytes);
               downloadedCount += 1;
               dlOk = true;
             }
@@ -601,12 +579,11 @@ export class WebDavSyncService {
       if (remoteFiles.length > 0 && nextDocs.length === 0 && failedCount > 0) {
         throw new Error(L('WebDAV 文件下载全部失败，已保留原有缓存'));
       }
-      if (collectState.truncated) {
-        for (let i = 0; i < existingDocs.length; i++) {
-          const d: DocItem = existingDocs[i];
-          if (!seenRelPaths.has(d.relativePath) && fileIo.accessSync(d.filePath)) {
-            nextDocs.push(d);
-          }
+      // Always retain unpushed local edits even if the remote file/folder was renamed or deleted.
+      for (let i = 0; i < existingDocs.length; i++) {
+        const d: DocItem = existingDocs[i];
+        if (!seenRelPaths.has(d.relativePath) && fileIo.accessSync(d.filePath) && (d.localModified || collectState.truncated)) {
+          nextDocs.push(d);
         }
       }
 
@@ -617,10 +594,11 @@ export class WebDavSyncService {
       cfg.lastError = '';
       storage.saveWebDavConfig(cfg);
 
-      hilog.info(DOMAIN, TAG, 'Synced WebDAV %{public}s: total=%{public}d dl=%{public}d push=%{public}d fail=%{public}d',
-        cfg.name, nextDocs.length, downloadedCount, pushedCount, failedCount);
+      hilog.info(DOMAIN, TAG, 'Synced WebDAV %{public}s: total=%{public}d dl=%{public}d push=%{public}d pushFail=%{public}d fail=%{public}d',
+        cfg.name, nextDocs.length, downloadedCount, pushedCount, pushFailedCount, failedCount);
       const extraHint: string = (collectState.truncated ? L('（已达 400 份上限，未覆盖文档已保留）') : '') +
-        (failedCount > 0 ? Lf('（{0} 份下载失败已保留旧版）', [String(failedCount)]) : '');
+        (failedCount > 0 ? Lf('（{0} 份下载失败已保留旧版）', [String(failedCount)]) : '') +
+        (pushFailedCount > 0 ? Lf('（{0} 份本地修改推送失败，已保留本地副本）', [String(pushFailedCount)]) : '');
       return {
         success: true,
         updated: downloadedCount > 0 || pushedCount > 0,
