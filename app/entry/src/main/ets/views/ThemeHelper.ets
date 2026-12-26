@@ -1,4 +1,5 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { unifiedDataChannel } from '@kit.ArkData';
 import { CustomColors, CustomDarkColors, CustomTheme, promptAction, ThemeControl, window } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { AccentPreset, AppAccentColor, getAccentPreset, OrientationModeSetting, ResolvedLanguage, ThemeModeSetting } from '../models/Models';
@@ -223,6 +224,46 @@ export function copyTextToClipboard(text: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+export function extractDropRecordsWithRetry(
+  event: DragEvent,
+  onRecords: (records: Array<unifiedDataChannel.UnifiedRecord>) => boolean,
+  onFailed?: () => void,
+  retriesLeft: number = 3
+): void {
+  try {
+    const data: unifiedDataChannel.UnifiedData = event.getData();
+    const records: Array<unifiedDataChannel.UnifiedRecord> = data ? data.getRecords() : [];
+    if (records.length > 0) {
+      const ok: boolean = onRecords(records);
+      try {
+        event.setResult(ok ? DragResult.DRAG_SUCCESSFUL : DragResult.DRAG_FAILED);
+      } catch {
+        // ignore setResult failure
+      }
+      if (!ok && onFailed) {
+        onFailed();
+      }
+      return;
+    }
+  } catch {
+    // Large cross-app UDMF payloads may arrive slightly after onDrop; retry below.
+  }
+  if (retriesLeft > 0) {
+    setTimeout(() => {
+      extractDropRecordsWithRetry(event, onRecords, onFailed, retriesLeft - 1);
+    }, 500);
+    return;
+  }
+  try {
+    event.setResult(DragResult.DRAG_FAILED);
+  } catch {
+    // ignore setResult failure
+  }
+  if (onFailed) {
+    onFailed();
   }
 }
 

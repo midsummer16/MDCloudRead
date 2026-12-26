@@ -650,5 +650,13 @@
   "拖入笔记": "Dropped note",
   "已创建本地 Markdown 笔记": "Created local Markdown note",
   "拖拽内容暂不支持": "Unsupported dropped content",
-  "版本 {0} · 跨应用拖拽、碰一碰、接续与系统备份": "Version {0} · Drag & drop, Knock Share, continuation, and backup"
+  "版本 {0} · 跨应用拖拽、碰一碰、接续与系统备份": "Version {0} · Drag & drop, Knock Share, continuation, and backup",
+  "明文 HTTP 安全风险提示": "Unencrypted HTTP Security Warning",
+  "WebDAV 使用 Basic 认证，HTTP 连接会以明文传输用户名和密码（可被同网络窃听）。建议改用 https://，仅在可信局域网 NAS 环境下继续。": "WebDAV uses Basic Auth, which sends your username and password unencrypted over HTTP. Prefer https:// and continue only on a trusted LAN NAS.",
+  "仍要连接": "Connect anyway",
+  "仍要保存": "Save anyway",
+  "重定向次数过多": "Too many redirects",
+  "拒绝不安全的 HTTPS 到 HTTP 重定向": "Blocked unsafe HTTPS-to-HTTP redirect",
+  "该文档未在当前设备同步或体积较大，请通过碰一碰或云同步打开": "This document isn't synced on this device or is too large; open it via Knock Share or cloud sync",
+  "版本 {0} · 安全顺序、WebDAV 重定向与接续修复": "Version {0} · Security init order, WebDAV redirects, and continuation fixes"
 }

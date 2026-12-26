@@ -9,6 +9,7 @@ import {
   AnnotationColor,
   DocAnnotation,
   DocBookmark,
+  DocFileFormat,
   DocItem,
   FullTextSearchHit,
   getAccentPreset,
@@ -890,15 +891,36 @@ export class StorageService {
     this.bumpDataRevision();
   }
 
-  createLocalDoc(rawTitle: string, initialContent?: string): DocItem {
+  createLocalDoc(
+    rawTitle: string,
+    initialContent?: string,
+    rawFileName?: string,
+    explicitFormat?: DocFileFormat
+  ): DocItem {
     const trimmed: string = rawTitle.trim();
     const title: string = trimmed.length > 0 ? trimmed : '未命名文档';
-    const cleanedBase: string = title.replace(/[/\\:*?"<>|\r\n]+/g, '_').trim().slice(0, 50);
+    const rawNameSource: string = rawFileName && rawFileName.trim().length > 0 ? rawFileName.trim() : title;
+    const cleanedBase: string = rawNameSource.replace(/[/\\:*?"<>|\r\n]+/g, '_').trim().slice(0, 64);
     const safeBase: string = cleanedBase.length > 0 ? cleanedBase : 'note';
-    const lowerBase: string = safeBase.toLowerCase();
-    const fileName: string = (lowerBase.endsWith('.md') || lowerBase.endsWith('.markdown'))
-      ? safeBase
-      : `${safeBase}.md`;
+    const detectedByName: DocFileFormat | undefined = detectFileFormat(safeBase);
+    const fmt: DocFileFormat = explicitFormat ?? detectedByName ?? 'md';
+    let fileName: string = safeBase;
+    if (detectedByName === undefined) {
+      if (fmt === 'txt') {
+        fileName = `${safeBase}.txt`;
+      } else if (fmt === 'csv') {
+        fileName = `${safeBase}.csv`;
+      } else if (fmt === 'html') {
+        fileName = `${safeBase}.html`;
+      } else if (fmt === 'svg') {
+        fileName = `${safeBase}.svg`;
+      } else if (fmt === 'code') {
+        fileName = `${safeBase}.txt`;
+      } else {
+        const lowerBase: string = safeBase.toLowerCase();
+        fileName = (lowerBase.endsWith('.md') || lowerBase.endsWith('.markdown')) ? safeBase : `${safeBase}.md`;
+      }
+    }
 
     const ts: number = Date.now();
     const docDir: string = `${this.getLocalDocsDir()}/note_${ts}`;
@@ -906,12 +928,12 @@ export class StorageService {
     const filePath: string = `${docDir}/${fileName}`;
     const body: string = initialContent !== undefined && initialContent.length > 0
       ? initialContent
-      : `# ${title}\n\n`;
+      : (fmt === 'md' ? `# ${title}\n\n` : '');
     this.writeTextFile(filePath, body);
     const stat: fileIo.Stat = fileIo.statSync(filePath);
     const doc: DocItem = {
       id: `note_${ts}`,
-      title: this.extractMarkdownTitle(body, fileName),
+      title: fmt === 'md' ? this.extractMarkdownTitle(body, fileName) : extractDocTitle(fmt, fileName, body),
       fileName: fileName,
       relativePath: fileName,
       sourceType: 'local',
@@ -923,8 +945,8 @@ export class StorageService {
       lastReadAt: ts,
       scrollProgress: 0,
       isFavorite: false,
-      fileFormat: 'md',
-      tags: extractMarkdownTags(body),
+      fileFormat: fmt,
+      tags: fmt === 'md' ? extractMarkdownTags(body) : [],
       folderId: ''
     };
     this.addLocalDocs([doc]);

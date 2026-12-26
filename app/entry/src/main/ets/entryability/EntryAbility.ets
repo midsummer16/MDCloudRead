@@ -5,9 +5,9 @@ import { webview } from '@kit.ArkWeb';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { DocItem, ReaderSettings } from '../models/Models';
+import { DocFileFormat, DocItem, ReaderSettings } from '../models/Models';
 import { GitHubSyncService } from '../services/GitHubSyncService';
-import { applyAppLanguage, initI18n } from '../services/I18n';
+import { applyAppLanguage, initI18n, L } from '../services/I18n';
 import { ImportService } from '../services/ImportService';
 import { StorageService } from '../services/StorageService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
@@ -38,22 +38,26 @@ export default class EntryAbility extends UIAbility {
     applyAppAccentColor(settings.accentColor);
     AppStorage.setOrCreate('isAppLocked', settings.appLockEnabled ?? false);
     AppStorage.setOrCreate('isAppLockPrompting', false);
+    AppStorage.setOrCreate('webSecurityModeEnabled', false);
+    // Must precede initializeWebEngine(); keep JIT enabled for offline KaTeX/Mermaid/highlight.js.
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      try {
+        webview.WebviewController.enableAdvancedSecurityMode({
+          disableJITCompilation: false,
+          disableWebAssembly: true,
+          disableWebGL: true,
+          disablePDFViewer: true,
+          disableMathML: true,
+          disableServiceWorker: true,
+          disableNonProxyUDP: true
+        });
+        AppStorage.setOrCreate('webSecurityModeEnabled', true);
+      } catch (secErr) {
+        hilog.error(DOMAIN, TAG, 'enableAdvancedSecurityMode failed: %{public}s', JSON.stringify(secErr));
+      }
+    }
     try {
       webview.WebviewController.initializeWebEngine();
-      if (deviceInfo.apiAvailable('26.0.0')) {
-        try {
-          webview.WebviewController.enableAdvancedSecurityMode({
-            disableJITCompilation: false,
-            disableWebAssembly: true,
-            disableWebGL: true,
-            disablePDFViewer: true,
-            disableServiceWorker: true,
-            disableNonProxyUDP: true
-          });
-        } catch (secErr) {
-          hilog.warn(DOMAIN, TAG, 'enableAdvancedSecurityMode failed: %{public}s', JSON.stringify(secErr));
-        }
-      }
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'initializeWebEngine failed: %{public}s', JSON.stringify(err));
     }
@@ -153,11 +157,22 @@ export default class EntryAbility extends UIAbility {
       if (typeof rawInline === 'string' && rawInline.length > 0) {
         const rawTitle: Object | undefined = params['continueTitle'];
         const title: string = typeof rawTitle === 'string' && rawTitle.length > 0 ? rawTitle : '接续文档';
-        targetDoc = storage.createLocalDoc(title, rawInline);
+        const rawFileName: Object | undefined = params['continueFileName'];
+        const fileName: string | undefined = typeof rawFileName === 'string' && rawFileName.length > 0 ? rawFileName : undefined;
+        const rawFmt: Object | undefined = params['continueFormat'];
+        let explicitFmt: DocFileFormat | undefined = undefined;
+        if (rawFmt === 'md' || rawFmt === 'svg' || rawFmt === 'pdf' || rawFmt === 'code' ||
+          rawFmt === 'txt' || rawFmt === 'csv' || rawFmt === 'html') {
+          explicitFmt = rawFmt as DocFileFormat;
+        }
+        targetDoc = storage.createLocalDoc(title, rawInline, fileName, explicitFmt);
       }
     }
     if (!targetDoc) {
-      return false;
+      AppStorage.setOrCreate('pendingContinuationMsg', L('该文档未在当前设备同步或体积较大，请通过碰一碰或云同步打开'));
+      const toastSeq: number = AppStorage.get<number>('pendingToastSeq') ?? 0;
+      AppStorage.setOrCreate('pendingToastSeq', toastSeq + 1);
+      return true;
     }
     const rawRatio: Object | undefined = params['continueRatio'];
     if (typeof rawRatio === 'number' && !isNaN(rawRatio) && rawRatio >= 0 && rawRatio <= 1) {
@@ -275,6 +290,11 @@ export default class EntryAbility extends UIAbility {
     windowStage.getMainWindow((err, win) => {
       if (!err.code && win) {
         this.mainWindow = win;
+        try {
+          AppStorage.setOrCreate('mainWindowId', win.getWindowProperties().id);
+        } catch {
+          // ignore window id query failure
+        }
         registerMainWindow(win);
         applyPreferredOrientation(StorageService.getInstance().getSettings().orientationMode);
         this.updateWindowMetrics(win);

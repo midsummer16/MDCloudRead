@@ -123,6 +123,7 @@ export struct PdfReaderPage {
   @State loadErrorMsg: string = '';
   @State loadingDoc: boolean = false;
   private disposed: boolean = false;
+  private knockWindowId: number = -1;
   private knockShareHandler: (target: harmonyShare.SharableTarget) => void = (target: harmonyShare.SharableTarget) => {
     if (!this.doc) {
       target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
@@ -167,7 +168,13 @@ export struct PdfReaderPage {
 
   aboutToAppear(): void {
     try {
-      harmonyShare.on('knockShare', this.knockShareHandler);
+      const winId: number = AppStorage.get<number>('mainWindowId') ?? -1;
+      if (winId >= 0) {
+        harmonyShare.on('knockShare', { windowId: winId }, this.knockShareHandler);
+        this.knockWindowId = winId;
+      } else {
+        harmonyShare.on('knockShare', this.knockShareHandler);
+      }
     } catch {
       // knockShare unsupported on this device
     }
@@ -175,7 +182,11 @@ export struct PdfReaderPage {
 
   aboutToDisappear(): void {
     try {
-      harmonyShare.off('knockShare', this.knockShareHandler);
+      if (this.knockWindowId >= 0) {
+        harmonyShare.off('knockShare', { windowId: this.knockWindowId }, this.knockShareHandler);
+      } else {
+        harmonyShare.off('knockShare', this.knockShareHandler);
+      }
     } catch {
       // ignore unsubscribe error
     }

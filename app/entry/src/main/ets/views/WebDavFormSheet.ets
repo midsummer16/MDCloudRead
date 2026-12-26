@@ -3,7 +3,7 @@ import { L } from '../services/I18n';
 import { StorageService } from '../services/StorageService';
 import { TokenVaultService } from '../services/TokenVaultService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
-import { showToastMsg } from './ThemeHelper';
+import { confirmActionDialog, showToastMsg } from './ThemeHelper';
 
 @Component
 export struct WebDavFormSheet {
@@ -74,6 +74,20 @@ export struct WebDavFormSheet {
       showToastMsg(this.getUIContext(), L('请先输入服务器地址', this.appLang));
       return;
     }
+    const cleanServer: string = this.serverUrlInput.trim();
+    if (/^http:\/\//i.test(cleanServer)) {
+      const proceed: boolean = await confirmActionDialog(
+        this.getUIContext(),
+        L('明文 HTTP 安全风险提示', this.appLang),
+        L('WebDAV 使用 Basic 认证，HTTP 连接会以明文传输用户名和密码（可被同网络窃听）。建议改用 https://，仅在可信局域网 NAS 环境下继续。', this.appLang),
+        L('仍要连接', this.appLang),
+        L('取消', this.appLang),
+        '#E84026'
+      );
+      if (!proceed) {
+        return;
+      }
+    }
     this.testing = true;
     this.testResultMsg = '';
     try {
@@ -95,6 +109,19 @@ export struct WebDavFormSheet {
     if (!/^https?:\/\//i.test(cleanServer)) {
       showToastMsg(this.getUIContext(), L('请输入完整的 http:// 或 https:// 服务器地址', this.appLang));
       return;
+    }
+    if (/^http:\/\//i.test(cleanServer)) {
+      const proceed: boolean = await confirmActionDialog(
+        this.getUIContext(),
+        L('明文 HTTP 安全风险提示', this.appLang),
+        L('WebDAV 使用 Basic 认证，HTTP 连接会以明文传输用户名和密码（可被同网络窃听）。建议改用 https://，仅在可信局域网 NAS 环境下继续。', this.appLang),
+        L('仍要保存', this.appLang),
+        L('取消', this.appLang),
+        '#E84026'
+      );
+      if (!proceed) {
+        return;
+      }
     }
     this.saving = true;
     try {

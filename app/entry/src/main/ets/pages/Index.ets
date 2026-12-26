@@ -42,6 +42,7 @@ struct Index {
   @StorageProp('isLandscape') isLandscape: boolean = false;
   @StorageProp('widthBp') widthBp: string = 'sm';
   @StorageProp('pendingOpenDocSeq') @Watch('consumePendingOpenDoc') pendingOpenDocSeq: number = 0;
+  @StorageProp('pendingToastSeq') @Watch('consumePendingToast') pendingToastSeq: number = 0;
   @StorageProp('openAddRepoSeq') @Watch('onExternalAddRepoTrigger') openAddRepoSeq: number = 0;
   @StorageProp('isAppLocked') @Watch('onLockChanged') isAppLocked: boolean = false;
   @StorageProp('appLang') appLang: ResolvedLanguage = 'zh-Hans';
@@ -67,6 +68,7 @@ struct Index {
     this.tabsController.bindScroller(2, this.settingsScroller);
     setTimeout(() => {
       this.consumePendingOpenDoc();
+      this.consumePendingToast();
     }, 80);
     if (this.isAppLocked) {
       setTimeout(() => {
@@ -125,6 +127,14 @@ struct Index {
     } finally {
       AppStorage.setOrCreate('isAppLockPrompting', false);
       this.unlocking = false;
+    }
+  }
+
+  consumePendingToast(): void {
+    const msg: string = AppStorage.get<string>('pendingContinuationMsg') ?? '';
+    if (msg.length > 0) {
+      AppStorage.setOrCreate('pendingContinuationMsg', '');
+      showToastMsg(this.getUIContext(), msg);
     }
   }
 

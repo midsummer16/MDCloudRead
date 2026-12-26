@@ -650,5 +650,13 @@
   "拖入笔记": "Nota trascinata",
   "已创建本地 Markdown 笔记": "Nota Markdown locale creata",
   "拖拽内容暂不支持": "Contenuto trascinato non supportato",
-  "版本 {0} · 跨应用拖拽、碰一碰、接续与系统备份": "Versione {0} · Drag & drop, Knock Share, continuità e backup"
+  "版本 {0} · 跨应用拖拽、碰一碰、接续与系统备份": "Versione {0} · Drag & drop, Knock Share, continuità e backup",
+  "明文 HTTP 安全风险提示": "Avviso di sicurezza HTTP non crittografato",
+  "WebDAV 使用 Basic 认证，HTTP 连接会以明文传输用户名和密码（可被同网络窃听）。建议改用 https://，仅在可信局域网 NAS 环境下继续。": "WebDAV usa Basic Auth: su HTTP nome utente e password vengono inviati in chiaro. Preferisci https:// e continua solo su un NAS LAN affidabile.",
+  "仍要连接": "Connetti comunque",
+  "仍要保存": "Salva comunque",
+  "重定向次数过多": "Troppi reindirizzamenti",
+  "拒绝不安全的 HTTPS 到 HTTP 重定向": "Reindirizzamento non sicuro da HTTPS a HTTP bloccato",
+  "该文档未在当前设备同步或体积较大，请通过碰一碰或云同步打开": "Questo documento non è sincronizzato su questo dispositivo o è troppo grande; aprilo tramite Knock Share o cloud",
+  "版本 {0} · 安全顺序、WebDAV 重定向与接续修复": "Versione {0} · Ordine di sicurezza, reindirizzamenti WebDAV e fix continuità"
 }

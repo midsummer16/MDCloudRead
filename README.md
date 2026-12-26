@@ -6,9 +6,9 @@
 | :--- | :--- |
 | 应用名称 | MD云阅读 |
 | 应用包名 | `com.ztt.CloudRead` |
-| 当前版本 | **`v1.12.0` (`versionCode: 1000029`)** |
+| 当前版本 | **`v1.12.1` (`versionCode: 1000030`)** |
 | 适用设备 | HarmonyOS 手机 / 平板（浅/深色自适应，横竖屏、陀螺仪旋转与大屏分栏） |
-| 安装包体 | 调试签名约 **`6.28 MB`**（`6,586,880` B）；正式 Release `.hap` **`4.97 MB`**（`5,211,896` B）、`.app` **`2.33 MB`**（`2,443,888` B） |
+| 安装包体 | 调试签名约 **`6.30 MB`**（`6,610,382` B）；上一正式 Release `v1.12.0` `.hap` `4.97 MB` / `.app` `2.33 MB` |
 
 ---
 
@@ -46,6 +46,15 @@
 ## 三、版本更新日志（Changelog）
 
 > 倒序排列：最新更新位于顶部。
+
+### `v1.12.1` (`versionCode: 1000030`) — 审查批次 A：ArkWeb 安全顺序、WebDAV 重定向、接续格式、UDMF 重试与多窗口 Knock Share
+- **P1-1 ArkWeb 高级安全模式前移（`EntryAbility.ets`）**：在 `onCreate()` 中将 `deviceInfo.apiAvailable('26.0.0')` → `enableAdvancedSecurityMode()` 移至 `initializeWebEngine()` **之前**，补充 `disableMathML: true` 并记录可观测状态 `webSecurityModeEnabled`（保留 `disableJITCompilation: false` 以兼容离线公式/流程图引擎）。
+- **P1-2 WebDAV 明文 HTTP 风险确认与逐跳重定向校验（`WebDavFormSheet.ets` / `WebDavSyncService.ets`）**：连接或保存 `http://` WebDAV 前弹出明文 Basic Auth 风险确认弹窗；`rcpFetch()` 改为 `autoRedirect: false` 并复用 `SecurityUtil` 逐跳处理（最多 5 跳、拒绝 HTTPS→HTTP 降级、跨源剥离 `authorization` / `cookie`）。
+- **P2-4 跨设备接续保留原文件名与格式（`StorageService.ets` / `EntryAbility.ets` / `Index.ets`）**：`createLocalDoc()` 新增可选 `rawFileName` / `explicitFormat` 参数；`handleContinuationParams()` 透传原文件名与格式，对端缺失 PDF 或大文件时弹出 Toast 提示而非静默失败。
+- **P2-5 UDMF 拖放延迟重试与结果回传（`ThemeHelper.ets` / `BookshelfTab.ets` / `ReaderPage.ets`）**：抽离共享 `extractDropRecordsWithRetry()`（500ms × 3 次），并在成功/失败时显式调用 `event.setResult(DragResult.DRAG_SUCCESSFUL / DRAG_FAILED)`。
+- **P3-1 平板多窗口 Knock Share 窗口绑定（`EntryAbility.ets` / `ReaderPage.ets` / `PdfReaderPage.ets`）**：保存 `mainWindowId` 并按 `{ windowId }` 重载注册/注销 `harmonyShare` 监听。
+- **多语言与版本同步**：8 份 `rawfile/i18n/*.json` 同步补齐 8 个词条（各 **`660`** 键，占位符校验通过）；版本递增至 `v1.12.1 (1000030)`。
+- **验证**：`make lint` 零缺陷（`No defects found in your code.`）；`make build` 成功（`25.6s`，总耗时 `0:27.89`，峰值 RSS `697.4 MiB`）；`make sign` 成功，签名包 **`6,610,382` B (`6.30 MB`)**。
 
 ### `v1.12.0` (`versionCode: 1000029`) — 跨应用拖拽、碰一碰分享、跨设备接续、系统备份扩展与正式发版
 - **跨应用 UDMF 拖拽（`BookshelfTab.ets` / `ReaderPage.ets`）**：书架支持跨应用拖入文件（`FILE` 导入并直开）、超链接（`HYPERLINK` 自动识别 Git 仓或网页剪藏）与纯文本（`PLAIN_TEXT` 自动识别链接或新建本地 `.md` 笔记）；阅读器编辑区支持直接拖入纯文本并按当前光标位置插入。

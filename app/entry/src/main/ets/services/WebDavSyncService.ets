@@ -9,8 +9,12 @@ import { L, Lf } from './I18n';
 import { isAllowedAssetFileName } from './ImportService';
 import {
   buildRemoteDocId,
+  isHttpsDowngrade,
   isSafeEntityId,
+  isSameOrigin,
   normalizeSafeRelPath,
+  redactUrlSecrets,
+  resolveRedirectUrl,
   resolveSameOriginWebDavHref
 } from './SecurityUtil';
 import { StorageService } from './StorageService';
@@ -151,13 +155,13 @@ async function rcpFetch(
   url: string,
   method: string,
   headers: rcp.RequestHeaders,
-  content?: string | ArrayBuffer
+  content?: string | ArrayBuffer,
+  redirectsLeft: number = 5
 ): Promise<DavHttpResponse> {
   const session: rcp.Session = rcp.createSession({
     requestConfiguration: {
       transfer: {
-        autoRedirect: true,
-        maxAutoRedirects: 5,
+        autoRedirect: false,
         timeout: {
           connectMs: 15000,
           transferMs: 45000,
@@ -166,24 +170,61 @@ async function rcpFetch(
       }
     }
   });
+  let statusCode: number = 0;
+  let location: string = '';
+  let etagVal: string = '';
+  let textBody: string = '';
+  let bodyBytes: ArrayBuffer | undefined = undefined;
   try {
     const req: rcp.Request = new rcp.Request(url, method, headers, content);
     const resp: rcp.Response = await session.fetch(req);
-    let etagVal: string = '';
+    statusCode = resp.statusCode;
+    const rawLocation: string | undefined = resp.headers.location;
+    if (typeof rawLocation === 'string') {
+      location = rawLocation.trim();
+    }
     const rawEtag: string | undefined = resp.headers.etag;
     if (typeof rawEtag === 'string') {
       etagVal = rawEtag.replace(/^W\//i, '').replace(/^"|"$/g, '');
     }
-    const textBody: string = resp.body ? (resp.toString() ?? '') : '';
-    return {
-      statusCode: resp.statusCode,
-      etag: etagVal,
-      bodyText: textBody,
-      bodyBytes: resp.body
-    };
+    textBody = resp.body ? (resp.toString() ?? '') : '';
+    bodyBytes = resp.body;
   } finally {
     session.close();
   }
+
+  if (statusCode >= 300 && statusCode < 400 && location.length > 0) {
+    if (redirectsLeft <= 0) {
+      throw new Error(L('重定向次数过多'));
+    }
+    const resolvedUrl: string = resolveRedirectUrl(url, location);
+    if (resolvedUrl.length === 0) {
+      throw new Error(L('重定向地址无效'));
+    }
+    if (isHttpsDowngrade(url, resolvedUrl)) {
+      hilog.warn(DOMAIN, TAG, 'Blocked HTTPS downgrade redirect: %{public}s', redactUrlSecrets(resolvedUrl));
+      throw new Error(L('拒绝不安全的 HTTPS 到 HTTP 重定向'));
+    }
+    const nextHeaders: rcp.RequestHeaders = {};
+    const sameOrigin: boolean = isSameOrigin(url, resolvedUrl);
+    const headerKeys: Array<string> = Object.keys(headers);
+    for (let i = 0; i < headerKeys.length; i++) {
+      const k: string = headerKeys[i];
+      const lowerK: string = k.toLowerCase();
+      if (!sameOrigin && (lowerK === 'authorization' || lowerK === 'cookie')) {
+        continue;
+      }
+      nextHeaders[k] = headers[k];
+    }
+    return await rcpFetch(resolvedUrl, method, nextHeaders, content, redirectsLeft - 1);
+  }
+
+  return {
+    statusCode: statusCode,
+    etag: etagVal,
+    bodyText: textBody,
+    bodyBytes: bodyBytes
+  };
 }
 
 function writeBufferSync(filePath: string, data: ArrayBuffer): void {

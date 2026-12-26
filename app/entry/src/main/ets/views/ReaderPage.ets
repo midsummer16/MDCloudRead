@@ -39,7 +39,7 @@ import { cloneSettings, StorageService } from '../services/StorageService';
 import { TtsService, TtsStatus } from '../services/TtsService';
 import { WebDavSyncService } from '../services/WebDavSyncService';
 import { WidgetRefreshService } from '../services/WidgetRefreshService';
-import { applyPreferredOrientation, confirmActionDialog, copyTextToClipboard, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
+import { applyPreferredOrientation, confirmActionDialog, copyTextToClipboard, extractDropRecordsWithRetry, setKeepScreenOn, showActionMenuList, showToastMsg } from './ThemeHelper';
 
 interface MdQuickAction {
   label: string;
@@ -435,6 +435,7 @@ export struct ReaderPage {
     }
   );
 
+  private knockWindowId: number = -1;
   private knockShareHandler: (target: harmonyShare.SharableTarget) => void = (target: harmonyShare.SharableTarget) => {
     if (!this.doc) {
       target.reject(harmonyShare.SharableErrorCode.NO_CONTENT_ERROR).catch(() => {
@@ -496,7 +497,13 @@ export struct ReaderPage {
       this.showTtsBar = false;
     });
     try {
-      harmonyShare.on('knockShare', this.knockShareHandler);
+      const winId: number = AppStorage.get<number>('mainWindowId') ?? -1;
+      if (winId >= 0) {
+        harmonyShare.on('knockShare', { windowId: winId }, this.knockShareHandler);
+        this.knockWindowId = winId;
+      } else {
+        harmonyShare.on('knockShare', this.knockShareHandler);
+      }
     } catch {
       // knockShare unsupported on this device
     }
@@ -504,7 +511,11 @@ export struct ReaderPage {
 
   aboutToDisappear(): void {
     try {
-      harmonyShare.off('knockShare', this.knockShareHandler);
+      if (this.knockWindowId >= 0) {
+        harmonyShare.off('knockShare', { windowId: this.knockWindowId }, this.knockShareHandler);
+      } else {
+        harmonyShare.off('knockShare', this.knockShareHandler);
+      }
     } catch {
       // ignore unsubscribe error
     }
@@ -2397,20 +2408,19 @@ export struct ReaderPage {
                 if (!event) {
                   return;
                 }
-                try {
-                  const data: unifiedDataChannel.UnifiedData = event.getData();
-                  const records: Array<unifiedDataChannel.UnifiedRecord> = data ? data.getRecords() : [];
+                extractDropRecordsWithRetry(event, (records: Array<unifiedDataChannel.UnifiedRecord>): boolean => {
+                  let inserted: boolean = false;
                   for (let i = 0; i < records.length; i++) {
                     if (records[i].getType() === uniformTypeDescriptor.UniformDataType.PLAIN_TEXT) {
                       const dropped: string = (records[i] as unifiedDataChannel.PlainText).textContent ?? '';
                       if (dropped.length > 0) {
                         this.applyMdQuickEdit(dropped, '', false);
+                        inserted = true;
                       }
                     }
                   }
-                } catch {
-                  // ignore unsupported drop payload
-                }
+                  return inserted;
+                });
               })
               .padding({
                 left: Math.max(12, this.leftAvoidVp + 8),
